@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 17：高效扩散模型 I——少步采样、蒸馏与稀疏特征复用 · 讲义精译版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="DDIM/DPM-Solver、一致性蒸馏、SIGE 空间稀疏编辑与 DiT 架构计算特征" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec17/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link active" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 17 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 17：高效扩散模型 I——少步采样、蒸馏与稀疏特征复用</h1>
+        <p class="chapter-subtitle">DDIM/DPM-Solver、一致性蒸馏、SIGE 空间稀疏编辑与 DiT 架构计算特征</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec17/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 MIT 6.5940（TinyML and Efficient AI Computing，2026 秋季，韩松教授主讲）第 17 讲《扩散模型（上）》（Diffusion Models Part I），系统讲授扩散生成模型的数学原理、条件引导与潜空间建模，并深入剖析面向高分辨率图像、长视频与世界模型的高效架构设计——包括深度压缩自编码器（DC-AE / DC-AE 1.5）、线性扩散 Transformer（SANA / SANA-Video / SANA-WM / ForeAct）以及实时交互长视频生成系统（LongLive / LongLive 2.0）。（原讲义共 77 页，封面示例图由 SANA 生成。）</p>
+<h2 id="1-背景与课程规划slides-17">1. 背景与课程规划（Slides 1–7）</h2>
+<h3 id="11-深度生成学习判别模型与生成模型">1.1 深度生成学习：判别模型与生成模型</h3>
+<p>在深度学习任务版图中，模型可分为两大范式：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型范式</th>
+<th style="text-align:left">代表算法与模型</th>
+<th style="text-align:left">典型下游任务</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>判别模型（Discriminative Model）</strong></td>
+<td style="text-align:left">逻辑回归（Logistic Regression）、支持向量机（SVM）等</td>
+<td style="text-align:left">文本分类（Text Classification）、目标检测（Object Detection）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>生成模型（Generative Model）</strong></td>
+<td style="text-align:left">生成对抗网络（GANs）、变分自编码器（VAEs）、扩散模型（Diffusion Models）</td>
+<td style="text-align:left">图像生成（Image Generation）、图像修复（Inpainting）等</td>
+</tr>
+</tbody>
+</table></div>
+<p>生成模型家族（Generative Model Family）涵盖自回归模型、流模型（Normalizing Flows）、VAE、GAN 与扩散模型等分支，已成为多模态内容创作的核心引擎。例如在视频内容生成领域，代表性工作包括 <strong>Imagen Video</strong> 与 <strong>OpenAI Sora</strong>。讲义展示的 Sora 生成示例提示词如下：</p>
+<blockquote>
+<p><strong>Prompt:</strong> <em>&quot;A stylish woman walks down a Tokyo street filled with warm glowing neon and animated city signage. She wears a black leather jacket, a long red dress, and black boots, and carries a black purse. She wears sunglasses and red lipstick. She walks confidently and casually. The street is damp and reflective, creating a mirror effect of the colorful lights. Many pedestrians walk about.&quot;</em></p>
+</blockquote>
+<h3 id="12-扩散模型两讲课程路线图">1.2 扩散模型两讲课程路线图</h3>
+<p>MIT 6.5940 将高效扩散模型拆分为两讲（本讲 Part I 聚焦基础原理与高效架构；下一讲 Part II 聚焦推理优化），完整脉络如下（配图由 SANA 根据提示词 <em>&quot;a cyberpunk cat with a neon sign that says 'MIT'&quot;</em> 生成，体验地址 <code>https://sana-gen.mit.edu/</code>）：</p>
+<ol>
+<li><strong>扩散模型基础（Diffusion Models）</strong>
+<ul>
+<li>扩散建模基础（Basics of diffusion modeling）</li>
+<li>去噪扩散概率模型（Denoising diffusion models, DDPM）</li>
+<li>条件扩散模型（Conditional diffusion models）</li>
+<li>潜在扩散模型（Latent diffusion models, LDM）</li>
+</ul>
+</li>
+<li><strong>高效架构设计（Efficient Architecture）</strong>
+<ul>
+<li>深度压缩自编码器（Deep compression autoencoder, DC-AE / DC-AE 1.5）</li>
+<li>混合线性注意力（Hybrid linear attention：SANA、SANA-Video、SANA-WM、ForeAct）</li>
+<li>长上下文流式生成（Long context：LongLive / LongLive 2.0）</li>
+</ul>
+</li>
+<li><strong>推理优化（Inference Optimization，下讲预告）</strong>
+<ul>
+<li>量化（Quantization）</li>
+<li>稀疏化（Sparsity）</li>
+<li>蒸馏（Distillation）</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="2-去噪扩散概率模型ddpmslides-817">2. 去噪扩散概率模型（DDPM）（Slides 8–17）</h2>
+<p>去噪扩散概率模型（Denoising Diffusion Probabilistic Models, DDPM；[Ho et al., NeurIPS 2020]，理论源头可追溯至非平衡热力学无监督学习 [Sohl-Dickstein et al., ICML 2015]）由两个互逆过程构成：</p>
+<ol>
+<li><strong>前向扩散过程（Forward Diffusion Process，固定不可学习）</strong>：向输入数据 $\mathbf{x}_0$ 逐步添加微量高斯噪声，逐渐“破坏”数据结构，使其最终退化为标准高斯分布噪声 $\mathbf{x}_T$。</li>
+<li><strong>反向去噪过程（Reverse Denoising Process，可学习的生成过程）</strong>：从平稳先验分布采样的纯噪声编码出发，通过神经网络逐步去噪，从而“创造”出符合真实数据分布的样本 $\mathbf{x}_0$。</li>
+</ol>
+<h3 id="21-前向过程forward-process与扩散核diffusion-kernel">2.1 前向过程（Forward Process）与扩散核（Diffusion Kernel）</h3>
+<p>在前向马尔可夫链 $\mathbf{x}_0 \to \mathbf{x}_1 \to \mathbf{x}_2 \to \dots \to \mathbf{x}_T$ 中，每一步加噪定义为高斯转移核：</p>
+<p>\[
+q(\mathbf{x}_t \mid \mathbf{x}_{t-1}) := \mathcal{N}\!\left(\mathbf{x}_t;\; \sqrt{1 - \beta_t}\,\mathbf{x}_{t-1},\; \beta_t \mathbf{I}\right)
+\]</p>
+<p>其中 $\beta_t \in (0, 1)$ 是预先定义好的方差调度（Variance Schedule），随时间步 $t$ 递增以控制扩散速度；均值缩放因子为 $\sqrt{1-\beta_t}$，协方差矩阵为 $\beta_t \mathbf{I}$。</p>
+<p><strong>关键问题</strong>：训练时若要获得任意时刻 $t$ 的带噪样本 $\mathbf{x}_t$，是否必须从 $\mathbf{x}_0$ 递归采样 $t$ 步？能否直接写出 $q(\mathbf{x}_t \mid \mathbf{x}_0)$ 的闭式表达？</p>
+<p>令 $\alpha_t = 1 - \beta_t$，并定义累积乘积 $\bar{\alpha}_t = \prod_{i=1}^{t} \alpha_i$。利用重参数化技巧及独立高斯分布的可加性 $\mathcal{N}(\mathbf{0}, \sigma_1^2 \mathbf{I}) + \mathcal{N}(\mathbf{0}, \sigma_2^2 \mathbf{I}) = \mathcal{N}(\mathbf{0}, (\sigma_1^2 + \sigma_2^2)\mathbf{I})$，可逐层展开：</p>
+<p>\[
+\begin{aligned}
+\mathbf{x}_t &= \sqrt{1 - \beta_t}\,\mathbf{x}_{t-1} + \sqrt{\beta_t}\,\boldsymbol{\epsilon}_{t-1} \qquad (\boldsymbol{\epsilon}_{t-1} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})) \\
+&= \sqrt{\alpha_t}\,\mathbf{x}_{t-1} + \sqrt{1 - \alpha_t}\,\boldsymbol{\epsilon}_{t-1} \\
+&= \sqrt{\alpha_t \alpha_{t-1}}\,\mathbf{x}_{t-2} + \sqrt{\alpha_t - \alpha_t \alpha_{t-1}}\,\boldsymbol{\epsilon}_{t-2} + \sqrt{1 - \alpha_t}\,\boldsymbol{\epsilon}_{t-1} \qquad (\boldsymbol{\epsilon}_{t-2} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})) \\
+&= \sqrt{\alpha_t \alpha_{t-1}}\,\mathbf{x}_{t-2} + \sqrt{1 - \alpha_t \alpha_{t-1}}\,\bar{\boldsymbol{\epsilon}}_{t-2} \\
+&= \cdots \\
+&= \sqrt{\alpha_t \alpha_{t-1} \cdots \alpha_1}\,\mathbf{x}_0 + \sqrt{1 - \alpha_t \alpha_{t-1} \cdots \alpha_1}\,\boldsymbol{\epsilon} \\
+&= \sqrt{\bar{\alpha}_t}\,\mathbf{x}_0 + \sqrt{1 - \bar{\alpha}_t}\,\boldsymbol{\epsilon}, \qquad \boldsymbol{\epsilon} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})
+\end{aligned}
+\]</p>
+<p>由此得到<strong>扩散核（Diffusion Kernel）</strong>，支持直接从时刻 $0$ 一步采样到任意时刻 $t$：</p>
+<p>\[
+q(\mathbf{x}_t \mid \mathbf{x}_0) = \mathcal{N}\!\left(\mathbf{x}_t;\; \sqrt{\bar{\alpha}_t}\,\mathbf{x}_0,\; (1 - \bar{\alpha}_t)\mathbf{I}\right)
+\]</p>
+<p>实际采样公式为 $\mathbf{x}_t = \sqrt{\bar{\alpha}_t}\mathbf{x}_0 + \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon}$，其中 $\boldsymbol{\epsilon} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$。调度参数 $\beta_t$ 的设计需保证当 $t = T$ 时 $\bar{\alpha}_T \to 0$，从而有 $q(\mathbf{x}_T \mid \mathbf{x}_0) \approx \mathcal{N}(\mathbf{0}, \mathbf{I})$。</p>
+<h3 id="22-反向过程reverse-process">2.2 反向过程（Reverse Process）</h3>
+<p>当每一步的噪声方差 $\beta_t$ 足够小时，真实反向转移分布 $q(\mathbf{x}_{t-1} \mid \mathbf{x}_t)$ 也近似服从高斯分布。因此，我们用参数化的神经网络去噪分布来拟合反向过程：</p>
+<p>\[
+p(\mathbf{x}_T) = \mathcal{N}(\mathbf{0}, \mathbf{I}), \qquad p_\theta(\mathbf{x}_{t-1} \mid \mathbf{x}_t) = \mathcal{N}\!\left(\mathbf{x}_{t-1};\; \boldsymbol{\mu}_\theta(\mathbf{x}_t, t),\; \sigma_t^2 \mathbf{I}\right)
+\]</p>
+<p>其中方差通常可取固定调度（例如 $\sigma_t^2 = \beta_t$），随时间步 $t$ 线性上升，而均值 $\boldsymbol{\mu}_\theta(\mathbf{x}_t, t)$ 由神经网络学习。</p>
+<h3 id="23-ddpm-训练算法">2.3 DDPM 训练算法</h3>
+<p>DDPM 不直接回归均值，而是训练一个噪声预测网络 $\boldsymbol{\epsilon}_\theta(\mathbf{x}_t, t)$，根据带噪图像 $\mathbf{x}_t$ 与时间步 $t$ 预测前向过程中加入的高斯噪声 $\boldsymbol{\epsilon}$。训练损失为均方误差（MSE Loss）：</p>
+<p>\[
+\mathcal{L} = \mathbb{E}_{t \sim \mathcal{U}(1, T),\; \mathbf{x}_0 \sim q(\mathbf{x}_0),\; \boldsymbol{\epsilon} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})} \left[ \left\| \boldsymbol{\epsilon} - \boldsymbol{\epsilon}_\theta\!\left(\sqrt{\bar{\alpha}_t}\,\mathbf{x}_0 + \sqrt{1 - \bar{\alpha}_t}\,\boldsymbol{\epsilon},\; t\right) \right\|^2 \right]
+\]</p>
+<p><strong>算法 1：DDPM 训练（Training）</strong></p>
+<pre><code class="hljs language-text">repeat
+    x_0 ~ q(x_0)
+    t ~ Uniform({1, ..., T})
+    epsilon ~ N(0, I)
+    x_t &lt;- sqrt(alpha_bar_t) * x_0 + sqrt(1 - alpha_bar_t) * epsilon
+    Take gradient descent step on grad_theta || epsilon - epsilon_theta(x_t, t) ||^2
+until converged
+</code></pre>
+<p>数据流执行过程：将干净图像 $\mathbf{x}_0$ 乘以 $\sqrt{\bar{\alpha}_t}$，将标准高斯噪声 $\boldsymbol{\epsilon}$ 乘以 $\sqrt{1-\bar{\alpha}_t}$，两者相加得到 $\mathbf{x}_t$；将 $(\mathbf{x}_t, t)$ 送入网络 $\boldsymbol{\epsilon}_\theta$ 输出预测噪声 $\boldsymbol{\epsilon}_\theta(\mathbf{x}_t, t)$，再与真实噪声 $\boldsymbol{\epsilon}$ 计算 MSE 损失并反向传播。</p>
+<h3 id="24-ddpm-采样算法">2.4 DDPM 采样算法</h3>
+<p>在推理采样阶段，反向高斯转移的均值可由噪声预测网络表示为：</p>
+<p>\[
+\boldsymbol{\mu}_\theta(\mathbf{x}_t, t) = \frac{1}{\sqrt{\alpha_t}}\left(\mathbf{x}_t - \frac{1 - \alpha_t}{\sqrt{1 - \bar{\alpha}_t}}\,\boldsymbol{\epsilon}_\theta(\mathbf{x}_t, t)\right)
+\]</p>
+<p><strong>算法 2：DDPM 采样（Sampling）</strong></p>
+<pre><code class="hljs language-text">x_T ~ N(0, I)
+for all t from T to 1 do
+    epsilon ~ N(0, I)     (Note: epsilon = 0 at t = 1)
+    mu &lt;- (1 / sqrt(alpha_t)) * (x_t - ((1 - alpha_t) / sqrt(1 - alpha_bar_t)) * epsilon_theta(x_t, t))
+    x_{t-1} &lt;- mu + sigma_t * epsilon
+end for
+return x_0
+</code></pre>
+<figure class="book-figure"><img src="../assets/images/lec17_s17.png" alt="Lecture 17 Slide 17：DDPM 采样算法流程图与调度曲线。上方三幅曲线展示了 t 从 0 到 1000 时 alpha_t（1.000 线性降至 0.980）、累积乘积 alpha_bar_t（1.0 呈 S 型衰减至 0.0）与方差 sigma_t^2（0.000 线性增至 0.020）的变化规律；下方数据流展示了单步反向去噪如何通过模型 epsilon_theta 预测噪声、经缩放相减得到均值 mu，再叠加随机扰动 sigma_t * epsilon 生成 x_{t-1}。" loading="lazy" /><figcaption>Lecture 17 Slide 17：DDPM 采样算法流程图与调度曲线。上方三幅曲线展示了 t 从 0 到 1000 时 alpha_t（1.000 线性降至 0.980）、累积乘积 alpha_bar_t（1.0 呈 S 型衰减至 0.0）与方差 sigma_t^2（0.000 线性增至 0.020）的变化规律；下方数据流展示了单步反向去噪如何通过模型 epsilon_theta 预测噪声、经缩放相减得到均值 mu，再叠加随机扰动 sigma_t * epsilon 生成 x_{t-1}。</figcaption></figure>
+<hr>
+<h2 id="3-条件图像生成与引导机制slides-1825">3. 条件图像生成与引导机制（Slides 18–25）</h2>
+<h3 id="31-无条件模型与条件模型">3.1 无条件模型与条件模型</h3>
+<p>无条件扩散模型学习 $p_\theta(\mathbf{x}_{t-1} \mid \mathbf{x}_t) = \mathcal{N}(\mathbf{x}_{t-1}; \boldsymbol{\mu}_\theta(\mathbf{x}_t, t), \sigma_t^2 \mathbf{I})$，网络输入仅为 $(\mathbf{x}_t, t)$；条件扩散模型则额外引入条件信号 $c$（如类别标签、文本提示、空间掩码等），建模：</p>
+<p>\[
+p_\theta(\mathbf{x}_{t-1} \mid \mathbf{x}_t, c) = \mathcal{N}\!\left(\mathbf{x}_{t-1};\; \boldsymbol{\mu}_\theta(\mathbf{x}_t, t, c),\; \sigma_t^2 \mathbf{I}\right)
+\]</p>
+<p>对应噪声预测网络变为 $\boldsymbol{\epsilon}_\theta(\mathbf{x}_t, t, c)$。直接将 $\boldsymbol{\epsilon}_\theta(\mathbf{x}_t, t, c)$ 代入 DDPM 采样循环即为<strong>朴素条件采样（Naive Conditional Sampling）</strong>。</p>
+<h3 id="32-分类器引导classifier-guidance">3.2 分类器引导（Classifier Guidance）</h3>
+<p>为了以生成多样性换取更高的图像保真度与条件一致性（Trade Diversity for Quality），[Dhariwal &amp; Nichol, NeurIPS 2021]（<em>Diffusion Models Beat GANs on Image Synthesis</em>）提出<strong>分类器引导（Classifier Guidance）</strong>。针对类别条件生成 $p_\theta(\mathbf{x}_t \mid c)$，额外在带噪图像上训练一个时间相关的分类器 $p_\phi(c \mid \mathbf{x}_t)$，并定义经引导强度 $\omega$ 加权后的目标分布：</p>
+<p>\[
+\tilde{p}_\theta(\mathbf{x}_t \mid c) \propto p_\theta(\mathbf{x}_t \mid c)\, p_\phi(c \mid \mathbf{x}_t)^\omega
+\]</p>
+<p>在对数概率空间中，上式转化为：</p>
+<p>\[
+\log \tilde{p}_\theta(\mathbf{x}_t \mid c) = \log p_\theta(\mathbf{x}_t \mid c) + \omega \log p_\phi(c \mid \mathbf{x}_t) + C
+\]</p>
+<p>采样每一步均在均值更新项中注入分类器对数似然关于 $\mathbf{x}_t$ 的梯度，鼓励生成样本被分类器判别为目标类别 $c$：</p>
+<p><strong>算法 3：分类器引导采样（Classifier-Guided Sampling）</strong></p>
+<pre><code class="hljs language-text">Given: Classifier p_phi(c | x_t)
+Input: class label c, guidance strength omega
+x_T ~ N(0, I)
+for all t from T to 1 do
+    epsilon ~ N(0, I)
+    mu &lt;- (1 / sqrt(alpha_t)) * (x_t - ((1 - alpha_t) / sqrt(1 - alpha_bar_t)) * epsilon_theta(x_t, t, c))
+          + omega * sigma_t * grad_{x_t} log p_phi(c | x_t)
+    x_{t-1} &lt;- mu + sigma_t * epsilon
+end for
+return x_0
+</code></pre>
+<p><strong>实验结果与局限性</strong>：</p>
+<ul>
+<li><strong>实验对比</strong>：增大引导权重 $\omega$ 通常会带来更优的生成质量，但降低样本多样性。例如讲义展示的结果中，$\omega = 1$ 时 $\text{FID} = 33.0$，而提升至 $\omega = 10$ 时 $\text{FID}$ 显著改善至 $12.0$。</li>
+<li><strong>两大局限</strong>：
+<ol>
+<li>仅适用于离散类别条件（class condition），难以直接泛化到自由文本或像素级空间条件；</li>
+<li>必须额外在带噪数据分布上训练一个独立的分类器网络 $p_\phi(c \mid \mathbf{x}_t)$。</li>
+</ol>
+</li>
+</ul>
+<h3 id="33-无分类器引导classifier-free-guidance-cfg">3.3 无分类器引导（Classifier-Free Guidance, CFG）</h3>
+<p>为摆脱额外分类器并支持任意形态的条件输入，[Ho &amp; Salimans, 2021]（<em>Classifier-Free Diffusion Guidance</em>）提出 <strong>CFG</strong>。利用贝叶斯定理（Bayes' Rule），隐式分类器后验可由条件模型与无条件模型之比表示：</p>
+<p>\[
+p_\theta(c \mid \mathbf{x}_t) \propto \frac{p_\theta(\mathbf{x}_t \mid c)}{p_\theta(\mathbf{x}_t)}
+\]</p>
+<p>将其代入分类器引导定义的目标分布：</p>
+<p>\[
+\tilde{p}_\theta(\mathbf{x}_t \mid c) \propto p_\theta(\mathbf{x}_t \mid c) \left[\frac{p_\theta(\mathbf{x}_t \mid c)}{p_\theta(\mathbf{x}_t)}\right]^\omega = \frac{p_\theta(\mathbf{x}_t \mid c)^{\omega + 1}}{p_\theta(\mathbf{x}_t)^\omega}
+\]</p>
+<p>在对数空间中取梯度，可得：</p>
+<p>\[
+\log \tilde{p}_\theta(\mathbf{x}_t \mid c) = (\omega + 1)\log p_\theta(\mathbf{x}_t \mid c) - \omega \log p_\theta(\mathbf{x}_t) + C
+\]</p>
+<p>因此在噪声预测空间中，只需将条件前向输出与无条件前向输出按线性外推组合即可：</p>
+<p>\[
+\tilde{\boldsymbol{\epsilon}} = (\omega + 1)\,\boldsymbol{\epsilon}_\theta(\mathbf{x}_t, t, c) - \omega\,\boldsymbol{\epsilon}_\theta(\mathbf{x}_t, t)
+\]</p>
+<p><strong>算法 4：无分类器引导采样（Classifier-Free Guidance Sampling）</strong></p>
+<pre><code class="hljs language-text">Input: condition c, guidance strength omega
+x_T ~ N(0, I)
+for all t from T to 1 do
+    epsilon ~ N(0, I)
+    epsilon_tilde &lt;- (omega + 1) * epsilon_theta(x_t, t, c) - omega * epsilon_theta(x_t, t)
+    mu &lt;- (1 / sqrt(alpha_t)) * (x_t - ((1 - alpha_t) / sqrt(1 - alpha_bar_t)) * epsilon_tilde)
+    x_{t-1} &lt;- mu + sigma_t * epsilon
+end for
+return x_0
+</code></pre>
+<ul>
+<li><strong>计算代价警示</strong>：由于每一步去噪都必须同时执行一次条件前向 $\boldsymbol{\epsilon}_\theta(\mathbf{x}_t, t, c)$ 与一次无条件前向 $\boldsymbol{\epsilon}_\theta(\mathbf{x}_t, t)$ 并融合结果，CFG 会直接使推理 <strong>FLOPs 翻倍（double the FLOPs）</strong>。</li>
+<li><strong>效果与优势</strong>：对比无引导（No Guidance）与 $\omega = 4$ 的生成结果，增大 $\omega$ 同样显著提升画面锐度与语义契合度（以多样性为代价）。CFG 的核心优势在于：（1）可泛化到文本、布局、深度图等<strong>任意条件形式</strong>；（2）<strong>无需训练额外网络</strong>（训练时随机丢弃条件 $c$ 即可让同一网络同时学会条件与无条件预测）。</li>
+</ul>
+<hr>
+<h2 id="4-潜在扩散模型latent-diffusion-models-ldmslides-2629">4. 潜在扩散模型（Latent Diffusion Models, LDM）（Slides 26–29）</h2>
+<p>直接在高分辨率像素空间执行扩散计算量极大。[Rombach et al., CVPR 2022]（<em>High-Resolution Image Synthesis with Latent Diffusion Models</em>）提出将<strong>预训练变分自编码器（VAE）</strong>与<strong>扩散模型</strong>结合：</p>
+<ol>
+<li>先用预训练 VAE 的编码器 $E$ 将高分辨率图像 $\mathbf{x}_0$ 压缩为空间分辨率降至 $\frac{1}{8} \sim \frac{1}{4}$ 的紧凑潜变量 $\mathbf{z}$（VAE 通过重建损失预训练，解码器 $D$ 可将 $\mathbf{z}$ 还原为 $\mathbf{x}_0'$）；</li>
+<li>将扩散模型施加在低维潜空间上，大幅降低去噪难度并显著加速高分辨率合成。</li>
+</ol>
+<p><strong>算法 5：潜空间训练（Latent Space Training）</strong></p>
+<pre><code class="hljs language-text">Given: Pre-trained encoder E
+repeat
+    x_0 ~ q(x_0)
+    z_0 &lt;- E(x_0)
+    t ~ Uniform({1, ..., T})
+    epsilon ~ N(0, I)
+    z_t &lt;- sqrt(alpha_bar_t) * z_0 + sqrt(1 - alpha_bar_t) * epsilon
+    Take gradient descent step on grad_theta || epsilon - epsilon_theta(z_t, t) ||^2
+until converged
+</code></pre>
+<p><strong>算法 6：潜空间采样（Latent Space Sampling）</strong></p>
+<pre><code class="hljs language-text">Given: Pre-trained decoder D
+z_T ~ N(0, I)
+for all t from T to 1 do
+    epsilon ~ N(0, I)
+    mu &lt;- (1 / sqrt(alpha_t)) * (z_t - ((1 - alpha_t) / sqrt(1 - alpha_bar_t)) * epsilon_theta(z_t, t))
+    z_{t-1} &lt;- mu + sigma_t * epsilon
+end for
+x_0 &lt;- D(z_0)
+return x_0
+</code></pre>
+<figure class="book-figure"><img src="../assets/images/lec17_s29.png" alt="Lecture 17 Slide 29：潜在扩散模型（LDM）采样流程与算法。左侧给出潜空间 T 步迭代去噪并最终调用预训练解码器 D(z_0) 的伪代码；右侧流程图清晰展示所有 T 步耗时的扩散前向均在压缩后的潜空间执行，仅在最后一步通过红色框标出的 Decoder 一次性解码回像素空间图像 x_0。" loading="lazy" /><figcaption>Lecture 17 Slide 29：潜在扩散模型（LDM）采样流程与算法。左侧给出潜空间 T 步迭代去噪并最终调用预训练解码器 D(z_0) 的伪代码；右侧流程图清晰展示所有 T 步耗时的扩散前向均在压缩后的潜空间执行，仅在最后一步通过红色框标出的 Decoder 一次性解码回像素空间图像 x_0。</figcaption></figure>
+<hr>
+<h2 id="5-高效架构-i深度压缩自编码器dc-ae-与-dc-ae-15slides-3041">5. 高效架构 I：深度压缩自编码器（DC-AE 与 DC-AE 1.5）（Slides 30–41）</h2>
+<p>在进入高效架构章节后，讲义首先介绍 MIT HAN Lab 发表于 ICLR 2025 的 <strong>DC-AE</strong>（<em>Deep Compression Autoencoder for Efficient High-Resolution Diffusion Models</em>, [Chen et al., ArXiv 2024 / ICLR 2025]）。</p>
+<h3 id="51-从-8times-到-64times-空间压缩的瓶颈">5.1 从 $8\times$ 到 $64\times$ 空间压缩的瓶颈</h3>
+<p>传统 Stable Diffusion VAE（SD-VAE）采用 $f8$（$8\times$ 空间下采样），将 $H \times W$ 图像映射到 $(H/8) \times (W/8)$。对于 2K/4K 高分辨率图像，潜空间 Token 数量依然庞大。DC-AE 将空间压缩比推升至 $f32$、$f64$ 乃至 $f128$（在 $f64$ 下图像被压缩至 $W/64 \times H/64$）。</p>
+<p>然而，直接增大传统自编码器的下采样倍率会触发严重的重建质量崩溃——<strong>高空间压缩比的自编码器极难优化</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">空间压缩倍率</th>
+<th style="text-align:center">SD-VAE 重建 rFID（越低越好 $\downarrow$）</th>
+<th style="text-align:center">DC-AE 重建 rFID（越低越好 $\downarrow$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>$f8$</strong></td>
+<td style="text-align:center"><code>0.90</code></td>
+<td style="text-align:center">—（见消融表：<code>0.49</code>）</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$f32$</strong></td>
+<td style="text-align:center"><code>2.04</code></td>
+<td style="text-align:center"><code>0.69</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$f64$</strong></td>
+<td style="text-align:center"><code>28.3</code></td>
+<td style="text-align:center"><code>0.81</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$f128$</strong></td>
+<td style="text-align:center"><code>64.4</code></td>
+<td style="text-align:center"><code>0.96</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>SD-VAE 在 $f64$ 和 $f128$ 时 rFID 分别飙升至 <code>28.3</code> 与 <code>64.4</code>，几乎丧失可用性；而 DC-AE 在 $f32 / f64 / f128$ 全档位均将 rFID 压制在 <code>1.0</code> 以下，实现<strong>高压缩比且无损画质</strong>。</p>
+<h3 id="52-核心创新一残差自编码residual-autoencoding">5.2 核心创新一：残差自编码（Residual Autoencoding）</h3>
+<p>为了解决高压缩比下的优化难题，DC-AE 重新设计了编码器与解码器的上下采样模块（Slide 34）：</p>
+<ul>
+<li><strong>传统 SD-VAE 架构</strong>：编码器末端依次经过 Group Norm $\to$ SiLU $\to$ $3\times 3$ Conv $\to$ $1\times 1$ Conv 输出潜变量 $(H, W, 32)$；解码器起始再经 $1\times 1$ Conv $\to$ $3\times 3$ Conv 还原。所有空间-通道映射完全依赖可学习卷积从头拟合。</li>
+<li><strong>DC-AE 残差自编码架构</strong>：
+<ul>
+<li><strong>下采样块（Downsample Block）</strong>：在常规 $3\times 3$ 卷积旁路并行增加一条无参数的 <strong>Space-to-Channel（空间转通道）+ Channel Averaging（通道平均）</strong> 残差捷径，将 $(H, W, 1024)$ 直接恒等聚合到 $(H, W, 32)$，使卷积分支只需学习残差。</li>
+<li><strong>上采样块（Upsample Block）</strong>：在常规 $3\times 3$ 卷积旁路并行增加 <strong>Channel-to-Space（通道转空间）+ Channel Duplicating（通道复制）</strong> 残差捷径，将 $(H, W, 32)$ 直接映射回 $(H, W, 1024)$。</li>
+</ul>
+</li>
+</ul>
+<p><strong>残差自编码消融实验（rFID $\downarrow$）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">空间压缩倍率</th>
+<th style="text-align:center">无残差自编码（Without Residual Autoencoding）</th>
+<th style="text-align:center">加入残差自编码（With Residual Autoencoding）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>$f8$</strong></td>
+<td style="text-align:center"><code>0.90</code></td>
+<td style="text-align:center"><code>0.49</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$f32$</strong></td>
+<td style="text-align:center"><code>2.04</code></td>
+<td style="text-align:center"><code>0.51</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$f64$</strong></td>
+<td style="text-align:center"><code>28.3</code></td>
+<td style="text-align:center"><code>0.50</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>引入残差自编码后，$f64$ 的 rFID 直接从 <code>28.3</code> 断崖式下降至 <code>0.50</code>，与 $f8$ 几乎持平。</p>
+<h3 id="53-核心创新二解耦高分辨率自适应decoupled-high-resolution-adaptation">5.3 核心创新二：解耦高分辨率自适应（Decoupled High-Resolution Adaptation）</h3>
+<p>第二个挑战是高压缩比自编码器在跨分辨率泛化与对抗损失（GAN Loss）联合训练时的不稳定性。DC-AE 将训练解耦为三个阶段（Slides 35–38）：</p>
+<ol>
+<li><strong>阶段 1：低分辨率全量训练（Phase 1: Low-Resolution Full Training）</strong>——在低分辨率图像上仅使用重建损失（Reconstruction Loss）训练完整编码器与解码器。</li>
+<li><strong>阶段 2：高分辨率潜空间自适应（Phase 2: High-Resolution Latent Adaptation）</strong>——在高分辨率图像上仅用重建损失进行轻量潜空间适配，消除直接迁移到高分辨率时的泛化塌陷。</li>
+<li><strong>阶段 3：低分辨率局部精炼（Phase 3: Low-Resolution Local Refinement）</strong>——<strong>将 GAN Loss 从全模型训练中解耦出来</strong>，冻结编码器与解码器主体，仅在低分辨率图像上利用 <code>Reconstruction Loss + GAN Loss</code> 精炼解码器顶部局部输出层。</li>
+</ol>
+<p><strong>阶段 2 高分辨率自适应消融（rFID $\downarrow$，Slide 37）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">评估配置</th>
+<th style="text-align:center">$f8$</th>
+<th style="text-align:center">$f32$</th>
+<th style="text-align:center">$f64$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">无解耦 HR 自适应（$256\times 256$ 测试）</td>
+<td style="text-align:center"><code>0.49</code></td>
+<td style="text-align:center"><code>0.51</code></td>
+<td style="text-align:center"><code>0.50</code></td>
+</tr>
+<tr>
+<td style="text-align:left">无解耦 HR 自适应（直接 $1024\times 1024$ 测试）</td>
+<td style="text-align:center"><code>0.24</code></td>
+<td style="text-align:center"><code>0.19</code></td>
+<td style="text-align:center"><code>7.40</code>（严重退化）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>启用解耦 HR 自适应（$1024\times 1024$ 测试）</strong></td>
+<td style="text-align:center"><strong><code>0.20</code></strong></td>
+<td style="text-align:center"><strong><code>0.17</code></strong></td>
+<td style="text-align:center"><strong><code>0.18</code></strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>阶段 3 GAN 局部精炼消融（FID $\downarrow$，Slide 36）</strong>：</p>
+<ul>
+<li>无 GAN 损失（Without GAN Loss）：<code>FID = 3.82</code>（高频纹理略显平滑）；</li>
+<li>全模型联合 GAN 损失训练（Full Training with GAN Loss）：<code>FID = 0.82</code>；</li>
+<li><strong>解耦局部精炼（Local Refinement）</strong>：<code>FID = 0.69</code>（不仅训练更稳、成本更低，重建画质反超全量对抗训练）。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/lec17_s36.png" alt="Lecture 17 Slide 36：DC-AE 解耦高分辨率自适应中的局部精炼（Local Refinement）对比。左侧四组场景对比了无 GAN 损失（FID 3.82）、全量联合 GAN 损失训练（FID 0.82）与局部精炼（FID 0.69）的视觉纹理清晰度；右侧架构图标明在低分辨率局部精炼阶段，编码器与解码器主体均处于锁定冻结状态（锁形图标），仅解冻解码器最顶部的青色输出层以 Reconstruction Loss + GAN Loss 进行微调。" loading="lazy" /><figcaption>Lecture 17 Slide 36：DC-AE 解耦高分辨率自适应中的局部精炼（Local Refinement）对比。左侧四组场景对比了无 GAN 损失（FID 3.82）、全量联合 GAN 损失训练（FID 0.82）与局部精炼（FID 0.69）的视觉纹理清晰度；右侧架构图标明在低分辨率局部精炼阶段，编码器与解码器主体均处于锁定冻结状态（锁形图标），仅解冻解码器最顶部的青色输出层以 Reconstruction Loss + GAN Loss 进行微调。</figcaption></figure>
+<p>依托 DC-AE，潜扩散模型在类别条件图像生成等任务上获得了显著的训练与推理加速（Slide 39）。</p>
+<h3 id="54-dc-ae-15结构化潜空间通道slides-4041">5.4 DC-AE 1.5：结构化潜空间通道（Slides 40–41）</h3>
+<p>针对高压缩潜空间导致扩散模型前期收敛变慢的问题，<strong>DC-AE 1.5</strong> 进一步为潜空间引入<strong>按通道分层结构（Channel-wise Structure）</strong>：</p>
+<ul>
+<li><strong>前部潜通道（Front Latent Channels）</strong>负责编码全局物体结构（Object Structure）；</li>
+<li><strong>后部潜通道（Latter Latent Channels）</strong>负责编码高频图像细节（Image Details）。</li>
+</ul>
+<p>这一结构化先验使扩散模型训练获得了更优的缩放曲线（Scaling Curve）与整体效率，<strong>相比原始 DC-AE 实现高达 $6\times$ 的扩散模型训练收敛加速</strong>。</p>
+<hr>
+<h2 id="6-高效架构-iisanasana-videosana-wm-与-foreactslides-4264">6. 高效架构 II：SANA、SANA-Video、SANA-WM 与 ForeAct（Slides 42–64）</h2>
+<h3 id="61-sana线性扩散-transformericlr-2025-oral">6.1 SANA：线性扩散 Transformer（ICLR 2025 Oral）</h3>
+<p><strong>SANA</strong>（<em>Efficient High-Resolution Image Synthesis with Linear Diffusion Transformer</em>, [Xie et al., ArXiv 2024 / ICLR 2025 Oral]）结合深度压缩自编码器与线性注意力 DiT，在 A100 GPU 上实现了高达 <strong>$106\times$ 的高分辨率图像生成加速</strong>（Slide 50）。其核心设计包含三大组件：</p>
+<h4>（1）ReLU 线性注意力（ReLU Linear Attention，Slides 45–47）</h4>
+<p>标准 Softmax 注意力的相似度函数为非线性指数核：</p>
+<p>\[
+\text{Sim}(Q, K) = \exp\!\left(\frac{Q K^\top}{\sqrt{d}}\right)
+\]</p>
+<p>由于 $\exp(\cdot)$ 不可线性拆解，必须显式计算 $Q K^\top \in \mathbb{R}^{n \times n}$ 矩阵，时间与显存复杂度均为 $\mathcal{O}(n^2)$（精确算力为 $\mathcal{O}(n^2 d)$）。</p>
+<p>SANA 将非线性相似度替换为线性可分解核函数：</p>
+<p>\[
+\text{Sim}(Q, K) = \text{ReLU}(Q)\,\text{ReLU}(K)^\top
+\]</p>
+<p>若仍按 $(\text{ReLU}(Q)\text{ReLU}(K)^\top) V$ 顺序相乘，复杂度仍是 $\mathcal{O}(n^2)$；但利用<strong>矩阵乘法结合律 $(ab)c = a(bc)$</strong>，改变乘法顺序，先计算 $\text{ReLU}(K)^\top V \in \mathbb{R}^{d \times d}$，再左乘 $\text{ReLU}(Q) \in \mathbb{R}^{n \times d}$：</p>
+<p>\[
+\text{ReLU}(Q)\Big(\text{ReLU}(K)^\top V\Big)
+\]</p>
+<p>即可完全规避 $n \times n$ 中间矩阵，将复杂度从 $\mathcal{O}(n^2 d)$ 降至 <strong>$\mathcal{O}(n d^2)$</strong>（关于序列长度 $n$ 严格线性 $\mathcal{O}(n)$），在 2K/4K 高分辨率图像与长视频场景下带来数量级加速。</p>
+<h4>（2）小尺寸 LLM 文本编码器与复杂人类指令（Slide 48）</h4>
+<p>SANA 采用仅解码器结构的小尺寸大语言模型（Small LLM，如 Gemma-2-2B）替代传统 CLIP/T5 作为文本编码器，并结合上下文学习示例（In-Context-Learning Examples）系统提示模板，大幅增强对复杂人类指令的理解与遵循能力。</p>
+<h4>（3）多 VLM 重标注与 CLIPScore 加权采样（VLM Recaption，Slide 49）</h4>
+<p>为解决原始图文数据集描述过短或有偏的问题，SANA 设计了多视觉语言模型重标注流程：</p>
+<ol>
+<li>使用多个不同规模/架构的 VLM 对同一图像生成多条细粒度描述；</li>
+<li>计算每组图像-文本对的 CLIPScore；</li>
+<li>训练期间以 CLIPScore 作为采样权重动态选择描述，使不同 VLM 的描述优势互补。</li>
+</ol>
+<p>讲义给出完整实例对比：</p>
+<ul>
+<li><strong>Caption_original（CLIPScore: <code>25.67</code>）</strong>：<em>&quot;top view the written 'HAPPY VALENTINE' on a tart chocolate cake, black wood background&quot;</em></li>
+<li><strong>Caption_VILA-13B（CLIPScore: <code>26.33</code>）</strong>：准确描述了桌面、红心、红色糖霜写就的 <em>&quot;Happy Valentine's&quot;</em> 字样、木桌质地、心形彩屑及背景中虚化的红玫瑰花束。</li>
+<li><strong>Caption_VILA-3B（CLIPScore: <code>25.46</code>）</strong>：捕捉到了巧克力甘纳许光泽、巧克力碎屑、蛋糕略微偏离中心的构图及暗色背景对比，但在文本识别处误判为 <em>&quot;The image does not contain any discernible text&quot;</em>。</li>
+</ul>
+<p>通过按 CLIPScore 加权混采，模型既能学习 VILA-13B 的精准文字与语义，也能吸收不同 VLM 的构图与材质描写。</p>
+<h3 id="62-sana-video高效视频生成slides-5359">6.2 SANA-Video：高效视频生成（Slides 53–59）</h3>
+<p>将 SANA 的线性注意力思想扩展至视频生成，<strong>SANA-Video</strong> 提出三大核心贡献：</p>
+<ol>
+<li><strong>线性注意力（Linear Attention）</strong>：将时空注意力复杂度从 $\mathcal{O}(N^2 \times d)$ 降至 $\mathcal{O}(N \times d^2)$；</li>
+<li><strong>恒定显存 KV Cache（Constant KV Cache）</strong>：利用线性注意力的循环状态表示，实现固定显存占用的分块流式生成（seamless chunk-by-chunk generation）；</li>
+<li><strong>加入时间卷积（Adding Temporal Convolution）</strong>：弥补线性注意力在局部细粒度时空关联上的短板，增强局部信息提取能力。</li>
+</ol>
+<p><strong>综合性能（Slide 57）</strong>：与当前 SOTA 视频扩散模型相比，SANA-Video 在保持极具竞争力生成质量的同时实现 <strong>$16\times$ 加速</strong>，评测指标达到 <strong>83.71 T2V-VBench</strong> 与 <strong>88.02 I2V-VBench</strong>。</p>
+<p><strong>应用场景展示（Slides 58–59）</strong>：</p>
+<ul>
+<li><strong>文生视频（Text-to-Video）</strong>：包括“身着灰色定制西装与棕色毡帽的男子在日出石质屋顶露台与鸵鸟并肩漫步”以及“长着弯曲大角的棕色公牛在晴空尘土飞扬的旷野低角度慢动作飞奔”等 8K 电影级质感示例；</li>
+<li><strong>物理 AI 仿真（Physical AI Simulation, T2V）</strong>：包括第一人称视角下“双机械臂在卧室床铺上精细折叠浅灰色短裤（逼真织物物理特性）”以及“双机械臂在明亮超市货架精准拣选零食装入纸箱”的具身操作视频生成。</li>
+</ul>
+<h3 id="63-sana-wm可控世界模型slides-6063">6.3 SANA-WM：可控世界模型（Slides 60–63）</h3>
+<p><strong>SANA-WM（Controllable World Model）</strong> 将高效视频扩散推进至交互式世界探索：</p>
+<ul>
+<li><strong>架构设计（Slide 61）</strong>：采用 <strong>Hybrid Linear Attention（混合线性注意力）与 Gated DeltaNet</strong> 的可控世界模型流水线；</li>
+<li><strong>长视频效率分析（Slide 62）</strong>：在 H100 GPU 上针对 60 秒长视频生成，实现高达 <strong>$38\times$ 端到端加速</strong>、蒸馏后 <strong>$27\times$ DiT 加速</strong>与 <strong>$2.4\times$ 显存降低</strong>；循环线性变体随视频时长增长显存与延迟保持紧凑平稳，而全 Softmax 注意力模型在 60 秒处直接发生 <strong>OOM（显存溢出）</strong>；</li>
+<li><strong>世界探索示例（Slide 63）</strong>：支持左下角屏幕 WASD 键与虚拟摇杆实时交互控制，展示 4K 开放世界游戏渲染风格的第三人称银色跑车穿梭海滨小镇，以及第一人称日出雪岭群峰漫游。</li>
+</ul>
+<h3 id="64-foreact基于-sana-的具身未来预测slide-64">6.4 ForeAct：基于 SANA 的具身未来预测（Slide 64）</h3>
+<p><strong>ForeAct</strong> 利用 SANA 根据<strong>当前观测（Current Observation）+ 子任务指令（Subtask Instruction）</strong>直接生成高分辨率（$640 \times 480$）的<strong>未来预测观测（Predicted Observation）</strong>，以捕捉机器人微细操作动作：</p>
+<ul>
+<li><strong>深度压缩自编码器</strong>：采用 $32\times$ 压缩的 DC-AE；</li>
+<li><strong>线性 DiT 骨干</strong>：$1.6\text{B}$ 参数量，采用 $\mathcal{O}(n)$ 线性注意力与增强型 FFN 模块；</li>
+<li><strong>文本编码器</strong>：采用 Gemma-2-2B 作为小语言模型编码子任务指令；</li>
+<li><strong>条件融合方式</strong>：将噪声 Token 与条件 Token 直接拼接（Concat）作为线性 DiT 输入。</li>
+</ul>
+<hr>
+<h2 id="7-高效架构-iii长上下文流式视频生成-longlive-与-longlive-20slides-6576">7. 高效架构 III：长上下文流式视频生成 LongLive 与 LongLive 2.0（Slides 65–76）</h2>
+<h3 id="71-longlive实时交互长视频生成iclr-2026slides-6670">7.1 LongLive：实时交互长视频生成（ICLR 2026，Slides 66–70）</h3>
+<p><strong>LongLive</strong>（<em>Real-time Interactive Long Video Generation</em>, ICLR 2026）面向实时、可交互的长时视频流式生成，其核心建立在三项算法思想之上：</p>
+<ol>
+<li><strong>帧级注意力汇聚（Frame-level Attention Sink）</strong>：将视频起始帧作为固定的 Frame Sink 长期保留在注意力窗口左侧，同时对后续帧仅应用局部短窗口注意力（Short Window Attention），在保持恒定计算量的同时维持长达数十秒的画面稳定性与主体一致性。</li>
+<li><strong>面向交互的 KV 重缓存（KV Recache for Interaction）</strong>：当用户在视频流生成途中（如 0s、5s、10s、15s）切换文本提示词时，系统将历史视频特征与新提示词通过注意力重新交互计算，刷新得到 Recached Tokens，从而在不破坏前后视觉连贯性的前提下精准响应新指令。</li>
+<li><strong>流式长程微调（Streaming Long Tuning）</strong>：针对长视频自回归推理的曝光偏差与质量漂移问题进行长时流式微调。</li>
+</ol>
+<p>讲义以钢铁侠 20 秒四段交互式提示词切换为例展示了上述机制：</p>
+<ul>
+<li><strong>Prompt 1 (0s–5s)</strong>：<em>&quot;Iron Man walks toward through a war-torn, crumbling city at dusk.&quot;</em></li>
+<li><strong>Prompt 2 (5s–10s)</strong>：<em>&quot;The enemy fires emerald-green energy beams at him.&quot;</em></li>
+<li><strong>Prompt 3 (10s–15s)</strong>：<em>&quot;Iron Man fights back: right arm aimed, palm squared.&quot;</em></li>
+<li><strong>Prompt 4 (15s–20s)</strong>：<em>&quot;Tight, pulsed red repulsor blasts shoot from his palm.&quot;</em></li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/lec17_s68.png" alt="Lecture 17 Slide 68：LongLive 实时交互长视频生成的三大核心算法示意图。中央矩阵展示了 0s 至 20s 生成过程中纵轴 Query 与横轴 Key 的注意力掩码模式——最左侧一列为跨全程常驻的 Frame Sink（帧级注意力汇聚），对角线为固定宽度的 Short Window Attention（短窗口注意力）；在 5s、10s、15s 处提示词切换（Prompt 1 至 Prompt 4）时，右侧放大的虚线框展示了 KV Re-cache 机制如何将新提示词（New Prompt）与历史视频片段（Previous Video）做注意力交互以刷新缓存 Token，确保跨提示词切换的指令遵循能力。" loading="lazy" /><figcaption>Lecture 17 Slide 68：LongLive 实时交互长视频生成的三大核心算法示意图。中央矩阵展示了 0s 至 20s 生成过程中纵轴 Query 与横轴 Key 的注意力掩码模式——最左侧一列为跨全程常驻的 Frame Sink（帧级注意力汇聚），对角线为固定宽度的 Short Window Attention（短窗口注意力）；在 5s、10s、15s 处提示词切换（Prompt 1 至 Prompt 4）时，右侧放大的虚线框展示了 KV Re-cache 机制如何将新提示词（New Prompt）与历史视频片段（Previous Video）做注意力交互以刷新缓存 Token，确保跨提示词切换的指令遵循能力。</figcaption></figure>
+<h3 id="72-longlive-20从算法到基础设施slides-7176">7.2 LongLive 2.0：从算法到基础设施（Slides 71–76）</h3>
+<p><strong>LongLive 2.0</strong> 将 LongLive 1.0 的算法创新全面推进至底层软硬件协同基础设施（From Algorithm to Infrastructure），包含四大核心贡献：</p>
+<ol>
+<li><strong>NVFP4（W4A4）</strong>：在训练与推理全链路落地 4-bit 浮点权重与激活量化；</li>
+<li><strong>Balanced SP（均衡序列并行）</strong>：针对长视频多卡训练构建负载均衡的序列并行架构（Training Infrastructure: Balanced Sequence Parallel with NVFP4）；</li>
+<li><strong>Clean Pipeline（精简流水线）</strong>：系统化清理并精炼训练与部署配方；</li>
+<li><strong>Multi-shot Ability（多镜头叙事能力）</strong>：结合 Multi-shot Attention Sink 支持跨镜头故事连续生成。</li>
+</ol>
+<p>在<strong>推理基础设施（Slide 73）</strong>层面，LongLive 2.0 集成了五项关键系统优化：<strong>NVFP4 W4A4 计算 + NVFP4 KV Cache + 并行反量化（Parallel Dequantization）+ 异步解码（Asynchronous Decoding）+ 多镜头注意力汇聚（Multi-shot Attention Sink）</strong>。</p>
+<p><strong>Blackwell GPU 端到端实测收益（LongLive-2.0-5B，Slides 74–76）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">评测维度</th>
+<th style="text-align:center">BF16 基线（Baseline）</th>
+<th style="text-align:center">LongLive 2.0 NVFP4</th>
+<th style="text-align:left">提升倍数 / 备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>训练延迟（Training）</strong></td>
+<td style="text-align:center"><code>1372.9 ms</code></td>
+<td style="text-align:center"><code>639.5 ms</code>（NVFP4 SP）</td>
+<td style="text-align:left"><strong>$2.15\times$ 训练加速</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>推理延迟（Inference）</strong></td>
+<td style="text-align:center"><code>40.3 ms</code></td>
+<td style="text-align:center"><code>21.9 ms</code>（NVFP4 Few-step）</td>
+<td style="text-align:left"><strong>$1.84\times$ 推理加速，端到端 <code>45.7 FPS</code> 实时生成</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显存占用（Memory）</strong></td>
+<td style="text-align:center"><code>35.4 GB</code></td>
+<td style="text-align:center"><code>19.4 GB</code></td>
+<td style="text-align:left"><strong>$0.53\times$ 显存占用（近半削减）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>视觉质量（Multi-shot）</strong></td>
+<td style="text-align:center">基准画质</td>
+<td style="text-align:center">同等画质</td>
+<td style="text-align:left">同提示词并排对比视觉质量无损</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../assets/images/lec17_s76.png" alt="Lecture 17 Slide 76：LongLive 2.0 多镜头故事生成画质与 NVFP4 系统加速对比。左侧展示了实时流式多镜头生成的夜景街灯场景画面；右侧柱状图定量对比了 BF16 Baseline 与 NVFP4 方案：训练单步耗时由 1372.9 ms 降至 639.5 ms（2.15x 加速），推理耗时由 40.3 ms 降至 21.9 ms（1.84x 加速），显存占用由 35.4 GB 降至 19.4 GB（0.53x 显存），且保持同等视觉生成质量。" loading="lazy" /><figcaption>Lecture 17 Slide 76：LongLive 2.0 多镜头故事生成画质与 NVFP4 系统加速对比。左侧展示了实时流式多镜头生成的夜景街灯场景画面；右侧柱状图定量对比了 BF16 Baseline 与 NVFP4 方案：训练单步耗时由 1372.9 ms 降至 639.5 ms（2.15x 加速），推理耗时由 40.3 ms 降至 21.9 ms（1.84x 加速），显存占用由 35.4 GB 降至 19.4 GB（0.53x 显存），且保持同等视觉生成质量。</figcaption></figure>
+<hr>
+<h2 id="8-本讲总结与下讲预告slide-77">8. 本讲总结与下讲预告（Slide 77）</h2>
+<p>本讲系统完成了高效扩散模型上半部分的知识构建：</p>
+<ul>
+<li><strong>扩散模型基础</strong>：掌握了 DDPM 前向扩散核与反向去噪机制、Classifier Guidance 与 Classifier-Free Guidance 及其计算代价，以及 LDM 潜空间扩散范式；</li>
+<li><strong>高效架构演进</strong>：深入剖析了突破 $f64/f128$ 瓶颈的深度压缩自编码器（DC-AE / DC-AE 1.5）、将注意力复杂度从 $\mathcal{O}(N^2 d)$ 压至 $\mathcal{O}(N d^2)$ 的 SANA 线性扩散 Transformer 及其在视频（SANA-Video）、世界模型（SANA-WM）与具身智能（ForeAct）上的延伸，以及借助 Frame Sink、KV Recache 与 Blackwell NVFP4 基础设施实现 45.7 FPS 实时多镜头生成的 LongLive / LongLive 2.0。</li>
+</ul>
+<p>在下一讲（<strong>Lecture 18: Diffusion Models Part II</strong>）中，课程将聚焦<strong>推理阶段优化（Inference Optimization）</strong>，深入讲解扩散模型的<strong>量化（Quantization）、稀疏化（Sparsity）与蒸馏（Distillation）</strong>技术。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec16/"><span class="pager-dir">← 上一节 (Lec 16)</span><span class="pager-title">L16 视觉 Transformer</span></a>
+        <a class="pager-card next" href="../lec18/"><span class="pager-dir">下一节 (Lec 18) →</span><span class="pager-title">L18 扩散模型加速（下）</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-背景与课程规划slides-17">1. 背景与课程规划（Slides 1–7）</a></li><li class="toc-h3"><a href="#11-深度生成学习判别模型与生成模型">1.1 深度生成学习：判别模型与生成模型</a></li><li class="toc-h3"><a href="#12-扩散模型两讲课程路线图">1.2 扩散模型两讲课程路线图</a></li><li class="toc-h2"><a href="#2-去噪扩散概率模型ddpmslides-817">2. 去噪扩散概率模型（DDPM）（Slides 8–17）</a></li><li class="toc-h3"><a href="#21-前向过程forward-process与扩散核diffusion-kernel">2.1 前向过程（Forward Process）与扩散核（Diffusion Kernel）</a></li><li class="toc-h3"><a href="#22-反向过程reverse-process">2.2 反向过程（Reverse Process）</a></li><li class="toc-h3"><a href="#23-ddpm-训练算法">2.3 DDPM 训练算法</a></li><li class="toc-h3"><a href="#24-ddpm-采样算法">2.4 DDPM 采样算法</a></li><li class="toc-h2"><a href="#3-条件图像生成与引导机制slides-1825">3. 条件图像生成与引导机制（Slides 18–25）</a></li><li class="toc-h3"><a href="#31-无条件模型与条件模型">3.1 无条件模型与条件模型</a></li><li class="toc-h3"><a href="#32-分类器引导classifier-guidance">3.2 分类器引导（Classifier Guidance）</a></li><li class="toc-h3"><a href="#33-无分类器引导classifier-free-guidance-cfg">3.3 无分类器引导（Classifier-Free Guidance, CFG）</a></li><li class="toc-h2"><a href="#4-潜在扩散模型latent-diffusion-models-ldmslides-2629">4. 潜在扩散模型（Latent Diffusion Models, LDM）（Slides 26–29）</a></li><li class="toc-h2"><a href="#5-高效架构-i深度压缩自编码器dc-ae-与-dc-ae-15slides-3041">5. 高效架构 I：深度压缩自编码器（DC-AE 与 DC-AE 1.5）（Slides 30–41）</a></li><li class="toc-h3"><a href="#51-从-8times-到-64times-空间压缩的瓶颈">5.1 从 $8\times$ 到 $64\times$ 空间压缩的瓶颈</a></li><li class="toc-h3"><a href="#52-核心创新一残差自编码residual-autoencoding">5.2 核心创新一：残差自编码（Residual Autoencoding）</a></li><li class="toc-h3"><a href="#53-核心创新二解耦高分辨率自适应decoupled-high-resolution-adaptation">5.3 核心创新二：解耦高分辨率自适应（Decoupled High-Resolution Adaptation）</a></li><li class="toc-h3"><a href="#54-dc-ae-15结构化潜空间通道slides-4041">5.4 DC-AE 1.5：结构化潜空间通道（Slides 40–41）</a></li><li class="toc-h2"><a href="#6-高效架构-iisanasana-videosana-wm-与-foreactslides-4264">6. 高效架构 II：SANA、SANA-Video、SANA-WM 与 ForeAct（Slides 42–64）</a></li><li class="toc-h3"><a href="#61-sana线性扩散-transformericlr-2025-oral">6.1 SANA：线性扩散 Transformer（ICLR 2025 Oral）</a></li><li class="toc-h3"><a href="#62-sana-video高效视频生成slides-5359">6.2 SANA-Video：高效视频生成（Slides 53–59）</a></li><li class="toc-h3"><a href="#63-sana-wm可控世界模型slides-6063">6.3 SANA-WM：可控世界模型（Slides 60–63）</a></li><li class="toc-h3"><a href="#64-foreact基于-sana-的具身未来预测slide-64">6.4 ForeAct：基于 SANA 的具身未来预测（Slide 64）</a></li><li class="toc-h2"><a href="#7-高效架构-iii长上下文流式视频生成-longlive-与-longlive-20slides-6576">7. 高效架构 III：长上下文流式视频生成 LongLive 与 LongLive 2.0（Slides 65–76）</a></li><li class="toc-h3"><a href="#71-longlive实时交互长视频生成iclr-2026slides-6670">7.1 LongLive：实时交互长视频生成（ICLR 2026，Slides 66–70）</a></li><li class="toc-h3"><a href="#72-longlive-20从算法到基础设施slides-7176">7.2 LongLive 2.0：从算法到基础设施（Slides 71–76）</a></li><li class="toc-h2"><a href="#8-本讲总结与下讲预告slide-77">8. 本讲总结与下讲预告（Slide 77）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

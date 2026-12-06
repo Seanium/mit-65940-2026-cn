@@ -1,0 +1,1053 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 13：LLM 高效部署——SmoothQuant、AWQ、QServe 与投机解码 · 讲义精译版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="激活异常值迁移、权重通道保护（AWQ）、W4A8KV4 与 TinyChat/vLLM 系统优化" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec13/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link active" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 13 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 13：LLM 高效部署——SmoothQuant、AWQ、QServe 与投机解码</h1>
+        <p class="chapter-subtitle">激活异常值迁移、权重通道保护（AWQ）、W4A8KV4 与 TinyChat/vLLM 系统优化</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec13/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 MIT 6.5940（TinyML and Efficient AI Computing，主讲人 Song Han，共 84 页幻灯片）第 13 讲 <strong>大语言模型部署技术（LLM Deployment Techniques）</strong> 的完整中文讲义。课程系统梳理了大语言模型在云端与边缘端高效部署的三大核心支柱：<strong>量化（Quantization）</strong>、<strong>剪枝与稀疏性（Pruning &amp; Sparsity）</strong>以及<strong>大语言模型服务系统（LLM Serving Systems）</strong>，完整覆盖 SmoothQuant、AWQ、TinyChat、QServe（W4A8KV4）、Wanda、DejaVu、MoE、SpAtten、H2O、Quest、vLLM PagedAttention、Continuous Batching、FlashAttention 与 Speculative Decoding。</p>
+<hr>
+<h2 id="本讲路线图slides-13">本讲路线图（Slides 1–3）</h2>
+<ol>
+<li><strong>量化（Quantization）</strong>
+<ul>
+<li>权重-激活联合量化：SmoothQuant</li>
+<li>仅权重量化：AWQ 与 TinyChat</li>
+<li>进阶软硬件协同实践：QServe（W4A8KV4）</li>
+</ul>
+</li>
+<li><strong>剪枝与稀疏性（Pruning &amp; Sparsity）</strong>
+<ul>
+<li>权重稀疏性：Wanda</li>
+<li>上下文稀疏性：DejaVu、MoE（混合专家模型）</li>
+<li>注意力稀疏性：SpAtten、H2O、Quest</li>
+</ul>
+</li>
+<li><strong>大语言模型服务系统（LLM Serving Systems）</strong>
+<ul>
+<li>LLM 服务性能核心指标（TTFT、TPOT、Latency、Throughput）</li>
+<li>分页注意力：PagedAttention（vLLM）</li>
+<li>连续批处理：Continuous Batching</li>
+<li>IO 感知注意力：FlashAttention</li>
+<li>投机解码：Speculative Decoding</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="一大语言模型量化quantization">一、大语言模型量化（Quantization）</h2>
+<h3 id="11-量化回顾与-llm-激活离群值困境slides-48">1.1 量化回顾与 LLM 激活离群值困境（Slides 4–8）</h3>
+<p>量化通过降低数值表示的位宽（bit-width）来压缩模型体积、减少访存带宽占用并提升硬件计算效率。回顾第 5–6 讲的仿射线性量化（Affine Quantization），连续浮点范围 $[r_{\min}, r_{\max}]$ 通过浮点缩放因子 $S$（Scale）与整数零点 $Z$（Zero point，对应浮点 $0$）映射到离散整数网格 $[q_{\min}, q_{\max}]$。例如，2-bit 二进制补码的编码映射为：<code>01</code> $\to 1$、<code>00</code> $\to 0$、<code>11</code> $\to -1$、<code>10</code> $\to -2$。</p>
+<figure class="book-figure"><img src="../assets/images/lec13_s04.png" alt="Lecture 13 Slide 4：仿射量化将浮点区间映射到整数网格及 2-bit 二进制补码表示" loading="lazy" /><figcaption>Lecture 13 Slide 4：仿射量化将浮点区间映射到整数网格及 2-bit 二进制补码表示</figcaption></figure>
+<p>然而，<strong>朴素的量化方法在 LLM 上会出现严重的精度崩塌</strong>（Slide 5）：</p>
+<ul>
+<li>截至 2024 年，W8A8（8-bit 权重、8-bit 激活）量化早已成为卷积神经网络（CNN）的工业界标准，却无法直接照搬到 LLM 上。</li>
+<li>根本原因在于：当 LLM 参数规模扩展至 <strong>6.7B 以上</strong>时，激活张量中会涌现出<strong>系统性离群值（Systematic Outliers）</strong>，直接套用传统的 CNN 量化方法会摧毁模型精度。</li>
+</ul>
+<p>对 LLM 量化难度的解剖揭示了三条关键规律（Slides 6–8）：</p>
+<ol>
+<li><strong>权重极易量化，激活极难量化</strong>：权重分布平滑均匀，动态范围窄；而激活中存在幅值高达 $\sim 70$ 的极端离群值，直接量化会导致其余绝大多数正常数值被压缩到极少数离散档位中。</li>
+<li><strong>离群值持续出现在固定通道中</strong>：这些激活离群值并非随机散落，而是跨不同 token 稳定聚集在少数固定特征通道（fixed channels）上。</li>
+<li><strong>核心思想——迁移量化难度（Migrate the Quantization Difficulty）</strong>：既然离群值固定在某些通道上，就可以将这些通道的激活值缩小（例如 $\times 0.1$），同时将对应通道的权重值等比例放大（例如 $\times 10$）。由于权重本身分布非常平滑，放大后依然容易量化；而激活的尖峰被削平，同样变得容易量化，从而实现权重与激活的“双赢”。</li>
+</ol>
+<hr>
+<h3 id="12-smoothquant权重-激活联合量化slides-916">1.2 SmoothQuant：权重-激活联合量化（Slides 9–16）</h3>
+<h4>激活平滑数学原理与三阶段流程（Slides 9–12）</h4>
+<p>SmoothQuant 引入逐通道平滑因子向量 $s \in \mathbb{R}^{C_i}$，通过数学等价变换将激活中的量化难度按可控比例迁移至权重：</p>
+<p>\[
+Y = \bigl(X \operatorname{diag}(s)^{-1}\bigr) \cdot \bigl(\operatorname{diag}(s) W\bigr) = \hat{X} \hat{W}
+\]</p>
+<p>其中第 $j$ 个输入通道的平滑因子定义为：</p>
+<p>\[
+s_j = \frac{\max(|X_j|)^{\alpha}}{\max(|W_j|)^{1-\alpha}}, \quad j = 1, 2, \dots, C_i
+\]</p>
+<p>参数 $\alpha \in [0, 1]$ 称为<strong>迁移强度（Migration Strength）</strong>，用于控制从激活迁移到权重的量化难度比例。</p>
+<p>幻灯片给出了一组 $\alpha = 0.5$ 的完整数值矩阵演算示例，直观展示 SmoothQuant 的三个执行阶段：</p>
+<ul>
+<li><strong>原始激活矩阵 $X$（$3 \times 4$）与权重矩阵 $W$（$4 \times 4$）</strong>：
+\[
+  X = \begin{bmatrix} 2 & 16 & 2 & 9 \\ 1 & -16 & 2 & 6 \\ -2 & 8 & -1 & -9 \end{bmatrix}, \qquad
+  W = \begin{bmatrix} 2 & -1 & -2 & 2 \\ 1 & -1 & -1 & 1 \\ -2 & 2 & -1 & 2 \\ 1 & -1 & 1 & 1 \end{bmatrix}
+  \]
+其中 $X$ 各列（输入通道）的最大绝对值为 $\max|X| = [2,\, 16,\, 2,\, 9]$，$W$ 各行（对应输入通道）的最大绝对值为 $\max|W| = [2,\, 1,\, 2,\, 1]$。</li>
+</ul>
+<ol>
+<li>
+<p><strong>阶段一：校准阶段（Calibration Stage，离线）</strong>
+在少量校准样本上统计各通道的 $\max|X_j|$，结合权重 $\max|W_j|$，取 $\alpha = 0.5$ 计算平滑向量：
+\[
+   s = \sqrt{\frac{\max|X|}{\max|W|}} = \sqrt{\left[\frac{2}{2},\, \frac{16}{1},\, \frac{2}{2},\, \frac{9}{1}\right]} = [1,\, 4,\, 1,\, 3]
+   \]</p>
+</li>
+<li>
+<p><strong>阶段二：平滑融合阶段（Smoothing Stage，离线）</strong>
+将前一层（如 LayerNorm）的输出通道除以 $s$（即生成 $\hat{X} = X \operatorname{diag}(s)^{-1}$），同时将当前层权重的输入通道乘以 $s$（即离线重参数化 $\hat{W} = \operatorname{diag}(s) W$）：
+\[
+   \hat{X} = \begin{bmatrix} 2 & 4 & 2 & 3 \\ 1 & -4 & 2 & 2 \\ -2 & 2 & -1 & -3 \end{bmatrix}, \qquad
+   \hat{W} = \begin{bmatrix} 2 & -1 & -2 & 2 \\ 4 & -4 & -4 & 4 \\ -2 & 2 & -1 & 2 \\ 3 & -3 & 3 & 3 \end{bmatrix}
+   \]
+可见激活的最大绝对值从 $16$ 骤降至 $4$，而权重的最大绝对值仅从 $2$ 温和增至 $4$，两者矩阵乘积 $Y = \hat{X}\hat{W} = XW$ 保持严格数学等价。</p>
+</li>
+<li>
+<p><strong>阶段三：推理阶段（Inference，已部署模型）</strong>
+运行时由于平滑系数已提前融合进前后算子权重，激活 $\hat{X}$ 天然平滑且易于量化，直接执行 INT8 矩阵乘 $Y = \hat{X}\hat{W}$，不引入额外访存或缩放开销。</p>
+</li>
+</ol>
+<h4>迁移强度 $\alpha$ 消融实验与系统实现（Slides 13–14）</h4>
+<ul>
+<li><strong>迁移强度 $\alpha$ 的权衡</strong>（Slide 13）：合适的 $\alpha$（甜点区，如对大多数模型 $\alpha = 0.5$）可令激活与权重同时易于量化。若 $\alpha$ 过大，权重会变得难以量化；若 $\alpha$ 过小，激活仍保留过多离群值而难以量化。</li>
+<li><strong>系统实现</strong>（Slide 14）：SmoothQuant 集成至 <strong>FasterTransformer</strong> 推理框架中。在 Transformer Block 内，<strong>所有计算密集型算子（Linear 层的 Q/K/V、Projection、FC1、FC2，以及注意力中的 BMM）均执行 INT8 量化计算</strong>，而轻量级的非矩阵算子（LayerNorm、Softmax、ReLU 与残差加法）保留在 FP16 精度。</li>
+</ul>
+<h4>SmoothQuant 精度与系统性能基准（Slides 15–16）</h4>
+<p>SmoothQuant 无需微调（without fine-tuning）即可保持模型精度，在超大规模 LLM 上同时实现推理加速与显存减半：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型</th>
+<th style="text-align:left">评测指标</th>
+<th style="text-align:center">FP16</th>
+<th style="text-align:center">SmoothQuant (W8A8)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">OPT-175B</td>
+<td style="text-align:left">LAMBADA 准确率 $\uparrow$</td>
+<td style="text-align:center">71.6%</td>
+<td style="text-align:center">71.2%</td>
+</tr>
+<tr>
+<td style="text-align:left">BLOOM-176B</td>
+<td style="text-align:left">LAMBADA 准确率 $\uparrow$</td>
+<td style="text-align:center">68.2%</td>
+<td style="text-align:center">68.3%</td>
+</tr>
+<tr>
+<td style="text-align:left">GLM-130B</td>
+<td style="text-align:left">LAMBADA 准确率 $\uparrow$</td>
+<td style="text-align:center">73.8%</td>
+<td style="text-align:center">73.7%</td>
+</tr>
+</tbody>
+</table></div>
+<p>在 <strong>OPT-175B</strong> 上，SmoothQuant 仅需 <strong>4 张 GPU</strong> 即可替代 <strong>8 张 GPU</strong> 的 FP16 部署，且在各序列长度下均实现更低延迟与约 50% 的显存节省：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">序列长度</th>
+<th style="text-align:center">FP16 (8 GPUs) 延迟 (ms)</th>
+<th style="text-align:center">SmoothQuant (4 GPUs) 延迟 (ms)</th>
+<th style="text-align:center">FP16 (8 GPUs) 显存 (GB)</th>
+<th style="text-align:center">SmoothQuant (4 GPUs) 显存 (GB)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">128</td>
+<td style="text-align:center">139</td>
+<td style="text-align:center">122</td>
+<td style="text-align:center">369</td>
+<td style="text-align:center">182</td>
+</tr>
+<tr>
+<td style="text-align:center">256</td>
+<td style="text-align:center">228</td>
+<td style="text-align:center">194</td>
+<td style="text-align:center">372</td>
+<td style="text-align:center">184</td>
+</tr>
+<tr>
+<td style="text-align:center">512</td>
+<td style="text-align:center">432</td>
+<td style="text-align:center">366</td>
+<td style="text-align:center">378</td>
+<td style="text-align:center">189</td>
+</tr>
+<tr>
+<td style="text-align:center">1024</td>
+<td style="text-align:center">848</td>
+<td style="text-align:center">720</td>
+<td style="text-align:center">389</td>
+<td style="text-align:center">200</td>
+</tr>
+</tbody>
+</table></div>
+<p>针对开源界广泛使用的 <strong>LLaMA</strong> 系列（及其变体如 Alpaca），其引入的 <strong>SwishGLU</strong> 激活函数进一步加大了激活量化的难度，但 SmoothQuant 仍可实现近乎无损的量化（WikiText-2 PPL $\downarrow$，Slide 16）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">精度设置</th>
+<th style="text-align:center">LLaMA-7B</th>
+<th style="text-align:center">LLaMA-13B</th>
+<th style="text-align:center">LLaMA-30B</th>
+<th style="text-align:center">LLaMA-65B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">FP16</td>
+<td style="text-align:center">11.51</td>
+<td style="text-align:center">10.05</td>
+<td style="text-align:center">7.53</td>
+<td style="text-align:center">6.17</td>
+</tr>
+<tr>
+<td style="text-align:left">SmoothQuant</td>
+<td style="text-align:center">11.56</td>
+<td style="text-align:center">10.08</td>
+<td style="text-align:center">7.56</td>
+<td style="text-align:center">6.20</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="13-awq激活感知的仅权重量化slides-1831">1.3 AWQ：激活感知的仅权重量化（Slides 18–31）</h3>
+<h4>为什么单批推理需要 W4A16（Slides 18–19）</h4>
+<ul>
+<li>W8A8 量化非常适合大批量云端服务（例如在 A100 312 TFLOPS GPU 上运行 LLaMA-65B 解码，batch size = 128 时进入算力受限区）。</li>
+<li>但在<strong>单请求/小批量推理（bs = 1，例如本地或边缘部署）</strong>场景下，LLM 自回归解码阶段依然严重受限于<strong>显存带宽（memory-bounded）</strong>，W8A8 仍不足以打破访存瓶颈，必须引入更低位宽的<strong>仅权重量化（Weight-Only Quantization，如 W4A16）</strong>。</li>
+<li>实测剖析（Slide 19）：
+<ol>
+<li><strong>生成阶段显著慢于上下文预填充阶段</strong>：小批量下，处理 200 个 token 的上下文（Context/Prefill）仅需 <strong>10 ms</strong>，而生成 20 个 token（Generation/Decode）耗时高达 <strong>310 ms</strong>。</li>
+<li><strong>RTX 4090 Roofline 分析</strong>：低计算强度（MACs/Element 较小）对应 <strong>W4A16 甜点区（INT4×FP16）</strong>，而高计算强度对应 <strong>W8A8 甜点区（INT8×INT8）</strong>。</li>
+<li><strong>权重读取是绝对显存瓶颈</strong>：在单批解码中，Attention 层的权重访存量（134 MB）是激活（1.7 MB）的 <strong>79×</strong>；FFN 层的权重访存量（271 MB）更是激活（0.2 MB）的 <strong>1700×</strong>。</li>
+</ol>
+</li>
+</ul>
+<h4>核心发现：1% 显著权重由激活分布决定（Slides 20–23）</h4>
+<p>分组/分块量化（Group-wise / Block-wise，如组大小 64 / 128 / 256）能在模型体积与精度之间取得更优折中。然而，直接对权重做最近舍入（Round-to-Nearest，RTN，INT3-g128）仍会导致 OPT-6.7B 在 WikiText-2 上的困惑度（PPL）从 FP16 的 <strong>12.29</strong> 急剧恶化至 <strong>43.16</strong>。</p>
+<p><strong>AWQ（Activation-aware Weight Quantization，Lin et al., MLSys 2024）</strong> 的突破性洞察在于：</p>
+<ol>
+<li><strong>权重的重要性并不均等</strong>：仅保留 <strong>1% 的显著权重通道（salient weight channels）</strong> 不量化，即可大幅挽回困惑度。</li>
+<li><strong>显著通道必须依据激活分布而非权重幅值来挑选</strong>：因为激活中存在离群值，对应大激活幅值的权重通道才决定最终输出误差；按权重幅值或随机挑选 1% 通道几乎无法改善 PPL，而按激活幅值挑选则能将 PPL 从 43.16 拉回接近 FP16 的水平。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/lec13_s23.png" alt="Lecture 13 Slide 23：AWQ 发现显著权重通道应由激活分布而非权重幅值决定，并在 OPT-6.7B 上给出消融对比" loading="lazy" /><figcaption>Lecture 13 Slide 23：AWQ 发现显著权重通道应由激活分布而非权重幅值决定，并在 OPT-6.7B 上给出消融对比</figcaption></figure>
+<h4>通过逐通道缩放保护显著权重（无需混合精度，Slides 24–27）</h4>
+<p>直接保留 1% FP16 通道会引入硬件不友好的混合精度（mixed precision）访存与计算分支。AWQ 提出通过<strong>等价逐通道缩放</strong>在不引入混合精度的前提下保护显著通道：</p>
+<p>\[
+Q(w) = \Delta \cdot \operatorname{round}\!\left(\frac{w}{\Delta}\right), \qquad \Delta = \frac{\max(|w|)}{2^{N-1}}
+\]</p>
+<p>对权重矩阵与激活矩阵引入缩放因子 $s$（其中 $s^{-1}$ 可融合进前一层算子）：</p>
+<p>\[
+W X \longrightarrow Q(W \cdot s)\bigl(s^{-1} \cdot X\bigr)
+\]</p>
+<p><strong>为何缩放可以降低量化误差（Slide 25）</strong>：假设采用有符号 INT4 量化，对比缩放前后的输出误差：</p>
+<p>\[
+\operatorname{Err}\bigl(Q(w) \cdot x\bigr) = \Delta \cdot \operatorname{Err}\!\left(\operatorname{Round}\!\left(\frac{w}{\Delta}\right)\right) \cdot x
+\]</p>
+<p>\[
+\operatorname{Err}\!\left(Q(w \cdot s) \cdot \frac{x}{s}\right) = \Delta' \cdot \operatorname{Err}\!\left(\operatorname{Round}\!\left(\frac{w \cdot s}{\Delta'}\right)\right) \cdot x \cdot \frac{1}{s}
+\]</p>
+<p>由于舍入误差 $\operatorname{Err}(\operatorname{Round}(\cdot))$ 的绝对值期望恒约为 $0.25$，只要缩放因子 $s$ 不至于过大，放大单个显著通道通常不会改变整组权重的最大绝对值，即 $\Delta' \approx \Delta$，从而该显著通道的量化误差严格按 $\frac{1}{s}$ 比例缩小！</p>
+<p>但在 OPT-6.7B（INT3-g128）实验中可以观察到：将显著通道放大 $1.5\times$ 时 PPL 从 43.16 降至 <strong>14.42</strong>，放大 $2\times$ 进一步降至 <strong>14.07</strong>，而放大至 $4\times$ 时反而回升至 <strong>14.49</strong>——因为过大的 $s$ 会抬升 $\Delta'$，进而破坏同组内的非显著通道。</p>
+<p>为此，AWQ 构建了<strong>激活感知的最优缩放搜索（Slide 26）</strong>：以<strong>输出激活重构误差</strong>（而非权重本身误差）为优化目标，令 $s = s_X^{\alpha}$（$s_X$ 为各通道平均激活幅值），通过一维网格搜索求解最优指数 $\alpha^*$：</p>
+<p>\[
+\mathcal{L}(s) = \bigl\|Q(W \cdot s)(s^{-1} \cdot X) - W X\bigr\|, \qquad s = s_X^{\alpha}, \qquad \alpha^* = \arg\min_{\alpha} \mathcal{L}(s_X^{\alpha})
+\]</p>
+<p><strong>AWQ 的核心优势（Slide 27）</strong>：</p>
+<ul>
+<li>精度高、算法简洁、易于工程实现；</li>
+<li>硬件执行效率极高（纯均匀低比特权重，无混合精度分支）；</li>
+<li>相较基于二阶回归的方法（如 GPTQ），对校准集依赖度极低，数据效率与分布鲁棒性更佳；</li>
+<li>天然泛化至指令微调模型（instruction-tuned models）与多模态大语言模型（VLM）。</li>
+</ul>
+<h4>AWQ 通用 LLM 与多模态 VILA 基准测试（Slides 28–31）</h4>
+<p>在 Llama-2 与 LLaMA 全系列模型上的 WikiText-2 困惑度（PPL $\downarrow$）对比（Slide 28）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">量化配置</th>
+<th style="text-align:left">方法</th>
+<th style="text-align:center">Llama-2 7B</th>
+<th style="text-align:center">Llama-2 13B</th>
+<th style="text-align:center">Llama-2 70B</th>
+<th style="text-align:center">LLaMA 7B</th>
+<th style="text-align:center">LLaMA 13B</th>
+<th style="text-align:center">LLaMA 30B</th>
+<th style="text-align:center">LLaMA 65B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">FP16</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">5.47</td>
+<td style="text-align:center">4.88</td>
+<td style="text-align:center">3.32</td>
+<td style="text-align:center">5.68</td>
+<td style="text-align:center">5.09</td>
+<td style="text-align:center">4.10</td>
+<td style="text-align:center">3.53</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>INT3-g128</strong></td>
+<td style="text-align:left">RTN</td>
+<td style="text-align:center">6.66</td>
+<td style="text-align:center">5.52</td>
+<td style="text-align:center">3.98</td>
+<td style="text-align:center">7.01</td>
+<td style="text-align:center">5.88</td>
+<td style="text-align:center">4.88</td>
+<td style="text-align:center">4.24</td>
+</tr>
+<tr>
+<td style="text-align:left">INT3-g128</td>
+<td style="text-align:left">GPTQ</td>
+<td style="text-align:center">6.43</td>
+<td style="text-align:center">5.48</td>
+<td style="text-align:center">3.88</td>
+<td style="text-align:center">8.81</td>
+<td style="text-align:center">5.66</td>
+<td style="text-align:center">4.88</td>
+<td style="text-align:center">4.17</td>
+</tr>
+<tr>
+<td style="text-align:left">INT3-g128</td>
+<td style="text-align:left">GPTQ-R</td>
+<td style="text-align:center">6.42</td>
+<td style="text-align:center">5.41</td>
+<td style="text-align:center">3.86</td>
+<td style="text-align:center">6.53</td>
+<td style="text-align:center">5.64</td>
+<td style="text-align:center">4.74</td>
+<td style="text-align:center">4.21</td>
+</tr>
+<tr>
+<td style="text-align:left">INT3-g128</td>
+<td style="text-align:left"><strong>AWQ</strong></td>
+<td style="text-align:center"><strong>6.24</strong></td>
+<td style="text-align:center"><strong>5.32</strong></td>
+<td style="text-align:center"><strong>3.74</strong></td>
+<td style="text-align:center"><strong>6.35</strong></td>
+<td style="text-align:center"><strong>5.52</strong></td>
+<td style="text-align:center"><strong>4.61</strong></td>
+<td style="text-align:center"><strong>3.95</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>INT4-g128</strong></td>
+<td style="text-align:left">RTN</td>
+<td style="text-align:center">5.73</td>
+<td style="text-align:center">4.98</td>
+<td style="text-align:center">3.46</td>
+<td style="text-align:center">5.96</td>
+<td style="text-align:center">5.25</td>
+<td style="text-align:center">4.23</td>
+<td style="text-align:center">3.67</td>
+</tr>
+<tr>
+<td style="text-align:left">INT4-g128</td>
+<td style="text-align:left">GPTQ</td>
+<td style="text-align:center">5.69</td>
+<td style="text-align:center">4.98</td>
+<td style="text-align:center">3.42</td>
+<td style="text-align:center">6.22</td>
+<td style="text-align:center">5.23</td>
+<td style="text-align:center">4.24</td>
+<td style="text-align:center">3.66</td>
+</tr>
+<tr>
+<td style="text-align:left">INT4-g128</td>
+<td style="text-align:left">GPTQ-R</td>
+<td style="text-align:center">5.63</td>
+<td style="text-align:center">4.99</td>
+<td style="text-align:center">3.43</td>
+<td style="text-align:center">5.83</td>
+<td style="text-align:center">5.20</td>
+<td style="text-align:center">4.22</td>
+<td style="text-align:center">3.66</td>
+</tr>
+<tr>
+<td style="text-align:left">INT4-g128</td>
+<td style="text-align:left"><strong>AWQ</strong></td>
+<td style="text-align:center"><strong>5.60</strong></td>
+<td style="text-align:center"><strong>4.97</strong></td>
+<td style="text-align:center"><strong>3.41</strong></td>
+<td style="text-align:center"><strong>5.78</strong></td>
+<td style="text-align:center"><strong>5.19</strong></td>
+<td style="text-align:center"><strong>4.21</strong></td>
+<td style="text-align:center"><strong>3.62</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>在视觉语言模型 <strong>VILA</strong>（<em>VILA: On Pre-training for Visual Language Models</em>, Lin et al., CVPR 2024，采用类 PaLM-E 架构，将视觉特征词元化后输入 LLM，演示地址 <code>https://vila.mit.edu</code>）上，AWQ INT4 量化在 12 项主流多模态基准上几乎无损保留了 GPT-4o 风格的视频与图像理解能力（Slides 29–31）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型</th>
+<th style="text-align:center">精度</th>
+<th style="text-align:center">VQAv2</th>
+<th style="text-align:center">GQA</th>
+<th style="text-align:center">VizWiz</th>
+<th style="text-align:center">SQA-I</th>
+<th style="text-align:center">VQA-T</th>
+<th style="text-align:center">POPE</th>
+<th style="text-align:center">MME</th>
+<th style="text-align:center">MMB</th>
+<th style="text-align:center">MMB-CN</th>
+<th style="text-align:center">SEED</th>
+<th style="text-align:center">llava-bench</th>
+<th style="text-align:center">MMVet</th>
+<th style="text-align:center">Average</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">VILA-7B</td>
+<td style="text-align:center">FP16</td>
+<td style="text-align:center">80.3</td>
+<td style="text-align:center">63.1</td>
+<td style="text-align:center">59.6</td>
+<td style="text-align:center">68.0</td>
+<td style="text-align:center">62.6</td>
+<td style="text-align:center">86.3</td>
+<td style="text-align:center">1489.4</td>
+<td style="text-align:center">69.8</td>
+<td style="text-align:center">61.0</td>
+<td style="text-align:center">61.7</td>
+<td style="text-align:center">75.2</td>
+<td style="text-align:center">35.1</td>
+<td style="text-align:center">65.7</td>
+</tr>
+<tr>
+<td style="text-align:left">VILA-7B-AWQ</td>
+<td style="text-align:center">INT4</td>
+<td style="text-align:center">80.1</td>
+<td style="text-align:center">63.0</td>
+<td style="text-align:center">57.8</td>
+<td style="text-align:center">68.0</td>
+<td style="text-align:center">61.9</td>
+<td style="text-align:center">85.3</td>
+<td style="text-align:center">1486.3</td>
+<td style="text-align:center">68.8</td>
+<td style="text-align:center">59.0</td>
+<td style="text-align:center">61.3</td>
+<td style="text-align:center">75.8</td>
+<td style="text-align:center">35.9</td>
+<td style="text-align:center">65.2</td>
+</tr>
+<tr>
+<td style="text-align:left">VILA-13B</td>
+<td style="text-align:center">FP16</td>
+<td style="text-align:center">80.5</td>
+<td style="text-align:center">63.6</td>
+<td style="text-align:center">63.1</td>
+<td style="text-align:center">70.5</td>
+<td style="text-align:center">64.0</td>
+<td style="text-align:center">86.3</td>
+<td style="text-align:center">1553.6</td>
+<td style="text-align:center">73.8</td>
+<td style="text-align:center">66.7</td>
+<td style="text-align:center">62.8</td>
+<td style="text-align:center">78.3</td>
+<td style="text-align:center">42.6</td>
+<td style="text-align:center">68.4</td>
+</tr>
+<tr>
+<td style="text-align:left">VILA-13B-AWQ</td>
+<td style="text-align:center">INT4</td>
+<td style="text-align:center">80.4</td>
+<td style="text-align:center">63.6</td>
+<td style="text-align:center">63.0</td>
+<td style="text-align:center">71.2</td>
+<td style="text-align:center">63.5</td>
+<td style="text-align:center">87.0</td>
+<td style="text-align:center">1552.9</td>
+<td style="text-align:center">73.6</td>
+<td style="text-align:center">66.3</td>
+<td style="text-align:center">62.2</td>
+<td style="text-align:center">77.6</td>
+<td style="text-align:center">42.0</td>
+<td style="text-align:center">68.2</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="14-tinychat面向边缘端的轻量级-llm-推理引擎slides-3243">1.4 TinyChat：面向边缘端的轻量级 LLM 推理引擎（Slides 32–43）</h3>
+<p>为了将 AWQ 的理论压缩优势转化为实打实的低延迟加速，MIT HAN Lab 构建了轻量级推理框架 <strong>TinyChat</strong>（<code>https://github.com/mit-han-lab/llm-awq</code>）：Python 原生、轻量化、易与 vLLM 等生态组合，并跨云端/桌面/笔记本/边缘 GPU 以及桌面/移动端 CPU 全面支持（Slide 33）。其两项底层核心系统优化为：</p>
+<ol>
+<li>
+<p><strong>硬件感知权重打包（Hardware-aware Packing，Slide 34）</strong>：</p>
+<ul>
+<li>将连续的 32 个 4-bit 权重 $w_0, w_1, \dots, w_{31}$ 在离线阶段按交错顺序重排为 128-bit 打包字 $P_w = [w_0, w_{16}, w_1, w_{17}, \dots, w_{15}, w_{31}]$（每个字节低 4 位放 $w_i$，高 4 位放 $w_{i+16}$）。</li>
+<li>运行时仅需 <strong>3 条位逻辑指令</strong>即可一次性解包全部 32 个权重（设 128-bit 掩码 $\text{Mask} = \text{0x0F}\dots\text{0F}$）：
+\[
+     W_{\text{low}} = P_w \ \& \ \text{Mask}, \qquad W_{\text{high}} = (P_w \gg 4) \ \& \ \text{Mask}
+     \]</li>
+<li>该设计在 <strong>ARM NEON</strong> 上带来 <strong>1.2×</strong> 加速（各层实测吞吐从 954/400/399/215 提升至 1172/489/472/248）。</li>
+</ul>
+</li>
+<li>
+<p><strong>算子融合（Kernel Fusion，Slide 35）</strong>：</p>
+<ul>
+<li>针对访存受限算子大幅减少中间 DRAM 读写：
+<ul>
+<li><strong>Attention 融合核</strong>：将 Q/K/V 投影、BMM/BMV、Softmax 与输出 BMM/BMV 融合至单个 Kernel（支持上下文阶段单核执行）；</li>
+<li><strong>GEMM 在线反量化融合核</strong>：在矩阵乘循环内直接由 CUDA Core 在寄存器中将 INT4 权重 $Q_{W_0}$ 结合缩放系数 $s_{W_0}$ 与零点 $z_{W_0}$ 反量化为 FP16 权重 $W_0$，随即送入 TensorCore 与激活 $X_0$ 相乘并在 FP32 中累加，彻底避免将反量化后的 FP16 权重写回显存。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<h4>TinyChat 多平台推理速度与竞品对比（Slides 36–42）</h4>
+<p><strong>对比 HuggingFace FP16（Tokens/sec，普遍超过 3× 加速，Slide 36）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件平台</th>
+<th style="text-align:left">配置</th>
+<th style="text-align:center">Llama-2 7B</th>
+<th style="text-align:center">Llama-2 13B</th>
+<th style="text-align:center">MPT 7B</th>
+<th style="text-align:center">MPT 30B</th>
+<th style="text-align:center">Falcon 7B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>RTX 4090 (桌面)</strong></td>
+<td style="text-align:left">HuggingFace (FP16)</td>
+<td style="text-align:center">52</td>
+<td style="text-align:center">33</td>
+<td style="text-align:center">53</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">59</td>
+</tr>
+<tr>
+<td style="text-align:left">RTX 4090 (桌面)</td>
+<td style="text-align:left">TinyChat (FP16)</td>
+<td style="text-align:center">62</td>
+<td style="text-align:center">49</td>
+<td style="text-align:center">63</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">110</td>
+</tr>
+<tr>
+<td style="text-align:left">RTX 4090 (桌面)</td>
+<td style="text-align:left"><strong>TinyChat (AWQ W4A16)</strong></td>
+<td style="text-align:center"><strong>194</strong></td>
+<td style="text-align:center"><strong>110</strong></td>
+<td style="text-align:center"><strong>158</strong></td>
+<td style="text-align:center"><strong>49</strong></td>
+<td style="text-align:center"><strong>124</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Jetson Orin (边缘)</strong></td>
+<td style="text-align:left">HuggingFace (FP16)</td>
+<td style="text-align:center">11</td>
+<td style="text-align:center">7</td>
+<td style="text-align:center">12</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">11</td>
+</tr>
+<tr>
+<td style="text-align:left">Jetson Orin (边缘)</td>
+<td style="text-align:left">TinyChat (FP16)</td>
+<td style="text-align:center">12</td>
+<td style="text-align:center">9</td>
+<td style="text-align:center">12</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">9</td>
+</tr>
+<tr>
+<td style="text-align:left">Jetson Orin (边缘)</td>
+<td style="text-align:left"><strong>TinyChat (AWQ W4A16)</strong></td>
+<td style="text-align:center"><strong>39</strong></td>
+<td style="text-align:center"><strong>21</strong></td>
+<td style="text-align:center"><strong>38</strong></td>
+<td style="text-align:center"><strong>9</strong></td>
+<td style="text-align:center"><strong>22</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>RTX 4070 (笔记本)</strong></td>
+<td style="text-align:left">HuggingFace / FP16</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">OOM</td>
+</tr>
+<tr>
+<td style="text-align:left">RTX 4070 (笔记本)</td>
+<td style="text-align:left"><strong>TinyChat (AWQ W4A16)</strong></td>
+<td style="text-align:center"><strong>61</strong></td>
+<td style="text-align:center"><strong>33</strong></td>
+<td style="text-align:center"><strong>60</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center"><strong>52</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>对比主流开源量化系统（Jetson Orin 64GB，Tokens/sec，Slide 37）</strong>：TinyChat 相比 AutoGPTQ 至少快 <strong>2.6×</strong>，且比 <code>llama.cpp</code> 和 <code>exllama</code> 具备更高的模型架构灵活性：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">系统</th>
+<th style="text-align:center">Llama-2 7B</th>
+<th style="text-align:center">Llama-2 13B</th>
+<th style="text-align:center">LLaMA 30B</th>
+<th style="text-align:center">Llama-2 70B</th>
+<th style="text-align:center">StarCoder 15.5B</th>
+<th style="text-align:center">Mistral 7B</th>
+<th style="text-align:center">StableCode 3B</th>
+<th style="text-align:center">Falcon 7B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">AutoGPTQ</td>
+<td style="text-align:center">13.4</td>
+<td style="text-align:center">8.0</td>
+<td style="text-align:center">2.9</td>
+<td style="text-align:center">1.3</td>
+<td style="text-align:center">6</td>
+<td style="text-align:center">14</td>
+<td style="text-align:center">10</td>
+<td style="text-align:center">3</td>
+</tr>
+<tr>
+<td style="text-align:left">llama.cpp</td>
+<td style="text-align:center">15.9</td>
+<td style="text-align:center">9.1</td>
+<td style="text-align:center">3.2</td>
+<td style="text-align:center">1.4</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left">exllama</td>
+<td style="text-align:center">22.5</td>
+<td style="text-align:center">13.3</td>
+<td style="text-align:center">5.8</td>
+<td style="text-align:center">3.0</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TinyChat</strong></td>
+<td style="text-align:center"><strong>39.1</strong></td>
+<td style="text-align:center"><strong>21.2</strong></td>
+<td style="text-align:center"><strong>8.8</strong></td>
+<td style="text-align:center"><strong>3.5</strong></td>
+<td style="text-align:center"><strong>17</strong></td>
+<td style="text-align:center"><strong>37</strong></td>
+<td style="text-align:center"><strong>32</strong></td>
+<td style="text-align:center"><strong>22</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边缘部署与 VILA 多模态加速（Slides 38–42）</strong>：</p>
+<ul>
+<li>在仅有约 <strong>7 GB</strong> 可用显存的 <strong>NVIDIA Jetson Orin Nano</strong>（TinyChatComputer）上，TinyChat + AWQ 即可流畅运行 7B LLM；边缘本地部署对<strong>数据隐私与安全</strong>、<strong>断网离线持续运行</strong>以及<strong>本地定制化与个性化</strong>至关重要。同时无缝支持个人笔记本（MSI RTX 4070、MacBook Intel/ARM CPU）。</li>
+<li>TinyChat 亦无缝加速 <strong>VILA</strong> 多模态模型，在 Orin 上相对 FP16 实现约 <strong>3×</strong> 加速，赋能笔记本与 AIoT 交互式视觉推理（Slide 40）：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型</th>
+<th style="text-align:center">精度</th>
+<th style="text-align:center">A100 (tok/s)</th>
+<th style="text-align:center">RTX 4090 (tok/s)</th>
+<th style="text-align:center">Jetson Orin (tok/s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Llama-3-VILA1.5-8B</td>
+<td style="text-align:center">FP16</td>
+<td style="text-align:center">74.9</td>
+<td style="text-align:center">57.4</td>
+<td style="text-align:center">10.2</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-3-VILA1.5-8B-AWQ</strong></td>
+<td style="text-align:center"><strong>INT4</strong></td>
+<td style="text-align:center"><strong>168.9</strong></td>
+<td style="text-align:center"><strong>150.2</strong></td>
+<td style="text-align:center"><strong>28.7</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">VILA1.5-13B</td>
+<td style="text-align:center">FP16</td>
+<td style="text-align:center">50.0</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">6.1</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>VILA1.5-13B-AWQ</strong></td>
+<td style="text-align:center"><strong>INT4</strong></td>
+<td style="text-align:center"><strong>115.9</strong></td>
+<td style="text-align:center"><strong>105.7</strong></td>
+<td style="text-align:center"><strong>20.6</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h4>AWQ 开源社区影响力（Slide 43）</h4>
+<p>AWQ 量化模型在 HuggingFace 上的累计下载量已达 <strong>1900 万次</strong>，并已被工业界与学术界几乎所有主流推理框架与云平台原生集成：NVIDIA TensorRT-LLM、HuggingFace Transformers Quantization API、UC Berkeley vLLM、InternLM LMDeploy、IBM Granite 代码大模型、Google Cloud Vertex AI、lm-sys/FastChat 以及 Intel Neural Compressor（含 SmoothQuant）。</p>
+<figure class="book-figure"><img src="../assets/images/lec13_s43.png" alt="Lecture 13 Slide 43：AWQ 在 HuggingFace 获 1900 万次下载并被 NVIDIA TensorRT-LLM、vLLM、HuggingFace、Google Cloud 等生态广泛采纳" loading="lazy" /><figcaption>Lecture 13 Slide 43：AWQ 在 HuggingFace 获 1900 万次下载并被 NVIDIA TensorRT-LLM、vLLM、HuggingFace、Google Cloud 等生态广泛采纳</figcaption></figure>
+<hr>
+<h3 id="15-qservew4a8kv4-量化与系统协同设计slides-4554">1.5 QServe：W4A8KV4 量化与系统协同设计（Slides 45–54）</h3>
+<h4>云端与边缘量化范式的割裂与统一（Slides 45–47）</h4>
+<p>在 LLM 量化实践中，云端与边缘长期存在配置割裂：</p>
+<ul>
+<li><strong>云端高吞吐服务主流为 W8-A8-KV8</strong>：权重 8-bit 逐通道（Per-Channel）、激活 8-bit 逐词元（Per-Token）、KV Cache 8-bit 逐张量（Per-Tensor）。在 A100 上，INT8 TensorCore 峰值算力达 <strong>624 TOPS（312 TMACs）</strong>，是 FP16（312 TOPS = 156 TMACs）的 $2\times$；内存吞吐为 2T numbers/sec（1 Byte/元素）。</li>
+<li><strong>边缘低延迟推理主流为 W4-A16-KV16</strong>：权重 4-bit 分组量化（$C_g = 128$），激活与 KV Cache 均维持 FP16。它大幅提升了低计算强度区的有效访存吞吐，但受限于 FP16 TensorCore 峰值算力。</li>
+<li><strong>QServe 的统一思路（W4A8KV4）</strong>：结合两者之长——用 <strong>4-bit 权重与 4-bit KV Cache</strong> 极致节约显存带宽与显存容量，用 <strong>8-bit 激活</strong> 解锁 INT8 TensorCore 的双倍峰值算力，从而在宽广的计算强度区间内同时占据 Roofline 的“高斜率”与“高屋顶”！</li>
+</ul>
+<h4>为何激进的 W4A4 在现有 GPU 上跑不过 W8A8？（Slides 48–51）</h4>
+<p>在 A100 上评测 Llama-2-7B 端到端系统吞吐（tokens/sec，Slide 48）发现，尽管存在激进的 W4A4 量化系统，其实际吞吐反而不如 TensorRT-LLM 的 W8A8：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">推理系统与精度</th>
+<th style="text-align:center">TRT-FP16</th>
+<th style="text-align:center">TRT-W4A16</th>
+<th style="text-align:center">TRT-W8A8</th>
+<th style="text-align:center">Atom-W4A4</th>
+<th style="text-align:center">QuaRot-W4A4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">A100 吞吐 (tokens/sec)</td>
+<td style="text-align:center">817</td>
+<td style="text-align:center">986</td>
+<td style="text-align:center"><strong>2,104</strong></td>
+<td style="text-align:center">1,474</td>
+<td style="text-align:center">1,468</td>
+</tr>
+</tbody>
+</table></div>
+<p>激进的 W4A4 算法存在两大硬伤：（1）带来显著的精度损失；（2）<strong>无法在当前 GPU 架构上高效运行</strong>。核心原因在于 <strong>GPU 量化 GEMM 主循环（Main Loop）中的 CUDA Core 操作极为昂贵</strong>（Slides 49–51）：</p>
+<ol>
+<li><strong>(a) TensorRT-LLM (W8A8)</strong>：主循环内完全在 TensorCore 上做 INT8×INT8 并累加至 INT32；CUDA Core 仅在循环结束后的<strong>尾声阶段（Epilogue）</strong>执行一次 INT32→FP16 转换并乘以缩放因子 $s_W s_X$，因此硬件效率极高。</li>
+<li><strong>(b) TensorRT-LLM (W4A16)</strong>：每次 K 维度主循环迭代都必须调用 CUDA Core 将 INT4 权重反量化为 FP16（结合 $s_{W_0}, z_{W_0}$），引入了显著的主循环开销。</li>
+<li><strong>(c) ATOM (W4A4)</strong>：虽然矩阵乘本身在 INT4 TensorCore 上完成，但为了维持分组精度，必须在每次主循环迭代内调用 CUDA Core 对 <strong>INT32 部分和（Partial Sum）</strong> 执行反量化（INT32→FP16 并乘以 $s_{W_0} s_{X_0}$）再累加到 FP32：
+<ul>
+<li>GEMM 中部分和占用的寄存器数量远超输入操作数；</li>
+<li>因此部分和反量化需要消耗极多 CUDA Core 算力；</li>
+<li>为支持软件流水线（Software Pipelining），还必须将部分和寄存器<strong>翻倍</strong>，造成极其严重的寄存器压力（Register Pressure）。</li>
+</ul>
+</li>
+<li><strong>(d) QServe (W4A8)</strong>：提出<strong>渐进式分组反量化（Progressive Quantization）</strong>：在 K 主循环内，利用<strong>寄存器级并行（Register-Level Parallelism）</strong>在 CUDA Core 上以纯整数运算将 INT4 权重 $Q_{W_0}^{(1)}$ 结合分组整数缩放因子 $s_{W_0}^{(1)}$ 与零点 $z_{W_0}^{(1)}$ 解压至 INT8 权重 $Q_{W_0}^{(0)}$，随后全部送入 INT8 TensorCore 做 INT8×INT8 并累加到 INT32；而 FP16 转换及通道/词元级缩放（$s_W^{(0)} s_X$）彻底移出主循环、推迟到 Epilogue 执行——既消除了主循环内的浮点转换，又彻底避免了昂贵的部分和反量化！</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/lec13_s51.png" alt="Lecture 13 Slide 51：四种 GPU 量化 GEMM 主循环开销对比（TRT-W8A8、TRT-W4A16、ATOM-W4A4 与 QServe-W4A8 渐进式反量化）" loading="lazy" /><figcaption>Lecture 13 Slide 51：四种 GPU 量化 GEMM 主循环开销对比（TRT-W8A8、TRT-W4A16、ATOM-W4A4 与 QServe-W4A8 渐进式反量化）</figcaption></figure>
+<h4>SmoothAttention 与 QServe 端到端评估（Slides 52–54）</h4>
+<p>针对 4-bit KV Cache（KV4）量化难题，观测发现 Value（V）矩阵分布平滑，而经过 RoPE 位置编码后的 Key（post-RoPE K）缓存存在显著的通道级离群值。QServe 提出 <strong>SmoothAttention</strong>（Slide 52），将 K 缓存的量化难度迁移至 Query（Q）矩阵：</p>
+<p>\[
+Z = (Q \Lambda) \cdot (K \Lambda^{-1})^{T}, \qquad \Lambda = \operatorname{diag}(\lambda), \qquad \lambda_i = \max(|K_i|)^{\alpha}
+\]</p>
+<p><strong>W4A8KV4 精度对比（WikiText-2 PPL $\downarrow$，序列长度 2048，Slide 53）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方法</th>
+<th style="text-align:center">Llama-2-7B</th>
+<th style="text-align:center">Llama-2-13B</th>
+<th style="text-align:center">Llama-2-70B</th>
+<th style="text-align:center">Mistral-7B</th>
+<th style="text-align:center">Mixtral-8x7B</th>
+<th style="text-align:center">Yi-34B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">RTN</td>
+<td style="text-align:center">6.51</td>
+<td style="text-align:center">5.40</td>
+<td style="text-align:center">3.90</td>
+<td style="text-align:center">6.52</td>
+<td style="text-align:center">5.02</td>
+<td style="text-align:center">4.91</td>
+</tr>
+<tr>
+<td style="text-align:left">AWQ</td>
+<td style="text-align:center">6.27</td>
+<td style="text-align:center">5.25</td>
+<td style="text-align:center">3.68</td>
+<td style="text-align:center">5.26</td>
+<td style="text-align:center">4.58</td>
+<td style="text-align:center">4.61</td>
+</tr>
+<tr>
+<td style="text-align:left">Atom</td>
+<td style="text-align:center">5.91</td>
+<td style="text-align:center">5.16</td>
+<td style="text-align:center">3.60</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">4.84</td>
+<td style="text-align:center">4.49</td>
+</tr>
+<tr>
+<td style="text-align:left">QuaRot</td>
+<td style="text-align:center">5.75</td>
+<td style="text-align:center">5.12</td>
+<td style="text-align:center">3.52</td>
+<td style="text-align:center">4.74</td>
+<td style="text-align:center">4.18</td>
+<td style="text-align:center">4.34</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>QServe (Ours)</strong></td>
+<td style="text-align:center"><strong>5.73</strong></td>
+<td style="text-align:center"><strong>5.07</strong></td>
+<td style="text-align:center"><strong>3.46</strong></td>
+<td style="text-align:center"><strong>4.32</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+</tbody>
+</table></div>
+<p>QServe 不仅在 W4A8KV4 下取得了最优量化精度，更重要的是硬件吞吐效率远超 QuaRot 等方法。在 <strong>A100</strong> 与 <strong>L40S</strong> 上对 7 款主流大模型进行端到端归一化吞吐评测（相对基准 TRT-LLM W4A16 = 1.00，Slide 54）：</p>
+<ul>
+<li>QServe 相比 TensorRT-LLM 实现最高 <strong>2.4×–3.5×</strong> 加速（在 A100 上对 Llama-2-7B 达 1.68×、Mistral-7B 达 2.37×、Llama-2-70B 达 2.00×、Qwen1.5-72B 达 1.24×，几何平均 <strong>1.88×</strong>；在 L40S 上对 Llama-2-7B 达 3.07×、Mistral-7B 达 3.47×、Yi-34B 达 3.41×、Llama-2-70B 达 3.60×，几何平均 <strong>3.51×</strong>）。</li>
+<li>整体上，QServe 平均超越 TensorRT-LLM (W4A16) <strong>1.7×–3.1×</strong>，且在大尺寸模型上有效避免了 FP16 的 OOM 问题。</li>
+</ul>
+<hr>
+<h2 id="二剪枝与稀疏性pruning-amp-sparsity">二、剪枝与稀疏性（Pruning &amp; Sparsity）</h2>
+<h3 id="21-权重稀疏性wandaslides-5657">2.1 权重稀疏性：Wanda（Slides 56–57）</h3>
+<p><strong>Wanda</strong>（<em>A Simple and Effective Pruning Approach for Large Language Models</em>, Sun et al., 2023）的核心思想与 AWQ 一脉相承：<strong>在剪枝权重时同样不能只看权重大小，必须联合考虑输入激活的分布</strong>。</p>
+<p>Wanda 采用权重幅值与对应输入通道激活范数的乘积作为逐元素剪枝重要性判据：</p>
+<p>\[
+S_{ij} = |W_{ij}| \cdot \|X_j\|_2
+\]</p>
+<p>按输出行维度进行局部比较并剪除最小分值的权重。该方法无需微调或权重更新，在各种稀疏度下持续显著优于传统的纯幅值剪枝（magnitude-based pruning）。</p>
+<hr>
+<h3 id="22-上下文稀疏性与混合专家模型dejavu-与-moeslides-5860">2.2 上下文稀疏性与混合专家模型：DejaVu 与 MoE（Slides 58–60）</h3>
+<h4>DejaVu：输入相关的上下文稀疏性（Slide 58）</h4>
+<ul>
+<li><strong>静态稀疏性（Static Sparsity）</strong> 在中高稀疏度下会明显损伤模型精度。</li>
+<li><strong>DejaVu</strong>（<em>Deja Vu: Contextual Sparsity for Efficient LLMs at Inference Time</em>, Liu et al., 2023）揭示了 LLM 推理中普遍存在的<strong>上下文稀疏性（Contextual Sparsity）</strong>：针对每一个具体输入 token，网络中仅有很小一部分注意力头（Attention Heads）与 MLP 特征神经元被真正激活，其余大部分对当前上下文是冗余的。</li>
+<li>更重要的是，这种动态稀疏模式高度可预测——利用轻量级的<strong>异步预测头（async predictor head）</strong>提前预测下一层需要激活的通道子集，从而在逐 token 维度大幅削减实际加载和计算的参数量，实现无损推理加速。</li>
+</ul>
+<h4>Mixture-of-Experts（MoE）：稀疏激活架构（Slides 59–60）</h4>
+<ul>
+<li><strong>MoE（混合专家模型）</strong>（<em>Switch Transformers</em>, Fedus et al., 2022；<em>A Review of Sparse Expert Models in Deep Learning</em>, Fedus et al., 2022）允许模型在推理时针对每个 token <strong>仅稀疏激活部分专家参数</strong>。</li>
+<li><strong>核心收益</strong>：可以在<strong>不增加单 token 推理计算量</strong>的前提下大幅扩展模型总参数量；更多专家意味着更大的总模型容量，从而带来更低的训练损失与更优的困惑度。</li>
+<li><strong>路由机制（Router）</strong>：门控路由器负责将不同 token 分发至对应专家；工业与学界演化出了多种路由机制（如 Token Choice Top-$k$、Expert Choice、非学习型哈希路由等）。</li>
+</ul>
+<hr>
+<h3 id="23-注意力稀疏性spattenh2o-与-questslides-6163">2.3 注意力稀疏性：SpAtten、H2O 与 Quest（Slides 61–63）</h3>
+<ol>
+<li>
+<p><strong>SpAtten：级联词元与注意力头剪枝（Wang et al., 2020，Slide 61）</strong></p>
+<ul>
+<li>对不重要的 token 和注意力头执行<strong>级联剪枝（Cascade Pruning）</strong>：累计注意力权重过小的 token 在后续深层被直接剪除。</li>
+<li><strong>V 剪枝（V Pruning）</strong>：若某位置的 $QK^T$ 注意力分数极小，则直接跳过从内存读取对应 Value 向量 $V$ 的操作。</li>
+<li><strong>渐进式量化（Progressive Quantization）</strong>：先仅用低位宽（高位比特 MSB）计算注意力，仅当输出概率分布不够置信（熵较高）时，才按需读取低位比特（LSB）补足高精度计算。</li>
+</ul>
+</li>
+<li>
+<p><strong>H2O：KV Cache 词元驱逐（Heavy-Hitter Oracle，Zhang et al., 2023，Slide 62）</strong></p>
+<ul>
+<li>针对生成式 LLM 推理中不断膨胀的 KV Cache，H2O 仅在缓存中保留两类关键 token：<strong>局部近期词元（Local Tokens）</strong>与累计注意力分数最高的<strong>重击词元（Heavy Hitter Tokens，简称 H2）</strong>，从而以固定显存预算逼近全注意力精度。</li>
+</ul>
+</li>
+<li>
+<p><strong>Quest：查询感知稀疏性（Query-Aware Sparsity，Tang et al., 2024，Slide 63）</strong></p>
+<ul>
+<li>指出传统 KV 驱逐方法（如 H2O）的固有缺陷：依据历史注意力或当前状态永久丢弃部分 KV Cache 后，被丢弃的 token 在面对<strong>未来的新查询（future tokens）</strong>时可能重新变得至关重要，进而导致关键长程信息不可逆丢失。</li>
+<li><strong>Quest</strong> 不永久丢弃历史 KV，而是保留完整分页 KV Cache，在每次解码时基于当前 Query 动态感知并仅加载最相关的关键 KV 页面，兼顾长上下文无损精度与极低访存开销。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="三大语言模型服务系统llm-serving-systems">三、大语言模型服务系统（LLM Serving Systems）</h2>
+<h3 id="31-llm-服务性能核心指标与优化权衡slides-6566">3.1 LLM 服务性能核心指标与优化权衡（Slides 65–66）</h3>
+<p>参照 Databricks LLM 推理性能工程最佳实践，评估 LLM 服务系统的四大核心指标为：</p>
+<ol>
+<li><strong>首字延迟（TTFT，Time To First Token）</strong>：用户提交请求到看到第一个输出 token 的耗时，由提示词预填充（Prefill）与首个 token 生成共同决定，对实时交互体验至关重要。</li>
+<li><strong>每输出词元耗时（TPOT，Time Per Output Token）</strong>：解码阶段生成每个后续 token 的平均耗时，直接决定用户的流畅度感知（例如 100 ms/token = 10 tokens/sec $\approx$ 450 words/min，已快于常人阅读速度）。</li>
+<li><strong>总延迟（Latency）</strong>：生成完整回复的总时间：
+\[
+   \text{Latency} = \text{TTFT} + \text{TPOT} \times N_{\text{output\_tokens}}
+   \]</li>
+<li><strong>系统吞吐量（Throughput）</strong>：推理服务器跨所有并发请求每秒生成的总 token 数。</li>
+</ol>
+<p><strong>优化目标与系统权衡（Slide 66）</strong>：</p>
+<ul>
+<li><strong>核心目标</strong>：最小化 TTFT、降低 TPOT、最大化系统 Throughput。</li>
+<li><strong>吞吐量 vs TPOT 的根本权衡</strong>：并发处理更多请求（增大 Batch Size）能提升全局吞吐量，但会延长单个用户的 TPOT。</li>
+<li><strong>三大评估启发式规律</strong>：
+<ul>
+<li><strong>输出长度（Output Length）</strong> 主导端到端总延迟；</li>
+<li><strong>输入长度（Input Length）</strong> 同时影响 Prefill 延迟、KV Cache 显存占用与解码阶段的注意力访存开销；</li>
+<li><strong>模型规模（Model Size）</strong> 越大延迟越高，但延迟增幅通常<strong>低于</strong>参数量的线性比例。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="32-kv-cache-显存挑战与-pagedattention-vllmslides-6873">3.2 KV Cache 显存挑战与 PagedAttention / vLLM（Slides 68–73）</h3>
+<h4>KV Cache 显存占用精确计算（Slides 68–69）</h4>
+<p>在 GPT 类自回归解码中，为避免重复计算历史 token 的键（Keys）与值（Values），必须将所有历史层的 K/V 缓存在 GPU 显存中（即 <strong>KV Cache</strong>），每步仅需输入当前最新 Query token。</p>
+<p>以 <strong>Llama-2-70B（假设使用标准 MHA）</strong> 为例，计算 FP16 KV Cache 显存占用：</p>
+<p>\[
+\text{KV Cache 显存} = \underbrace{\text{BS}}_{\text{minibatch}} \times \underbrace{80}_{\text{layers}} \times \underbrace{64}_{\text{kv-heads}} \times \underbrace{128}_{d_{\text{head}}} \times \underbrace{N}_{\text{length}} \times \underbrace{2}_{\text{K \& V}} \times \underbrace{2\text{ bytes}}_{\text{FP16}} = 2.5\text{ MB} \times \text{BS} \times N
+\]</p>
+<p>代入不同部署规模可得：</p>
+<ul>
+<li>$\text{bs} = 1,\, n_{\text{seq}} = 512$：<strong>1.25 GB</strong>；</li>
+<li>$\text{bs} = 1,\, n_{\text{seq}} = 4096$（约一篇论文长度）：<strong>10 GB</strong>；</li>
+<li>$\text{bs} = 16,\, n_{\text{seq}} = 4096$：<strong>160 GB</strong>——仅 KV Cache 本身就需要 <strong>2 张 80 GB A100 GPU</strong>，尚不包含模型权重本身！</li>
+</ul>
+<h4>连续显存分配的三大浪费与 PagedAttention（Slides 70–73）</h4>
+<p>传统推理框架为每个请求预先分配一大块连续显存来存放 KV Cache，导致严重的显存浪费（<em>Efficient Memory Management for Large Language Model Serving with PagedAttention</em>, Kwon et al., 2023）：</p>
+<ol>
+<li><strong>内部碎片（Internal Fragmentation）</strong>：由于输出长度事先未知，只能按最大可能长度过度分配（over-allocation）。</li>
+<li><strong>预留浪费（Reservation）</strong>：当前解码步尚未用到、但为未来输出提前锁死的显存槽位。</li>
+<li><strong>外部碎片（External Fragmentation）</strong>：不同请求序列长度参差不齐，释放后形成难以复用的零散空洞。</li>
+</ol>
+<p><strong>vLLM 与 PagedAttention 的解决方案</strong>：</p>
+<ul>
+<li>借鉴操作系统（OS）经典的<strong>虚拟内存与分页（Virtual Memory &amp; Paging）</strong>思想，将每个序列的逻辑 KV Cache 切分为固定大小的 <strong>KV Block（页面）</strong>，通过<strong>块表（Block Table）</strong>将逻辑块动态映射到非连续的物理 GPU 显存块上，按需逐块申请，几乎彻底消除内外碎片。</li>
+<li>在多请求并发服务中，不同请求的物理块可以自由交错存放并高效回收。</li>
+<li><strong>动态块映射天然支持提示词共享（Prompt Sharing）</strong>：在并行采样（Parallel Sampling）或束搜索（Beam Search）中，多条候选输出序列可直接共享相同的前缀逻辑块指向的物理块，仅在某分支需要写入新 token 且发生分叉时触发写时复制（Copy-on-Write），进一步成倍压缩 KV 显存占用。</li>
+</ul>
+<hr>
+<h3 id="33-批处理调度从静态批处理到-continuous-batchingslides-7577">3.3 批处理调度：从静态批处理到 Continuous Batching（Slides 75–77）</h3>
+<p>批处理（Batching）通过同时执行多个请求来摊薄权重读取带宽并充分利用 GPU 算力。课程对比了四种演进范式：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">批处理策略</th>
+<th style="text-align:left">工作机制</th>
+<th style="text-align:left">适用场景与优缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>No Batching</strong></td>
+<td style="text-align:left">逐个串行处理请求</td>
+<td style="text-align:left">GPU 算力严重闲置，吞吐极低</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Static Batching（静态批处理）</strong></td>
+<td style="text-align:left">凑满固定批次才开始推理，需等批内最长序列结束才释放</td>
+<td style="text-align:left">适合离线批处理任务；在线场景下排队延迟高，且短序列完成后大量 GPU 槽位空转</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Dynamic Batching（动态批处理）</strong></td>
+<td style="text-align:left">凑满批次或达到最大等待超时即触发执行（类似满员或到点发车的公交车）</td>
+<td style="text-align:left">适合 Stable Diffusion 等各请求推理耗时均匀一致的生成模型，平衡吞吐与延迟</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Continuous Batching（连续批处理）</strong></td>
+<td style="text-align:left"><strong>逐词元（Iteration-level）调度</strong>：一旦批内某条序列生成结束立即退出，新请求立刻在下一解码步补位加入</td>
+<td style="text-align:left"><strong>专为变长自回归 LLM 优化</strong>：彻底消除等待最长序列的 GPU 空转气泡，最大化吞吐</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="34-io-感知精确注意力flashattentionslides-7980">3.4 IO 感知精确注意力：FlashAttention（Slides 79–80）</h3>
+<p><strong>FlashAttention</strong>（<em>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</em>, Dao et al., 2022）针对标准注意力机制需要反复向高带宽显存（HBM）读写 $O(N^2)$ 中间注意力矩阵的瓶颈：</p>
+<ul>
+<li>利用<strong>分块（Tiling）</strong>技术，将 $Q, K, V$ 切块载入高速片上 SRAM 中完成局部点积与在线 Softmax 归约，<strong>完全避免在 HBM 中物化（materialize）庞大的 $N \times N$ 注意力矩阵</strong>。</li>
+<li>在保证数学上<strong>严格精确（Exact Attention）</strong>的前提下，不仅将显存复杂度从 $O(N^2)$ 降至 $O(N)$，还在 NVIDIA H100 等现代 GPU 上为训练与长上下文推理带来数倍端到端加速。</li>
+</ul>
+<hr>
+<h3 id="35-投机解码speculative-decodingslides-8283">3.5 投机解码：Speculative Decoding（Slides 82–83）</h3>
+<p>自回归解码逐个生成 token，在小批量场景下严重受限于显存带宽（每读一次全模型权重仅产出 1 个 token）。<strong>投机解码（Speculative Decoding）</strong>（Leviathan et al., 2023）的核心理念是将大模型从<strong>“串行生成器”转变为“并行验证器”（From Generator to Verifier）</strong>。</p>
+<p>系统协同运行两个模型：</p>
+<ul>
+<li><strong>草稿模型（Draft Model）</strong>：参数量小、解码极快的小型 LLM（例如 7B，参数量 $N$）；</li>
+<li><strong>目标模型（Target Model）</strong>：待加速的高精度大型 LLM（例如 175B，参数量 $10\times N$）。</li>
+</ul>
+<p><strong>三步执行流程</strong>：</p>
+<ol>
+<li><strong>串行起草</strong>：草稿模型快速自回归解码出 $K$ 个候选草稿 token（例如图中 <code>Several</code>、<code>famous</code>、<code>songs</code>、<code>are</code>）。</li>
+<li><strong>并行验证</strong>：将前缀与这 $K$ 个草稿 token 一次性<strong>非自回归并行</strong>送入目标大模型，仅需<strong>单次前向传播（一次权重读取）</strong>即可同时获得每个位置的目标概率分布。</li>
+<li><strong>接受与修正采样</strong>：从前向后依次校验草稿 token，持续接受直至遇到首个被拒绝的位置，在该位置依据目标分布进行修正采样（若全部 $K$ 个草稿均被接受，还可直接额外收获第 $K+1$ 个奖励 token，如图中 <code>composed</code>），在数学上严格保证输出分布与目标大模型完全一致。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/lec13_s83.png" alt="Lecture 13 Slide 83：投机解码核心范式——小模型串行自回归生成草稿，大模型单次并行前向传播完成验证" loading="lazy" /><figcaption>Lecture 13 Slide 83：投机解码核心范式——小模型串行自回归生成草稿，大模型单次并行前向传播完成验证</figcaption></figure>
+<hr>
+<h3 id="36-本讲总结slide-84">3.6 本讲总结（Slide 84）</h3>
+<p>本讲从算法压缩到底层系统构建了完整的 LLM 高效部署技术全景图：</p>
+<ol>
+<li><strong>量化</strong>：SmoothQuant 破解 W8A8 激活离群值瓶颈；AWQ 与 TinyChat 以激活感知缩放与硬件融合核攻克边缘端 W4A16 访存墙；QServe 以渐进式反量化和 SmoothAttention 统一 W4A8KV4 高吞吐服务。</li>
+<li><strong>剪枝与稀疏性</strong>：Wanda 结合激活范数实现无微调权重剪枝；DejaVu 与 MoE 挖掘输入相关的动态计算稀疏性；SpAtten、H2O 与 Quest 逐代演进解决长上下文注意力与 KV Cache 瓶颈。</li>
+<li><strong>LLM 服务系统</strong>：围绕 TTFT/TPOT/Throughput 核心指标，综合运用 PagedAttention 消除 KV 显存碎片、Continuous Batching 消除变长调度空转、FlashAttention 削减 HBM IO、Speculative Decoding 以算力换带宽加速小批解码。</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec12/"><span class="pager-dir">← 上一节 (Lec 12)</span><span class="pager-title">L12 Transformer 与 LLM</span></a>
+        <a class="pager-card next" href="../lec14/"><span class="pager-dir">下一节 (Lec 14) →</span><span class="pager-title">L14 LLM 后训练与微调</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#本讲路线图slides-13">本讲路线图（Slides 1–3）</a></li><li class="toc-h2"><a href="#一大语言模型量化quantization">一、大语言模型量化（Quantization）</a></li><li class="toc-h3"><a href="#11-量化回顾与-llm-激活离群值困境slides-48">1.1 量化回顾与 LLM 激活离群值困境（Slides 4–8）</a></li><li class="toc-h3"><a href="#12-smoothquant权重-激活联合量化slides-916">1.2 SmoothQuant：权重-激活联合量化（Slides 9–16）</a></li><li class="toc-h3"><a href="#13-awq激活感知的仅权重量化slides-1831">1.3 AWQ：激活感知的仅权重量化（Slides 18–31）</a></li><li class="toc-h3"><a href="#14-tinychat面向边缘端的轻量级-llm-推理引擎slides-3243">1.4 TinyChat：面向边缘端的轻量级 LLM 推理引擎（Slides 32–43）</a></li><li class="toc-h3"><a href="#15-qservew4a8kv4-量化与系统协同设计slides-4554">1.5 QServe：W4A8KV4 量化与系统协同设计（Slides 45–54）</a></li><li class="toc-h2"><a href="#二剪枝与稀疏性pruning-amp-sparsity">二、剪枝与稀疏性（Pruning &amp;amp; Sparsity）</a></li><li class="toc-h3"><a href="#21-权重稀疏性wandaslides-5657">2.1 权重稀疏性：Wanda（Slides 56–57）</a></li><li class="toc-h3"><a href="#22-上下文稀疏性与混合专家模型dejavu-与-moeslides-5860">2.2 上下文稀疏性与混合专家模型：DejaVu 与 MoE（Slides 58–60）</a></li><li class="toc-h3"><a href="#23-注意力稀疏性spattenh2o-与-questslides-6163">2.3 注意力稀疏性：SpAtten、H2O 与 Quest（Slides 61–63）</a></li><li class="toc-h2"><a href="#三大语言模型服务系统llm-serving-systems">三、大语言模型服务系统（LLM Serving Systems）</a></li><li class="toc-h3"><a href="#31-llm-服务性能核心指标与优化权衡slides-6566">3.1 LLM 服务性能核心指标与优化权衡（Slides 65–66）</a></li><li class="toc-h3"><a href="#32-kv-cache-显存挑战与-pagedattention-vllmslides-6873">3.2 KV Cache 显存挑战与 PagedAttention / vLLM（Slides 68–73）</a></li><li class="toc-h3"><a href="#33-批处理调度从静态批处理到-continuous-batchingslides-7577">3.3 批处理调度：从静态批处理到 Continuous Batching（Slides 75–77）</a></li><li class="toc-h3"><a href="#34-io-感知精确注意力flashattentionslides-7980">3.4 IO 感知精确注意力：FlashAttention（Slides 79–80）</a></li><li class="toc-h3"><a href="#35-投机解码speculative-decodingslides-8283">3.5 投机解码：Speculative Decoding（Slides 82–83）</a></li><li class="toc-h3"><a href="#36-本讲总结slide-84">3.6 本讲总结（Slide 84）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 20：分布式训练 II——张量并行、流水线并行与 3D/序列并行 · 讲义精译版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="Megatron-LM TP、GPipe/1F1B 气泡分析、通信重叠与万卡集群效率工程" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec20/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link active" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 20 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 20：分布式训练 II——张量并行、流水线并行与 3D/序列并行</h1>
+        <p class="chapter-subtitle">Megatron-LM TP、GPipe/1F1B 气泡分析、通信重叠与万卡集群效率工程</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec20/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 MIT 6.5940（TinyML and Efficient AI Computing，主讲人：韩松 Song Han，MIT 副教授 / NVIDIA 杰出科学家）第 20 讲《分布式训练（下）》（Distributed Training, Part II）的完整课程讲义整理。课程共 76 页幻灯片，系统覆盖四大核心主题：<strong>混合并行与自动并行编译（Alpa）</strong>、<strong>分布式训练的带宽与延迟瓶颈</strong>、<strong>面向带宽瓶颈的梯度压缩（梯度剪枝、深度梯度压缩 DGC、PowerSGD 与梯度量化）</strong>，以及<strong>面向延迟瓶颈的延迟梯度平均（DGA）</strong>。</p>
+<hr>
+<h2 id="课程大纲">课程大纲</h2>
+<p>本讲围绕以下四个部分展开（Slides 1–3, 15, 23, 56, 61, 75）：</p>
+<ol>
+<li><strong>混合并行（Hybrid / Mixed Parallelism）与自动并行化（Auto-Parallelization）</strong>：2D/3D 并行范式与统一分布式训练编译器 Alpa。</li>
+<li><strong>理解分布式训练的带宽与延迟瓶颈</strong>：通信量随模型与集群规模膨胀的扩展性瓶颈，以及不同网络层级延迟对训练吞吐的影响。</li>
+<li><strong>梯度压缩（Gradient Compression）——突破带宽瓶颈</strong>：
+<ul>
+<li><strong>梯度剪枝（Gradient Pruning）</strong>：稀疏通信（Sparse Communication）、深度梯度压缩（Deep Gradient Compression, DGC）、低秩梯度压缩（PowerSGD）。</li>
+<li><strong>梯度量化（Gradient Quantization）</strong>：1-Bit SGD、阈值量化（Threshold Quantization）、三值梯度（TernGrad）。</li>
+</ul>
+</li>
+<li><strong>延迟梯度更新（Delayed Gradient Update）——突破延迟瓶颈</strong>：延迟梯度平均（Delayed Gradient Averaging, DGA）及其陈旧梯度修正项。</li>
+</ol>
+<hr>
+<h2 id="一混合并行与自动并行化">一、混合并行与自动并行化</h2>
+<h3 id="11-四种基本并行化方法对比">1.1 四种基本并行化方法对比</h3>
+<p>在构建混合并行策略前，首先回顾分布式训练的四种基础并行范式（Slide 4，图示引自 CMU 15-849 [Jia 2022]），同时列举数据中心常用的 InfiniBand 互联带宽规格：<strong>EDR 100 Gb/s</strong>、<strong>HDR 200 Gb/s</strong>、<strong>NDR 400 Gb/s</strong>。</p>
+<figure class="book-figure"><img src="../assets/images/lec20_s04.png" alt="四种分布式并行化方法对比：数据并行、流水线并行、张量并行与序列并行，以及 InfiniBand EDR/HDR/NDR 带宽规格" loading="lazy" /><figcaption>四种分布式并行化方法对比：数据并行、流水线并行、张量并行与序列并行，以及 InfiniBand EDR/HDR/NDR 带宽规格</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">并行策略</th>
+<th style="text-align:left">切分维度</th>
+<th style="text-align:center">模型副本数</th>
+<th style="text-align:center">计算利用率</th>
+<th style="text-align:center">显存开销</th>
+<th style="text-align:center">通信开销</th>
+<th style="text-align:left">代表优化与说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1. 数据并行（Data Parallelism, DP）</strong></td>
+<td style="text-align:left">按样本切分数据</td>
+<td style="text-align:center">$N$ 份副本</td>
+<td style="text-align:center">高</td>
+<td style="text-align:center">高</td>
+<td style="text-align:center">低</td>
+<td style="text-align:left">可结合 ZeRO-1/2/3 与 FSDP 切分优化器状态、梯度与参数</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2. 流水线并行（Pipeline Parallelism, PP）</strong></td>
+<td style="text-align:left">按网络层切分模型</td>
+<td style="text-align:center">单份副本</td>
+<td style="text-align:center">低（存在气泡）</td>
+<td style="text-align:center">低</td>
+<td style="text-align:center">中</td>
+<td style="text-align:left">仅在阶段边界传输激活与梯度</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3. 张量并行（Tensor Parallelism, TP）</strong></td>
+<td style="text-align:left">按张量维度切分层内计算</td>
+<td style="text-align:center">单份副本</td>
+<td style="text-align:center">高</td>
+<td style="text-align:center">低</td>
+<td style="text-align:center">高</td>
+<td style="text-align:left">层内高频集合通信，依赖高带宽互联</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>4. 序列并行（Sequence Parallelism, SP）</strong></td>
+<td style="text-align:left">按 Token 维度切分输入序列</td>
+<td style="text-align:center">单份副本 / 随架构</td>
+<td style="text-align:center">依赖通信隐藏</td>
+<td style="text-align:center">低（显著降低长序列激活显存）</td>
+<td style="text-align:center">注意力层引入额外通信</td>
+<td style="text-align:left">解决长上下文场景下激活显存与序列维度瓶颈</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="12-混合并行hybrid-parallelism2d-与-3d-并行">1.2 混合并行（Hybrid Parallelism）：2D 与 3D 并行</h3>
+<p>单一并行方式往往在显存、通信带宽或设备利用率上存在局限，大规模训练通常组合多种并行维度（Slides 5–8）：</p>
+<ol>
+<li><strong>2D 并行：数据并行 + 流水线并行（Slide 5，DeepSpeed Pipeline Tutorial）</strong>
+<ul>
+<li><strong>外层（Outer）</strong>：数据并行，例如 <code>[GPU1 &amp; GPU3]</code> 与 <code>[GPU0 &amp; GPU2]</code> 构成两个数据并行副本组。</li>
+<li><strong>内层（Inner）</strong>：流水线并行，<code>[GPU1, GPU3]</code> 与 <code>[GPU0, GPU2]</code> 各自构成一条流水线，分担模型的不同层。</li>
+</ul>
+</li>
+<li><strong>2D 并行：流水线并行 + 张量并行（Slide 6，Megatron-LM）</strong>
+<ul>
+<li>出自论文 <em>Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM</em>。</li>
+<li><strong>外层（Outer）</strong>：流水线并行（跨节点通信开销较低）。</li>
+<li><strong>内层（Inner）</strong>：张量并行（置于节点内高速互联域中承担高通信开销）。</li>
+</ul>
+</li>
+<li><strong>2D 序列并行（Slide 7，LongVILA）</strong>
+<ul>
+<li>出自论文 <em>LongVILA: Scaling Long-Context Visual Language Models for Long Videos</em>。</li>
+<li><strong>问题所在</strong>：若直接跨多节点采用 <strong>1D 序列并行（Ring Attention）</strong>，所有 GPU 串联成单一逻辑环。由于跨节点互联带宽仅约 <strong>50 GB/s</strong>，而节点内 NVLink 带宽高达 <strong>900 GB/s</strong>，单一环形通信会受限于跨节点链路，导致<strong>节点内带宽严重利用不足（Under-utilization of intra-node bandwidth）</strong>。</li>
+<li><strong>LongVILA 2D Attention 方案</strong>：
+<ul>
+<li><strong>节点内（Intra-node）</strong>：采用 <strong>All-to-All 重分区（All-to-All re-partition）</strong>，充分利用节点内 900 GB/s 的全互联带宽，将序列切分转换为注意力头切分。</li>
+<li><strong>节点间（Inter-node）</strong>：采用 <strong>Ring Attention</strong>，在 50 GB/s 的节点间链路上按环传递 KV 块并与注意力计算重叠。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/lec20_s07.png" alt="LongVILA 中的 2D 序列并行架构：对比跨节点 1D Ring Attention 导致的节点内 900 GB/s 带宽闲置，以及节点内 All-to-All 重分区与节点间 Ring Attention 结合的 2D Attention 机制" loading="lazy" /><figcaption>LongVILA 中的 2D 序列并行架构：对比跨节点 1D Ring Attention 导致的节点内 900 GB/s 带宽闲置，以及节点内 All-to-All 重分区与节点间 Ring Attention 结合的 2D Attention 机制</figcaption></figure>
+<ol start="4">
+<li><strong>3D 并行（Slide 8，DeepSpeed）</strong>
+<ul>
+<li>出自 <em>DeepSpeed: Extreme-scale model training for everyone</em>。</li>
+<li>同时组合 <strong>流水线并行（PP） + 张量并行（TP） + 数据并行（DP）</strong>。在集群拓扑映射中，同一服务器节点内的 GPU（图示中同色 GPU）承担通信最密集的维度，跨节点承担流水线与数据并行同步。</li>
+</ul>
+</li>
+</ol>
+<h3 id="13-自动并行化与统一分布式编译器-alpa">1.3 自动并行化与统一分布式编译器 Alpa</h3>
+<h4>动机与核心挑战（Slide 9）</h4>
+<p>当模型过大无法装入单张 GPU 时，需要使用流水线并行切分模型；当单个网络层过大无法装入单张 GPU 时，需要使用张量并行切分该层。以一个包含 <code>x -&gt; matmul(w1) -&gt; relu -&gt; matmul(w2) -&gt; sub</code> 的简单计算图在 Device 1 与 Device 2 上执行为例：</p>
+<ul>
+<li><strong>(a) 计算图（Computation Graph）</strong>：原始未切分算子依赖图。</li>
+<li><strong>(b) 流水线并行（Pipeline Parallelism）</strong>：按算子边界切分，将前段 <code>matmul(w1) -&gt; relu</code> 放入 Device 1，后段 <code>matmul(w2) -&gt; sub</code> 放入 Device 2。</li>
+<li><strong>(c) 张量并行（Tensor Parallelism）</strong>：将每个 <code>matmul</code> 与权重 <code>w1</code>、<code>w2</code> 按张量维度横向切分到 Device 1 与 Device 2 协同计算。</li>
+</ul>
+<p>核心问题在于：<strong>面对任意神经网络与异构集群拓扑，如何自动找到最优的并行策略组合？</strong></p>
+<h4>Alpa 的分层搜索空间（Slide 10）</h4>
+<p><strong>Alpa</strong>（<em>Alpa: Automating Inter- and Intra-Operator Parallelism for Distributed Deep Learning</em> [Zheng et al. 2022]）将庞大的分布式并行搜索空间（Whole Search Space）结构化为<strong>两级分层空间（Hierarchical Space）</strong>：</p>
+<ul>
+<li><strong>算子间并行（Inter-op Parallelism）</strong>：对应流水线并行等跨算子切分，将计算图（例如节点 $A, B, C, D$）划分为多个流水线阶段（Stages）并映射到集群子网格（Device Sub-meshes）。</li>
+<li><strong>算子内并行（Intra-op Parallelism）</strong>：对应数据并行与张量并行等算子内部切分，决定单个阶段内每个算子的输入、权重与输出张量如何在子网格设备上切分或复制。</li>
+</ul>
+<h4>算子间并行搜索：动态规划（Slides 11–12）</h4>
+<p>给定包含 <code>conv</code>、<code>relu</code>、<code>add</code>、<code>avgpool</code>、<code>matmul</code>、<code>softmax</code> 等节点的计算图，可能存在大量将计算图切分为 Stage 1、Stage 2、Stage 3、Stage 4 的合法划分方案。Alpa 采用<strong>动态规划（Dynamic Programming, DP）</strong>自动搜索最优的阶段划分与设备子网格分配。</p>
+<h4>算子内并行搜索：0-1 整数线性规划（Slide 13）</h4>
+<p>在单个阶段内（例如 <code>input -&gt; matmul(w1) -&gt; relu -&gt; matmul(w2)</code>），以矩阵乘法算子 $c[i, j] = \sum_k a[i, k] \cdot b[k, j]$ 为例，张量可标注为<strong>复制（Replicated）</strong>、<strong>按列切分（Column-partitioned）</strong>、<strong>按行切分（Row-partitioned）</strong>等布局，由此衍生出多种并行执行算法：</p>
+<ul>
+<li><strong>数据并行（Data Parallel）</strong>：切分输入 $a$ 的行维度，复制权重 $b$，输出 $c$ 按行切分。</li>
+<li><strong>算子并行类型 1（Operator Parallel Type 1）</strong>：复制输入 $a$，按列切分权重 $b$，输出 $c$ 按列切分（无前向通信）。</li>
+<li><strong>算子并行类型 2（Operator Parallel Type 2）</strong>：按归约维度 $k$ 切分 $a$（按列）和 $b$（按行），局部乘加后需额外付出 <strong>All-Reduce 通信代价</strong>以汇总输出 $c$。</li>
+</ul>
+<p>Alpa 为阶段内的算子内并行建立统一代价模型：</p>
+<p>\[\text{Cost} = \text{Compute Cost} + \text{Communication Cost} + \text{Resharding Cost between ops}\]</p>
+<p>并利用 <strong>0-1 线性规划（0-1 Integer Linear Programming, ILP）</strong>为每个算子精确求解最优并行算法与张量切分布局。</p>
+<h4>Alpa 系统流程与性能基准（Slide 14）</h4>
+<figure class="book-figure"><img src="../assets/images/lec20_s14.png" alt="Alpa 统一分布式训练编译器架构与性能基准：Inter-op Pass 与 Intra-op Pass 结合代价估计完成自动搜索，在 GPT（最高 39B）上媲美手动优化系统，在 GShard MoE（最高 70B）上最高超越手动基线 8 倍" loading="lazy" /><figcaption>Alpa 统一分布式训练编译器架构与性能基准：Inter-op Pass 与 Intra-op Pass 结合代价估计完成自动搜索，在 GPT（最高 39B）上媲美手动优化系统，在 GShard MoE（最高 70B）上最高超越手动基线 8 倍</figcaption></figure>
+<p>Alpa 的整体编译流程接收<strong>计算图（Computational Graph）</strong>与<strong>设备集群拓扑（Device Cluster）</strong>作为输入，经由 <strong>Inter-op Pass</strong>（DP）调用 <strong>Intra-op Pass</strong>（ILP）并通过 <strong>Cost Estimation</strong> 反馈阶段代价，最终输出给 <strong>Runtime Orchestration</strong> 自动执行，全程无需人工繁琐调参配置：</p>
+<ul>
+<li><strong>GPT（最高 39B 参数，1–64 GPUs）</strong>：自动生成的并行计划吞吐（64 卡达约 3.7 PFLOPS）<strong>持平高度定制化的手动系统</strong>（如 Megatron-LM）。</li>
+<li><strong>GShard MoE（最高 70B 参数，1–64 GPUs）</strong>：在复杂非对称模型结构上，自动搜索<strong>最高超越手动基线 8 倍</strong>（64 卡达约 2.3 PFLOPS，而手动基线在 64 卡时因配置与显存限制无法运行）。</li>
+</ul>
+<hr>
+<h2 id="二分布式训练的带宽与延迟瓶颈">二、分布式训练的带宽与延迟瓶颈</h2>
+<h3 id="21-通信扩展性与网络带宽瓶颈slides-1618">2.1 通信扩展性与网络带宽瓶颈（Slides 16–18）</h3>
+<p>大数据集与大模型带来庞大的计算量与显存需求，迫使训练走向分布式架构，而<strong>通信（Communication）</strong>由此成为核心开销来源（<em>Bandwidth-efficient deep learning</em> [Han et al., 2018]）。在配备 GPUDirect™ 的 20 Gbps 以太网集群上测得的分布式训练扩展性曲线揭示了三大原因：</p>
+<ul>
+<li><strong>高频同步需求</strong>：每次迭代均需同步参数或梯度，通信频率极高。</li>
+<li><strong>传输数据量膨胀</strong>：模型越大，单次同步需要传输的梯度体积越大，传输时间越长。</li>
+<li><strong>节点数放大延迟与通信开销</strong>：参与训练的节点越多，集合通信（All-Reduce）的跳数与同步延迟越长。</li>
+<li><strong>结论</strong>：<strong>网络带宽直接制约分布式训练的横向扩展能力</strong>。</li>
+</ul>
+<h3 id="22-高网络延迟对分布式训练的拖累slides-1922">2.2 高网络延迟对分布式训练的拖累（Slides 19–22）</h3>
+<p>除了带宽之外，网络<strong>延迟（Latency）</strong>在跨数据中心或广域/无线场景下会造成灾难性的吞吐下降（<em>Delayed Gradient Averaging: Tolerate the Communication Latency in Federated Learning</em> [Zhu 2021]）。</p>
+<figure class="book-figure"><img src="../assets/images/lec20_s22.png" alt="不同网络延迟层级下的归一化分布式训练吞吐：从机架内 1us、同数据中心 1–10ms 到家庭无线 100ms（变慢 1.4 倍）及跨洲广域网 500ms–1s（变慢 3.5 至 5.8 倍）" loading="lazy" /><figcaption>不同网络延迟层级下的归一化分布式训练吞吐：从机架内 1us、同数据中心 1–10ms 到家庭无线 100ms（变慢 1.4 倍）及跨洲广域网 500ms–1s（变慢 3.5 至 5.8 倍）</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">网络场景</th>
+<th style="text-align:center">典型网络延迟</th>
+<th style="text-align:center">归一化吞吐表现与减速倍率</th>
+<th style="text-align:left">工程结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>机架内（Within a Rack）</strong></td>
+<td style="text-align:center">$1\,\mu\text{s}$</td>
+<td style="text-align:center">$\approx 1.00$（基准）</td>
+<td style="text-align:left">延迟可忽略</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>同一数据中心（Same Data Center）</strong></td>
+<td style="text-align:center">$1\,\text{ms} \sim 10\,\text{ms}$</td>
+<td style="text-align:center">$\approx 0.94 \sim 0.99$</td>
+<td style="text-align:left">集群内网络延迟几乎不影响训练吞吐</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>无线连接（Wireless Connection）</strong></td>
+<td style="text-align:center">$100\,\text{ms}$</td>
+<td style="text-align:center">减速 <strong>$1.4\times$</strong></td>
+<td style="text-align:left">家庭/边缘无线网络造成可观的训练减速</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>跨洲广域连接（Across the World）</strong></td>
+<td style="text-align:center">$500\,\text{ms}$ / $1\,\text{s}$</td>
+<td style="text-align:center">减速 <strong>$3.5\times$</strong> / <strong>$5.8\times$</strong></td>
+<td style="text-align:left">长距离通信延迟令同步分布式训练大幅减速</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="三梯度压缩突破网络带宽瓶颈">三、梯度压缩：突破网络带宽瓶颈</h2>
+<p>回顾<strong>参数服务器（Parameter Server, PS）</strong>架构下的分布式训练流程（Slides 24–25）：</p>
+<ol>
+<li><strong>拉取参数（Pull Parameters）</strong>：工作节点从参数服务器获取最新模型副本；</li>
+<li><strong>本地计算并推送梯度（Push Gradients or Parameters）</strong>：在本地训练数据上反向传播得到局部梯度并回传；</li>
+<li><strong>服务器端更新（Update on Server）</strong>：聚合梯度并更新全局模型参数。</li>
+</ol>
+<p>要直接削减通信传输的数据体积，主要有两条核心技术路线（Slide 25）：</p>
+<ul>
+<li><strong>梯度剪枝（Pruning / Sparsification）</strong>：将绝大部分微小梯度置零，只传输少量关键非零元素。</li>
+<li><strong>梯度量化（Quantization）</strong>：将 32-bit 浮点梯度压缩为低比特表示（如 8-bit、三值甚至 1-bit）。</li>
+</ul>
+<h3 id="31-梯度剪枝稀疏通信深度梯度压缩与-powersgd">3.1 梯度剪枝：稀疏通信、深度梯度压缩与 PowerSGD</h3>
+<h4>稀疏通信（Sparse Communication）（Slides 26–28）</h4>
+<p>出自 <em>Sparse communication for distributed gradient descent</em> [Alham Fikri et al. 2017] 与 <em>Deep Gradient Compression</em> [Lin et al. 2017]：</p>
+<ul>
+<li><strong>核心做法</strong>：每次迭代仅按幅值大小发送 <strong>Top-$k$ 梯度</strong>（构成稀疏梯度 $g_t^{\text{sparse}}$）；将被裁剪掉的其余梯度保留在本地作为<strong>误差反馈残差（Residual $\Delta_t$）</strong>，进行<strong>本地梯度累积（Local Gradient Accumulation）</strong>，与下一次迭代的新梯度相加后再参与 Top-$k$ 筛选。</li>
+<li><strong>优点</strong>：在 4 张 Nvidia Titan GPU 上的实验表明能显著加快训练速度。</li>
+<li><strong>局限性</strong>：仅对简单网络有效，在 ResNet 等现代深层网络上会出现明显的精度退化：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">实验设置（ResNet-110 on CIFAR-10，8 GPUs，batch size = 128）</th>
+<th style="text-align:center">Top-1 准确率</th>
+<th style="text-align:center">相对变化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Baseline（无压缩）</td>
+<td style="text-align:center">$93.75\%$</td>
+<td style="text-align:center">$0$</td>
+</tr>
+<tr>
+<td style="text-align:left">Sparse Communication</td>
+<td style="text-align:center">$92.75\%$</td>
+<td style="text-align:center">$-1.00\%$</td>
+</tr>
+</tbody>
+</table></div>
+<h4>精度退化的根源：动量（Momentum）失配（Slides 29–40）</h4>
+<p>为什么带本地累积的简单稀疏通信会导致精度下降？根本原因在于<strong>动量优化器（Momentum）</strong>。</p>
+<p>回顾标准动量 SGD（Vanilla Momentum SGD，[Qian 1999]），它被广泛用于 AlexNet、VGG、ResNet、Transformer、BERT 等现代网络以克服局部极小与梯度噪声振荡（Slides 30–35）：</p>
+<p>\[u_t = m \cdot u_{t-1} + g_t\]
+\[w_t = w_{t-1} - \eta \cdot u_t\]</p>
+<p>其中 $g_t$ 为第 $t$ 步梯度，$u_t$ 为速度项（velocity），$m \in (0, 1)$ 为动量系数，$\eta$ 为学习率。每一步依次执行：获取梯度 $g_t$ $\rightarrow$ 用动量 $m$ 计算速度 $u_t$ $\rightarrow$ 用 $u_t$ 更新权重 $w_t$，并在第 $t+1$ 步基于 $m \cdot u_t + g_{t+1}$ 重复迭代。</p>
+<p><strong>无动量修正的稀疏累积问题（Slides 36–40）</strong>：在稀疏通信中，被剪掉的微小梯度 $g_t$ 被暂存在本地缓冲区，延迟至第 $t+1$ 步与 $g_{t+1}$ 累加后才触发发送。若直接将累加后的梯度送入动量更新，会漏乘中间步的动量衰减因子 $m$（等价于将 $g_t$ 错算在 $t+1$ 步而非先乘以 $m$ 再与 $g_{t+1}$ 叠加），导致<strong>优化状态发生偏移，优化轨迹与标准 Momentum SGD 不再匹配</strong>。</p>
+<h4>深度梯度压缩（Deep Gradient Compression, DGC）（Slides 41–51）</h4>
+<p>为在高达 <strong>$99.9\%$ 稀疏度</strong>下实现无损收敛，DGC（[Lin et al. 2017]）提出了四项关键技术组合：</p>
+<ol>
+<li><strong>动量修正（Momentum Correction，Slides 41–43）</strong>：
+<ul>
+<li><strong>核心原则</strong>：<strong>本地累积速度项（velocity），而不是直接累积原始梯度（Accumulate the velocity, not gradients）</strong>。</li>
+<li>在本地同步维护速度衰减与累积，使得被延迟发送的更新在最终汇总时，其方向和幅值与标准 Momentum SGD 的优化状态严格匹配。</li>
+</ul>
+</li>
+<li><strong>本地梯度裁剪（Local Gradient Clipping，Slide 47）</strong>：
+<ul>
+<li>在本地累积梯度前进行梯度裁剪，防止延迟累积后的局部梯度出现爆炸（对 LSTM 等循环网络尤为关键）。</li>
+</ul>
+</li>
+<li><strong>预热训练（Warm Up Training，Slides 44–46）</strong>：
+<ul>
+<li><strong>动机</strong>：训练初期网络参数变化极快，本地梯度累积和陈旧梯度会放大早期震荡。</li>
+<li><strong>两项 Warm-up 技巧</strong>：
+<ul>
+<li><strong>学习率预热（Warm up learning rate）</strong>：在最初若干 epoch（如前 4–5 个 epoch）将学习率从 $0$ 线性平滑升温至目标值（如 $0.1$）。</li>
+<li><strong>稀疏度预热（Warm up sparsity）</strong>：避免稀疏度骤然跃升；在最初若干 epoch 按指数规律逐步提高稀疏度，帮助优化器平滑适应极高稀疏率。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<p><strong>DGC 消融实验结果（Slide 47，99.9% 稀疏度）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方法（CIFAR-10，ResNet-110，8 GPUs）</th>
+<th style="text-align:center">Top-1 准确率</th>
+<th style="text-align:center">相对 Baseline</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Baseline</td>
+<td style="text-align:center">$92.92\%$</td>
+<td style="text-align:center">$0$</td>
+</tr>
+<tr>
+<td style="text-align:left">Naive Gradient Pruning（直接剪枝）</td>
+<td style="text-align:center">不收敛（Not Converge）</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left">+ Local Gradient Accumulation</td>
+<td style="text-align:center">$91.36\%$</td>
+<td style="text-align:center">$-1.56\%$</td>
+</tr>
+<tr>
+<td style="text-align:left">+ Local Gradient Accumulation + Momentum Correction</td>
+<td style="text-align:center">$92.56\%$</td>
+<td style="text-align:center">$-0.36\%$</td>
+</tr>
+<tr>
+<td style="text-align:left">+ Local Gradient Accumulation + Warm Up Training</td>
+<td style="text-align:center">$91.89\%$</td>
+<td style="text-align:center">$-1.03\%$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Deep Gradient Compression（组合全部技术）</strong></td>
+<td style="text-align:center"><strong>$93.28\%$</strong></td>
+<td style="text-align:center"><strong>$+0.37\%$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方法（AN4 语音数据集，5-Layer LSTM，4 GPUs）</th>
+<th style="text-align:center">词错误率 WER（越低越好）</th>
+<th style="text-align:center">相对 Baseline</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Baseline</td>
+<td style="text-align:center">$10.76\%$</td>
+<td style="text-align:center">$0$</td>
+</tr>
+<tr>
+<td style="text-align:left">Naive Gradient Pruning</td>
+<td style="text-align:center">不收敛（Not Converge）</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left">+ Local Gradient Accumulation</td>
+<td style="text-align:center">$14.08\%$</td>
+<td style="text-align:center">$+3.32\%$</td>
+</tr>
+<tr>
+<td style="text-align:left">+ Local Gradient Accumulation + Momentum Correction &amp; Local Gradient Clipping</td>
+<td style="text-align:center">$12.92\%$</td>
+<td style="text-align:center">$+2.16\%$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Deep Gradient Compression（组合全部技术）</strong></td>
+<td style="text-align:center"><strong>$10.37\%$</strong></td>
+<td style="text-align:center"><strong>$-0.39\%$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>DGC 跨任务大规模基准结果（Slides 48–51）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">任务与模型</th>
+<th style="text-align:left">指标（Baseline vs DGC）</th>
+<th style="text-align:center">梯度通信量（Baseline $\rightarrow$ DGC）</th>
+<th style="text-align:center">压缩比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>ImageNet — AlexNet</strong></td>
+<td style="text-align:left">Top-1: $58.17\% \rightarrow 58.20\%$（$+0.03\%$）<br>Top-5: $80.19\% \rightarrow 80.20\%$（$+0.01\%$）</td>
+<td style="text-align:center">$232.56\text{ MB} \rightarrow 0.39\text{ MB}$</td>
+<td style="text-align:center"><strong>$597\times$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ImageNet — VGG</strong>（原片标注）</td>
+<td style="text-align:left">Top-1: $75.96\% \rightarrow 76.15\%$（$+0.19\%$）<br>Top-5: $92.91\% \rightarrow 92.97\%$（$+0.06\%$）</td>
+<td style="text-align:center">$97.49\text{ MB} \rightarrow 0.35\text{ MB}$</td>
+<td style="text-align:center"><strong>$277\times$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>语言模型（Language Modeling）</strong></td>
+<td style="text-align:left">Perplexity: $72.30 \rightarrow 72.24$（$-0.06$）</td>
+<td style="text-align:center">$194.68\text{ MB} \rightarrow 0.42\text{ MB}$</td>
+<td style="text-align:center"><strong>$462\times$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>语音识别（Speech Recognition）</strong></td>
+<td style="text-align:left">Test-clean WER: $9.45\% \rightarrow 9.06\%$（$-0.39\%$）<br>Test-other WER: $27.07\% \rightarrow 27.04\%$（$-0.03\%$）</td>
+<td style="text-align:center">$488.08\text{ MB} \rightarrow 0.74\text{ MB}$</td>
+<td style="text-align:center"><strong>$608\times$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么 $99.9\%$ 的稀疏度实际压缩比是 $277\times \sim 608\times$ 而非 $1000\times$？（Slide 49）</strong></p>
+<ol>
+<li><strong>索引开销（Index overhead）</strong>：发送非零梯度值时必须附带其位置索引编码。</li>
+<li><strong>偏置项不剪枝（Biases are not pruned）</strong>：偏置参数及极小维度张量保持稠密传输。</li>
+</ol>
+<h4>稀疏梯度在 All-Reduce 中的变稠密问题（Slide 52）</h4>
+<p>在去中心化的 <strong>Ring All-Reduce</strong> 过程中，不同工作节点保留的 Top-$k$ 非零位置各不相同。例如节点 1 与节点 2 的稀疏向量分别为 <code>[1, 1, 1, 0, 0]</code> 和 <code>[0, 0, 0, 1, 1]</code>，经过环上逐步累加后，中间结果很快变成全非零的 <code>[1, 1, 1, 1, 1]</code>——<strong>稀疏张量在 All-Reduce 过程中越传越稠密</strong>（<em>Optimizing Network Performance for Distributed DNN Training on GPU Clusters</em> [Sun et al. 2019]）。</p>
+<p>两种缓解思路：</p>
+<ol>
+<li>采用<strong>一致的稀疏模式 / 粗粒度稀疏（same sparsity pattern, coarse-grained sparsity）</strong>（<code>arXiv:1902.06855</code>）。</li>
+<li>在 Ring All-Reduce 的<strong>中间步骤再次执行剪枝</strong>。</li>
+</ol>
+<h4>PowerSGD：低秩梯度压缩（Slides 53–54）</h4>
+<p>出自 <em>PowerSGD: Practical Low-Rank Gradient Compression for Distributed Optimization</em> [Vogels et al. 2019]：</p>
+<ul>
+<li><strong>动机</strong>：克服细粒度稀疏剪枝的不规则稀疏模式，从根本上避免梯度在跨节点 All-Reduce 中变稠密。</li>
+<li><strong>方法</strong>：放弃非结构化剪枝，改用<strong>低秩矩阵分解（Low-Rank Factorization）</strong>近似梯度矩阵。由于低秩分解后的因子矩阵在所有服务器上具有<strong>完全相同的规则稠密维度</strong>，可以直接无缝复用高效稠密 All-Reduce 通信原语。</li>
+<li><strong>加速效果（Slide 54）</strong>：在 1 至 16 个工作节点上，无论采用 <strong>GLOO 后端</strong>还是 <strong>NCCL 后端</strong>，相比标准 SGD 与 Signum，<strong>PowerSGD（Rank 2）</strong> 随着节点数增加均展现出接近<strong>线性的加速比（Linear Speedup）</strong>。</li>
+</ul>
+<h4>梯度剪枝方法总结对比（Slide 55）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方法</th>
+<th style="text-align:left">核心机制</th>
+<th style="text-align:left">特点与优势</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Gradient Sparsification（稀疏通信）</strong></td>
+<td style="text-align:left">Top-$k$ 剪枝 + 本地梯度累积</td>
+<td style="text-align:left">仅适用于较低稀疏率与简单模型</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Deep Gradient Compression（DGC）</strong></td>
+<td style="text-align:left">动量修正 + 本地梯度裁剪 + 预热训练</td>
+<td style="text-align:left">可达 <strong>$99.9\%$ 极高稀疏度</strong>同时保持无损精度</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>PowerSGD</strong></td>
+<td style="text-align:left">低秩分解替代细粒度剪枝</td>
+<td style="text-align:left">规则稠密因子维度一致，天然兼容 All-Reduce</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="32-梯度量化1-bit-sgd阈值量化与-terngrad">3.2 梯度量化：1-Bit SGD、阈值量化与 TernGrad</h3>
+<p>除剪枝外，<strong>梯度量化（Gradient Quantization）</strong>通过降低每个梯度元素的比特宽度来削减通信带宽需求（Slides 56–60）：</p>
+<ol>
+<li><strong>1-Bit SGD（Slides 57–58）</strong>
+<ul>
+<li>出自 <em>1-bit stochastic gradient descent and its application to data-parallel distributed training of speech DNNs</em> [Seide / Frank 2014]。</li>
+<li><strong>核心方法</strong>：将 32-bit 浮点梯度 $g_t$ 加上上一步的量化误差残差 $\Delta_t$ 形成 $G_t = g_t + \Delta_t$，将其每个元素量化为 <strong>1-bit</strong>；同时引入<strong>按列缩放因子（column-wise scaling factor）</strong>用于反量化重建，并持续执行<strong>量化误差累积（quantization error accumulation）</strong>以弥补低比特截断损失。</li>
+</ul>
+</li>
+<li><strong>阈值量化（Threshold Quantization，Slide 59）</strong>
+<ul>
+<li>出自 <em>Scalable distributed DNN training using commodity GPU cloud computing</em> [Strom / Nikko 2015]。</li>
+<li><strong>核心方法</strong>：预先选定固定阈值 $\tau$，<strong>$\tau$ 同时充当筛选阈值与反量化重建值</strong>（仅发送幅值超过 $\tau$ 的位置及其符号位，其余置零），并结合<strong>量化误差累积</strong>。</li>
+<li><strong>不足</strong>：阈值 $\tau$ 需要依赖经验手工调参选择。</li>
+</ul>
+</li>
+<li><strong>TernGrad：三值随机量化（Slide 60）</strong>
+<ul>
+<li>出自 <em>TernGrad: Ternary Gradients to Reduce Communication in Distributed Deep Learning</em> [Wen et al. 2017]。</li>
+<li><strong>核心方法</strong>：将每个梯度元素 $g_i$ 以随机概率量化到三值集合 $\{0, +1, -1\}$（乘以全局缩放系数 $\max(|g|)$），其中取非零符号的概率为 $\frac{|g_i|}{\max(|g|)}$，严格满足<strong>无偏期望性质</strong>：
+\[\mathbb{E}\big[\text{Quantize}(g_i)\big] = g_i\]</li>
+<li><strong>特点</strong>：<strong>无需量化误差累积（No quantization error accumulation）</strong>，可实时在线（on the fly）完成量化与传输。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="四延迟梯度更新突破网络延迟瓶颈">四、延迟梯度更新：突破网络延迟瓶颈</h2>
+<h3 id="41-带宽易提延迟难降slides-6264">4.1 带宽易提，延迟难降（Slides 62–64）</h3>
+<p>分布式通信的两大物理维度呈现显著的不对称性：<strong>“带宽容易提升，延迟很难改善（Bandwidth is Easy to Improve, Latency is Hard）”</strong>（[Zhu 2021]）。</p>
+<figure class="book-figure"><img src="../assets/images/lec20_s63.png" alt="带宽与延迟的本质差异：带宽既可通过稀疏/量化梯度压缩至 0.1%，也可通过从百兆以太网、25Gbps 光纤到 400Gbps InfiniBand 的硬件升级不断提升；而延迟受限于物理光速与信号拥塞" loading="lazy" /><figcaption>带宽与延迟的本质差异：带宽既可通过稀疏/量化梯度压缩至 0.1%，也可通过从百兆以太网、25Gbps 光纤到 400Gbps InfiniBand 的硬件升级不断提升；而延迟受限于物理光速与信号拥塞</figcaption></figure>
+<ul>
+<li><strong>带宽总有办法持续提升</strong>：
+<ol>
+<li><strong>算法侧</strong>：梯度剪枝（Sparse Communication、DGC、PowerSGD）与梯度量化（1-Bit SGD、TernGrad）可将传输数据量压缩至 $0.1\%$ 量级。</li>
+<li><strong>硬件侧</strong>：网络硬件迭代不断拉高带宽上限——从家用路由器/以太网（<code>100 Mbps ~ 1 Gbps</code>），升级到服务器光纤交换机（<code>1 Gbps ~ 25 Gbps</code>），再到 Mellanox 线缆 / InfiniBand（<code>20 Gbps ~ 400 Gbps</code>）。</li>
+</ol>
+</li>
+<li><strong>延迟极难消除的根本原因（Slide 64）</strong>：
+<ol>
+<li><strong>物理极限（Physical limits）</strong>：即使以光速传播，信号往返上海（PVG）与波士顿（BOS）之间仍至少需要 <strong>162 ms</strong>。</li>
+<li><strong>信号拥塞（Signal congestion）</strong>：城市办公与家庭无线环境存在严重的信道竞争与拥塞排队。</li>
+</ol>
+</li>
+</ul>
+<h3 id="42-传统同步-sgd-的高延迟停顿问题slides-6568">4.2 传统同步 SGD 的高延迟停顿问题（Slides 65–68）</h3>
+<p>在<strong>标准分布式同步 SGD（Vanilla Distributed Synchronous SGD）</strong>中，本地计算（Computation）与梯度通信（Communication）严格<strong>串行交替执行</strong>：每个 Worker 在完成一次计算后，必须阻塞等待所有节点的梯度传输与同步屏障（Synchronization Barrier）完成，才能开始下一步迭代。当网络延迟升高时，通信等待窗口剧烈拉长，GPU 绝大部分时间处于空转状态。</p>
+<p><strong>核心启示（Slide 68）</strong>：能否允许使用<strong>陈旧梯度（Stale Gradients）</strong>（类比课程作业允许使用延迟提交天数），从而将<strong>通信与计算完全重叠（Overlap Communication with Computation）</strong>？</p>
+<h3 id="43-延迟梯度平均delayed-gradient-averaging-dgaslides-6972">4.3 延迟梯度平均（Delayed Gradient Averaging, DGA）（Slides 69–72）</h3>
+<p><strong>延迟梯度平均（DGA，[Zhu 2021]）</strong>将第 $i$ 步发出的梯度同步结果<strong>延迟 $D$ 步</strong>，推迟到第 $(i+D)$ 步再接收并应用。在梯度于网络中传输的 $D$ 步窗口内，各工作节点无需阻塞，持续执行本地计算更新——由此将高昂的网络延迟完全隐藏在本地计算背后，使总训练时间不受通信延迟拖累。</p>
+<h4>算法伪代码（Slide 71）</h4>
+<pre><code class="hljs language-python">G = {}
+<span class="hljs-keyword">for</span> <span class="hljs-built_in">iter</span> <span class="hljs-keyword">in</span> <span class="hljs-number">1.</span>..max_iters:
+    g = grad(net, data)
+    send(g, <span class="hljs-built_in">id</span>=<span class="hljs-built_in">iter</span>)
+    G[<span class="hljs-built_in">iter</span>] = g
+    avg_g = recv(<span class="hljs-built_in">id</span>=<span class="hljs-built_in">iter</span> - D)
+    W = W - lr * (g - G[<span class="hljs-built_in">iter</span> - D] + avg_g)
+</code></pre>
+<h4>处理陈旧性：梯度修正项（Slide 72）</h4>
+<p>以延迟 $D=3$ 为例，在第 4 步迭代时才收到第 1 步发出并完成全局平均的梯度 $\overline{\nabla w}^{(i-D)}$。如何将该陈旧梯度应用到优化器中？</p>
+<ul>
+<li><strong>直接替换应用（损害精度）</strong>：
+\[w^{(i, j)} = w^{(i, j)} - \eta \overline{\nabla w}^{(i - D)}\]</li>
+<li><strong>带梯度修正项的应用（DGA 核心公式）</strong>：
+\[w^{(i, j)} = w^{(i, j)} - \eta \left(\nabla w^{(i, j)} - \nabla w^{(i - D, j)} + \overline{\nabla w}^{(i - D)}\right)\]</li>
+</ul>
+<p>其中 $\nabla w^{(i, j)}$ 是当前节点 $j$ 在第 $i$ 步刚算出的新鲜本地梯度，$\nabla w^{(i - D, j)}$ 是节点 $j$ 在 $D$ 步前缓存的旧本地梯度，$\overline{\nabla w}^{(i - D)}$ 是 $D$ 步前全局节点平均后的梯度。</p>
+<p><strong>ResNet-18 on CIFAR-10 不同延迟步数 $D$ 下的精度对比（Slide 72）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">延迟步数 $D$</th>
+<th style="text-align:center">无梯度修正（w/o correction）</th>
+<th style="text-align:center">有梯度修正（w/ gradient correction）</th>
+<th style="text-align:center">精度提升</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">$D = 5$</td>
+<td style="text-align:center">$88.7\%$</td>
+<td style="text-align:center"><strong>$89.2\%$</strong></td>
+<td style="text-align:center">$+0.5\%$</td>
+</tr>
+<tr>
+<td style="text-align:center">$D = 10$</td>
+<td style="text-align:center">$86.9\%$</td>
+<td style="text-align:center"><strong>$89.3\%$</strong></td>
+<td style="text-align:center">$+2.4\%$</td>
+</tr>
+<tr>
+<td style="text-align:center">$D = 15$</td>
+<td style="text-align:center">$85.5\%$</td>
+<td style="text-align:center"><strong>$89.0\%$</strong></td>
+<td style="text-align:center">$+3.5\%$</td>
+</tr>
+<tr>
+<td style="text-align:center">$D = 20$</td>
+<td style="text-align:center">$84.2\%$</td>
+<td style="text-align:center"><strong>$88.7\%$</strong></td>
+<td style="text-align:center">$+4.5\%$</td>
+</tr>
+</tbody>
+</table></div>
+<p>可见随着延迟 $D$ 增大至 20 步，直接应用陈旧梯度导致准确率骤降 $4.5\%$ 以上，而引入梯度修正项后，即使在 $D = 20$ 的高延迟下仍能保持约 $88.7\% \sim 89.3\%$ 的高准确率。</p>
+<h3 id="44-真实集群加速比基准测试slides-7374">4.4 真实集群加速比基准测试（Slides 73–74）</h3>
+<p>在视觉（Vision）与语言（Language）两类任务上，对比联邦学习标准方法 FedAvg（本地更新步数 $K=5$ 与 $K=10$）与 <strong>DGA（$K=5, D=20$）</strong> 在 1、2、4、8 节点上的真实加速比（Speedup）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">任务领域</th>
+<th style="text-align:left">方法</th>
+<th style="text-align:center">1 节点</th>
+<th style="text-align:center">2 节点</th>
+<th style="text-align:center">4 节点</th>
+<th style="text-align:center">8 节点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Vision</strong></td>
+<td style="text-align:left">FedAvg ($K=5$)</td>
+<td style="text-align:center">$1.0\times$</td>
+<td style="text-align:center">$0.6\times$</td>
+<td style="text-align:center">$1.5\times$</td>
+<td style="text-align:center">$2.6\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Vision</strong></td>
+<td style="text-align:left">FedAvg ($K=10$)</td>
+<td style="text-align:center">$1.0\times$</td>
+<td style="text-align:center">$0.9\times$</td>
+<td style="text-align:center">$1.9\times$</td>
+<td style="text-align:center">$3.8\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Vision</strong></td>
+<td style="text-align:left"><strong>DGA ($K=5, D=20$)</strong></td>
+<td style="text-align:center"><strong>$1.0\times$</strong></td>
+<td style="text-align:center"><strong>$1.7\times$</strong></td>
+<td style="text-align:center"><strong>$3.7\times$</strong></td>
+<td style="text-align:center"><strong>$7.1\times$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Language</strong></td>
+<td style="text-align:left">FedAvg ($K=5$)</td>
+<td style="text-align:center">$1.0\times$</td>
+<td style="text-align:center">$0.7\times$</td>
+<td style="text-align:center">$1.4\times$</td>
+<td style="text-align:center">$3.0\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Language</strong></td>
+<td style="text-align:left">FedAvg ($K=10$)</td>
+<td style="text-align:center">$1.0\times$</td>
+<td style="text-align:center">$1.0\times$</td>
+<td style="text-align:center">$2.2\times$</td>
+<td style="text-align:center">$4.2\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Language</strong></td>
+<td style="text-align:left"><strong>DGA ($K=5, D=20$)</strong></td>
+<td style="text-align:center"><strong>$1.1\times$</strong></td>
+<td style="text-align:center"><strong>$1.9\times$</strong></td>
+<td style="text-align:center"><strong>$3.9\times$</strong></td>
+<td style="text-align:center"><strong>$7.5\times$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>在 8 节点高延迟环境下，传统 FedAvg 甚至在 2 节点时出现负加速（$0.6\times \sim 0.7\times$），而 DGA 凭借计算与通信重叠，在 8 节点上分别取得了 <strong>$7.1\times$（视觉）</strong> 与 <strong>$7.5\times$（语言）</strong> 的近线性扩展加速比。</p>
+<hr>
+<h2 id="本讲小结与参考文献">本讲小结与参考文献</h2>
+<h3 id="核心要点回顾slide-75">核心要点回顾（Slide 75）</h3>
+<ol>
+<li><strong>混合并行与自动并行</strong>：结合 DP、PP、TP 与 SP 形成 2D/3D 并行，并借助 Alpa（Inter-op 动态规划 + Intra-op 0-1 整数线性规划）实现跨模型与跨集群的自动并行搜索。</li>
+<li><strong>通信瓶颈的双重维度</strong>：大集群同步训练同时受限于<strong>网络带宽</strong>（单次梯度传输体积）与<strong>网络延迟</strong>（物理光速与拥塞导致的同步停顿）。</li>
+<li><strong>梯度压缩突破带宽瓶颈</strong>：通过 DGC（动量修正 + 本地梯度裁剪 + 预热）、PowerSGD（All-Reduce 友好的低秩分解）以及 1-Bit SGD / 阈值量化 / TernGrad 实现百倍级带宽压缩。</li>
+<li><strong>延迟梯度更新突破延迟瓶颈</strong>：利用 DGA 将通信与计算流水线重叠，并借助梯度修正项 $\nabla w^{(i,j)} - \nabla w^{(i-D,j)} + \overline{\nabla w}^{(i-D)}$ 消除陈旧梯度带来的精度损失。</li>
+</ol>
+<h3 id="课程参考文献slide-76">课程参考文献（Slide 76）</h3>
+<ul>
+<li>Alham Fikri Aji &amp; Kenneth Heafield, <em>Sparse Communication for Distributed Gradient Descent</em>, EMNLP 2017.</li>
+<li>Lianmin Zheng et al., <em>Alpa: Automating Inter- and Intra-Operator Parallelism for Distributed Deep Learning</em>, OSDI 2022.</li>
+<li>Yujun Lin, Song Han, Huizi Mao, Yu Wang, William J. Dally, <em>Deep Gradient Compression: Reducing the Communication Bandwidth for Distributed Training</em>, ICLR 2018 (arXiv 2017).</li>
+<li>Thijs Vogels, Sai Praneeth Karimireddy, Martin Jaggi, <em>PowerSGD: Practical Low-Rank Gradient Compression for Distributed Optimization</em>, NeurIPS 2019.</li>
+<li>Frank Seide, Hao Fu, Jasha Droppo, Gang Li, Dong Yu, <em>1-Bit Stochastic Gradient Descent and Its Application to Data-Parallel Distributed Training of Speech DNNs</em>, INTERSPEECH 2014.</li>
+<li>Nikko Strom, <em>Scalable Distributed DNN Training Using Commodity GPU Cloud Computing</em>, INTERSPEECH 2015.</li>
+<li>Dan Alistarh, Demjan Grubic, Jerry Li, Ryota Tomioka, Milan Vojnovic, <em>QSGD: Communication-Efficient SGD via Gradient Quantization and Encoding</em>, NeurIPS 2017 (arXiv 2016).</li>
+<li>Ligeng Zhu, Hongzhou Lin, Yao Lu, Yujun Lin, Song Han, <em>Delayed Gradient Averaging: Tolerate the Communication Latency in Federated Learning</em>, NeurIPS 2021.</li>
+<li>课内引用延伸文献：Megatron-LM (Narayanan et al., SC 2021)、DeepSpeed 3D Parallelism、LongVILA (Xue et al., 2024)、TernGrad (Wen et al., NeurIPS 2017)、Qian (1999) Momentum、Sun et al. (2019) ImageNet/AlexNet in 1.5 Minutes、Han et al. (2018) Bandwidth-Efficient Deep Learning。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec19/"><span class="pager-dir">← 上一节 (Lec 19)</span><span class="pager-title">L19 分布式训练（上）</span></a>
+        <a class="pager-card next" href="../lab1/"><span class="pager-dir">下一节 (Lab 1) →</span><span class="pager-title">Lab 1 GPU 基础与源码</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#课程大纲">课程大纲</a></li><li class="toc-h2"><a href="#一混合并行与自动并行化">一、混合并行与自动并行化</a></li><li class="toc-h3"><a href="#11-四种基本并行化方法对比">1.1 四种基本并行化方法对比</a></li><li class="toc-h3"><a href="#12-混合并行hybrid-parallelism2d-与-3d-并行">1.2 混合并行（Hybrid Parallelism）：2D 与 3D 并行</a></li><li class="toc-h3"><a href="#13-自动并行化与统一分布式编译器-alpa">1.3 自动并行化与统一分布式编译器 Alpa</a></li><li class="toc-h2"><a href="#二分布式训练的带宽与延迟瓶颈">二、分布式训练的带宽与延迟瓶颈</a></li><li class="toc-h3"><a href="#21-通信扩展性与网络带宽瓶颈slides-1618">2.1 通信扩展性与网络带宽瓶颈（Slides 16–18）</a></li><li class="toc-h3"><a href="#22-高网络延迟对分布式训练的拖累slides-1922">2.2 高网络延迟对分布式训练的拖累（Slides 19–22）</a></li><li class="toc-h2"><a href="#三梯度压缩突破网络带宽瓶颈">三、梯度压缩：突破网络带宽瓶颈</a></li><li class="toc-h3"><a href="#31-梯度剪枝稀疏通信深度梯度压缩与-powersgd">3.1 梯度剪枝：稀疏通信、深度梯度压缩与 PowerSGD</a></li><li class="toc-h3"><a href="#32-梯度量化1-bit-sgd阈值量化与-terngrad">3.2 梯度量化：1-Bit SGD、阈值量化与 TernGrad</a></li><li class="toc-h2"><a href="#四延迟梯度更新突破网络延迟瓶颈">四、延迟梯度更新：突破网络延迟瓶颈</a></li><li class="toc-h3"><a href="#41-带宽易提延迟难降slides-6264">4.1 带宽易提，延迟难降（Slides 62–64）</a></li><li class="toc-h3"><a href="#42-传统同步-sgd-的高延迟停顿问题slides-6568">4.2 传统同步 SGD 的高延迟停顿问题（Slides 65–68）</a></li><li class="toc-h3"><a href="#43-延迟梯度平均delayed-gradient-averaging-dgaslides-6972">4.3 延迟梯度平均（Delayed Gradient Averaging, DGA）（Slides 69–72）</a></li><li class="toc-h3"><a href="#44-真实集群加速比基准测试slides-7374">4.4 真实集群加速比基准测试（Slides 73–74）</a></li><li class="toc-h2"><a href="#本讲小结与参考文献">本讲小结与参考文献</a></li><li class="toc-h3"><a href="#核心要点回顾slide-75">核心要点回顾（Slide 75）</a></li><li class="toc-h3"><a href="#课程参考文献slide-76">课程参考文献（Slide 76）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

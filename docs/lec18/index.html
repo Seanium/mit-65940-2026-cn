@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 18：高效扩散模型 II——SVDQuant、线性 DiT（SANA）与视频生成 · 讲义精译版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="低秩分支吸收离群值（Nunchaku/SVDQuant）、4-bit 扩散量化与分布式并行推理" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec18/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link active" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 18 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 18：高效扩散模型 II——SVDQuant、线性 DiT（SANA）与视频生成</h1>
+        <p class="chapter-subtitle">低秩分支吸收离群值（Nunchaku/SVDQuant）、4-bit 扩散量化与分布式并行推理</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec18/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 MIT 6.5940（TinyML and Efficient AI Computing）<strong>Lecture 18：高效扩散模型 II（Diffusion Models Part II）</strong>，由韩松教授（Song Han, MIT / NVIDIA）主讲。本讲承接上一讲对扩散模型基础、深度压缩自编码器（DC-AE）与混合线性注意力（如 SANA）的介绍，全面聚焦<strong>扩散模型与视频生成模型的推理与长上下文优化</strong>三大支柱：<strong>稀疏化（Sparsity）</strong>、<strong>量化（Quantization）</strong>与<strong>蒸馏（Distillation）</strong>，涵盖 MIT HAN Lab 多项前沿工作——Sparse VideoGen（SVG / SVG2）、Radial Attention、SVDQuant / Nunchaku、DeltaQuant、Quant VideoGen 与 AnyFlow。</p>
+<hr>
+<h2 id="1-课程导览与整体路线slides-13">1. 课程导览与整体路线（Slides 1–3）</h2>
+<p>本讲的视觉示例均由 MIT HAN Lab 的高效扩散模型 <strong>SANA</strong>（<code>https://sana-gen.mit.edu/</code>）生成（例如提示词 <em>&quot;a cyberpunk cat with a neon sign that says 'MIT'&quot;</em>）。</p>
+<p>两讲扩散模型（Diffusion Models Part I &amp; II）的完整知识路线如下：</p>
+<ul>
+<li><strong>扩散模型基础（Basics of Diffusion Modeling）</strong>（Part I 已覆盖）
+<ul>
+<li>去噪扩散模型（Denoising Diffusion Models）</li>
+<li>条件扩散模型（Conditional Diffusion Models）</li>
+<li>潜在扩散模型（Latent Diffusion Models）</li>
+</ul>
+</li>
+<li><strong>高效架构（Efficient Architecture）</strong>（Part I 已覆盖）
+<ul>
+<li>深度压缩自编码器（Deep Compression Autoencoder）</li>
+<li>混合线性注意力（Hybrid Linear Attention）</li>
+<li>长上下文建模（Long Context）</li>
+</ul>
+</li>
+<li><strong>推理优化（Inference Optimization）</strong>（本讲核心）
+<ul>
+<li><strong>稀疏化（Sparsity）</strong>：Sparse VideoGen、Sparse VideoGen2、Radial Attention</li>
+<li><strong>量化（Quantization）</strong>：SVDQuant / Nunchaku、DeltaQuant、Quant VideoGen</li>
+<li><strong>蒸馏（Distillation）</strong>：AnyFlow</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="2-推理优化之一视频扩散模型的注意力稀疏化slides-438">2. 推理优化之一：视频扩散模型的注意力稀疏化（Slides 4–38）</h2>
+<h3 id="21-视频扩散模型的计算瓶颈3d-全注意力slides-48">2.1 视频扩散模型的计算瓶颈：3D 全注意力（Slides 4–8）</h3>
+<p>以 <strong>HunyuanVideo</strong>（<em>A Systematic Framework For Large Video Generative Models</em>）和 <strong>Wan 2.1</strong> 为代表的现代视频扩散 Transformer（DiT）中，<strong>3D 全注意力（3D Full Attention）</strong>是决定训练与推理开销的首要瓶颈。</p>
+<p>设序列总长度为 $L$、隐藏层维度为 $d$，则序列长度可表示为：</p>
+<p>\[
+L = f \cdot s + t
+\]</p>
+<p>其中：</p>
+<ul>
+<li>$f$ 为潜在空间的帧数（number of latent frames）；</li>
+<li>$s$ 为每一帧包含的视觉 Token 数（token number of each frame）；</li>
+<li>$t$ 为文本提示词的 Token 长度（length of text prompt tokens）。</li>
+</ul>
+<p>在当前最先进的视频扩散模型中，仅仅生成一段 <strong>5 秒</strong>的视频，其序列长度 $L$ 通常就超过 <strong>70k</strong>。由于标准全注意力复杂度为 $O(L^2 d)$，无论是训练还是推理阶段，性能都被 3D 全注意力牢牢卡死。</p>
+<p>对 HunyuanVideo 与 Wan 2.1 的注意力权重图 $\mathrm{softmax}(Q K^\top / \sqrt{d})$ 进行可视化分析，可以归纳出<strong>三条关键稀疏观测</strong>：</p>
+<ol>
+<li><strong>观测 1（块状结构）</strong>：注意力图呈现出非常清晰的<strong>块状模式（block-wise pattern）</strong>。</li>
+<li><strong>观测 2（时间局部性）</strong>：<strong>相邻帧（adjacent frames）</strong>之间的注意力得分显著更高。</li>
+<li><strong>观测 3（空间局部性）</strong>：在同一帧块内部，<strong>空间相邻的 Token</strong> 具有更高的注意力权重。</li>
+</ol>
+<hr>
+<h3 id="22-sparse-videogensvgicml-2025时空稀疏化加速slides-917">2.2 Sparse VideoGen（SVG，ICML 2025）：时空稀疏化加速（Slides 9–17）</h3>
+<p><strong>论文</strong>：<em>Sparse VideoGen: Accelerating Video Diffusion Transformers with Spatial-Temporal Sparsity</em>（ICML 2025）。</p>
+<h4>核心洞察：两类稀疏注意力头（Slides 10–11）</h4>
+<p>视频 DiT 中的每一个注意力头都只呈现两种稀疏模式之一，从不需要完整的稠密注意力图：</p>
+<ul>
+<li><strong>空间头（Spatial Heads）</strong>：主要关注<strong>同一帧内部</strong>的 Token；</li>
+<li><strong>时间头（Temporal Heads）</strong>：主要关注<strong>跨帧但处于相同空间位置</strong>的 Token。</li>
+</ul>
+<p>进一步分析表明：</p>
+<ul>
+<li>每个视频扩散模型中都同时存在空间头和时间头；</li>
+<li>空间头与时间头的分布比例会随着<strong>模型、提示词（prompt）以及去噪时间步（denoising step）</strong>动态变化；</li>
+<li>为每个头匹配对应的稀疏模式后，在仅保留 <strong>~30% 密度（density）</strong> 时即可实现视觉无损生成（$\mathrm{PSNR} \approx 29$）。</li>
+</ul>
+<h4>在线 Profiling 分类每个注意力头（Slide 12）</h4>
+<p>由于头类型随输入和去噪步动态变化，SVG 采用轻量级<strong>在线 Profiling（Online Profiling）</strong>机制：</p>
+<ul>
+<li>对每个注意力头随机采样 <strong>1% 的 Query</strong>；</li>
+<li>分别比较空间稀疏模式与时间稀疏模式相对于全注意力的均方误差（MSE），保留 <strong>MSE 最低</strong>的模式；</li>
+<li>整个在线 Profiling 的总计算开销仅为 <strong>~3%</strong>。</li>
+</ul>
+<h4>内存布局转换（Layout Transformation）（Slides 13, 16–17）</h4>
+<p>尽管时间头在数学上稀疏，但在默认的帧优先（frame-major）排布下，跨帧同一空间位置的 Token 在显存中是<strong>跨步且非连续（strided and non-contiguous）</strong>的，直接执行朴素稀疏注意力无法发挥 GPU 硬件效率。</p>
+<p>SVG 提出 <strong>Token 维度到帧优先的转置（token $\to$ frame-major transpose）</strong>：</p>
+<ul>
+<li>将时间维度的稀疏块重排为显存中<strong>连续的稠密块（dense blocks）</strong>，充分满足 GPU 合并访存与 Tensor Core 块计算需求；</li>
+<li>该变换在数学上<strong>完全等价</strong>，不会引入任何生成质量损失；</li>
+<li>性能实测表明，布局转换比朴素稀疏注意力快 <strong>$1.7\times$</strong>，并且在各种稀疏密度下紧贴理论加速上限。</li>
+</ul>
+<h4>端到端性能与画质（Slides 14–15）</h4>
+<p>各项优化逐级叠加：</p>
+<ul>
+<li>仅使用稀疏注意力即可获得 <strong>$1.81\times$</strong> 加速；</li>
+<li>结合高效定制内核（Layout Transform Kernel）与 <strong>FP8</strong> 量化，在 <strong>HunyuanVideo</strong> 上实现 <strong>$2.33\times$</strong> 端到端加速；</li>
+<li>在 <strong>CogVideoX</strong> 上实现 <strong>$2.28\times$</strong> 加速；</li>
+<li>生成质量维持在 $\mathrm{PSNR} \approx 28\text{–}30$（视觉无损），在 MInference 会导致主体模糊的场景下依然保持锐利细节，且完全 <strong>Training-free（免微调）</strong>。</li>
+</ul>
+<hr>
+<h3 id="23-sparse-videogen2svg2neurips-2025语义感知重排稀疏注意力slides-1826">2.3 Sparse VideoGen2（SVG2，NeurIPS 2025）：语义感知重排稀疏注意力（Slides 18–26）</h3>
+<p><strong>论文</strong>：<em>Sparse VideoGen2: Accelerate Video Generation with Sparse Attention via Semantic-Aware Permutation</em>（NeurIPS 2025）。</p>
+<h4>动机：位置分块浪费了大部分算力（Slides 19–21）</h4>
+<p>在视频生成中，3D 注意力占总运行时间的 <strong>$>80\%$</strong>，但理论上只需保留其中 <strong>13%</strong> 的关键交互即可恢复 <strong>95%</strong> 的召回率（Recall）。通过 Oracle 上界分析发现，先前的 SVG 与 SpargeAttn 仍存在巨大的性能与精度空间：</p>
+<ul>
+<li>传统基于<strong>空间/时间位置</strong>的分块方法会把真正重要的关键 Token 分散在不同的块中；</li>
+<li>位置分块的有效算力利用率仅为 <strong>27.9%</strong>；</li>
+<li>根本原因在于：<strong>注意力的重要性由语义（semantics）决定，而非物理位置（position）</strong>——语义相似的 Token 会在整个时空注意力图中彼此高度关注；</li>
+<li>通过<strong>语义感知置换（Semantic-Aware Permutation）</strong>把分散的关键 Token 聚集到连续的块中，有效算力利用率跃升至 <strong>86.6%</strong>。</li>
+</ul>
+<h4>算法设计：聚类重排 + Top-$p$ 簇选择 + 质心缓存（Slides 22–24）</h4>
+<ol>
+<li><strong>按语义聚类与重排（Cluster and Reorder by Meaning）</strong>：
+<ul>
+<li>在 $Q$ 和 $K$ 上运行 <strong>k-means 聚类</strong>，将语义相似的 Token 归入同一簇；</li>
+<li>将每个簇重排为一个连续的块；</li>
+<li>该置换操作在数学上<strong>可证明无损</strong>：注意力最终输出完全不变（$O' = O$）。</li>
+</ul>
+</li>
+<li><strong>动态 Top-$p$ 簇选择</strong>：
+<ul>
+<li>使用各簇的<strong>质心（Centroids）</strong>近似估计簇间注意力得分，估计开销 <strong>$<1\%$</strong>；</li>
+<li>采用 <strong>Top-$p$</strong> 策略仅保留累计概率权重足够大的簇，将注意力密度进一步降低最高 <strong>$2.3\times$</strong>；</li>
+<li>单一超参数 $p$ 即可平滑刻画质量-速度帕累托前沿（Pareto frontier），全面超越 SVG 与 SpargeAttn。</li>
+</ul>
+</li>
+<li><strong>定制内核与质心缓存（Centroid Cache）</strong>：
+<ul>
+<li><strong>质心缓存</strong>：跨去噪时间步复用聚类质心，无需每步重新初始化 k-means，使 k-means 耗时骤降 <strong>$76\times$</strong>；</li>
+<li><strong>动态分块内核（Dynamic-block kernels）</strong>：支持不等长聚类块直接计算，消除传统静态分块的 Padding 计算浪费。</li>
+</ul>
+</li>
+</ol>
+<h4>端到端实验与消融结论（Slides 25–26）</h4>
+<ul>
+<li><strong>HunyuanVideo</strong>：推理时间从 <strong>30 分钟</strong>缩短至 <strong>13 分钟</strong>（<strong>$2.30\times$</strong> 加速），$\mathrm{PSNR} = 30.5$；</li>
+<li><strong>Wan 2.1</strong>：推理时间从 <strong>30 分钟</strong>缩短至 <strong>16 分钟</strong>（<strong>$1.89\times$</strong> 加速），$\mathrm{PSNR} = 25.8$；</li>
+<li>生成帧在视觉上与稠密全注意力几乎无法区分。</li>
+<li><strong>消融实验</strong>：在选取相同数量 Token 的前提下，对比“有无语义置换”，k-means 置换在所有稀疏密度下均大幅提升 Recall，并将无效计算浪费降低约 <strong>36%</strong>，是 SVG2 核心收益的直接来源。</li>
+</ul>
+<hr>
+<h3 id="24-radial-attentionneurips-2025面向长视频生成的-on-log-n-能量衰减稀疏注意力slides-2738">2.4 Radial Attention（NeurIPS 2025）：面向长视频生成的 $O(n \log n)$ 能量衰减稀疏注意力（Slides 27–38）</h3>
+<p><strong>论文</strong>：<em>Radial Attention: $O(n \log n)$ Sparse Attention with Energy Decay for Long Video Generation</em>（NeurIPS 2025）。</p>
+<h4>统一观测：时空能量衰减（Slide 28）</h4>
+<p>将注意力图从时间与空间两个维度统一审视，可以发现明确的<strong>时空衰减（Spatiotemporal Decay）</strong>规律：</p>
+<ul>
+<li><strong>时间衰减（Fig b1）</strong>：注意力得分随帧间时间距离增大而单调衰减；</li>
+<li><strong>空间衰减（Fig b2）</strong>：在帧内部，注意力得分随空间 Token 距离增大而单调衰减。</li>
+</ul>
+<h4>静态 $O(L \log L)$ 放射状掩码设计（Slides 29–32）</h4>
+<p>Radial Attention 将 SVG 逐头动态变化的掩码统一压缩为<strong>单一静态的 $O(n \log n)$ 掩码</strong>：</p>
+<ul>
+<li><strong>无需在线 Profiling</strong>，可直接用于<strong>免训练推理加速</strong>、<strong>训练加速</strong>以及<strong>超长视频生成</strong>。</li>
+<li><strong>对角带划分（Bands of Diagonals）</strong>：
+<ul>
+<li>将整个帧级注意力矩阵沿主对角线划分为若干个对角带（bands）；</li>
+<li>中心对角带保留<strong>全计算密度</strong>；</li>
+<li>向外每推进一个对角带，其覆盖面积扩大为上一带的 <strong>2 倍</strong>，同时计算密度减半为上一带的 <strong>$1/2$</strong>；</li>
+<li>具体在每个帧块对角线上，仅计算其中央带状区域，计算密度的衰减直观体现为<strong>帧块内部中央对角线宽度随帧距离指数衰减</strong>。</li>
+</ul>
+</li>
+</ul>
+<p><strong>复杂度推导（Slide 32）</strong>：</p>
+<ul>
+<li>回顾序列长度 $L = f s + t$，在实际视频长度扩展场景下，每帧 Token 数 $s$ 与文本长度 $t$ 视为常数；</li>
+<li>指数倍增的对角带总数为 $2\lceil \log_2(f) \rceil - 1$；</li>
+<li>由于每个对角带覆盖面积加倍而计算密度减半，<strong>每个对角带的计算量均保持为 $O(L)$</strong>；</li>
+<li>因此，Radial Attention 的总计算复杂度为次二次的：</li>
+</ul>
+<p>\[
+\mathcal{O}(L \log L)
+\]</p>
+<h4>轻量 LoRA 微调实现 $4\times$ 长视频扩展与实验结果（Slides 33–38）</h4>
+<ul>
+<li><strong>可训练性</strong>：Radial Attention 掩码完全可微且可训练。仅需在 <strong>1 个 H100 GPU 节点</strong>上进行约 <strong>20 小时</strong>的 <strong>LoRA 微调</strong>，即可将视频生成长度扩展至原来的 <strong>$4\times$</strong>；由于注意力聚焦于核心时空交互，训练效率极高。</li>
+<li><strong>默认长度</strong>：直接作为免训练（Training-free）稀疏方案提供推理加速（Slides 34–35）。</li>
+<li><strong>$4\times$ 长视频生成对比（Slides 36–37）</strong>：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型与配置</th>
+<th style="text-align:center">Vision Reward</th>
+<th style="text-align:center">训练开销（GPU Hours）</th>
+<th style="text-align:center">推理延迟（s）</th>
+<th style="text-align:left">相对提升</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Original HunyuanVideo</td>
+<td style="text-align:center">0.037</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">2895 s</td>
+<td style="text-align:left">基线</td>
+</tr>
+<tr>
+<td style="text-align:left">HunyuanVideo + LoRA + Dense Attention</td>
+<td style="text-align:center">0.133</td>
+<td style="text-align:center">746 GPU Hours</td>
+<td style="text-align:center">2895 s</td>
+<td style="text-align:left">质量提升，耗时不变</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HunyuanVideo + LoRA + Radial Attention</strong></td>
+<td style="text-align:center"><strong>0.134</strong></td>
+<td style="text-align:center"><strong>171 GPU Hours（少 $4.4\times$）</strong></td>
+<td style="text-align:center"><strong>781 s（快 $3.7\times$）</strong></td>
+<td style="text-align:left">训练省 $4.4\times$，推理快 $3.7\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">Original Wan2.1 14B</td>
+<td style="text-align:center">0.134</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">717 s</td>
+<td style="text-align:left">基线</td>
+</tr>
+<tr>
+<td style="text-align:left">Wan2.1 14B + LoRA + Dense Attention</td>
+<td style="text-align:center">0.133</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">717 s</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Wan2.1 14B + LoRA + Radial Attention</strong></td>
+<td style="text-align:center"><strong>0.165</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center"><strong>355 s（快 $2.0\times$）</strong></td>
+<td style="text-align:left">质量更高且推理快 $2.0\times$</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注：Slide 36 展示的 4 倍长视频测试提示词为一位充满活力的骑行者在金色阳光树荫小道骑复古自行车、镜头逐渐拉近展示车把与车铃细节及远方公园湖泊的场景；Slide 37 为阳光后院中金毛犬从安静摇尾到突然跃起转圈奔跑的场景。</p>
+</blockquote>
+<ul>
+<li><strong>风格 LoRA 无缝融合（Slide 38）</strong>：Radial Attention LoRA 可直接与任意风格 LoRA（Style LoRA）组合叠加，即插即用地生成<strong>定制风格的长视频</strong>（$\text{Style LoRA} + \text{Radial Attention LoRA} = \text{长定制风格视频}$）。</li>
+</ul>
+<hr>
+<h2 id="3-推理优化之二扩散模型低比特量化slides-3972">3. 推理优化之二：扩散模型低比特量化（Slides 39–72）</h2>
+<h3 id="31-硬件-roofline-与-w4a4-量化的必要性slides-4042">3.1 硬件 Roofline 与 W4A4 量化的必要性（Slides 40–42）</h3>
+<h4>NVIDIA Blackwell FP4 与计算受限特性（Slide 40）</h4>
+<p>新一代 NVIDIA <strong>B200（Blackwell）</strong> 硬件引入原生 <strong>FP4 Tensor Core</strong>，峰值算力达到 FP8 Tensor Core 的 2 倍、FP16/BF16 的 4 倍：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">精度类型（NVIDIA B200）</th>
+<th style="text-align:center">峰值算力（PetaFLOPS）</th>
+<th style="text-align:center">峰值乘加吞吐（PetaMACS）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP4 Tensor Core</strong></td>
+<td style="text-align:center"><strong>18 PetaFLOPS</strong></td>
+<td style="text-align:center"><strong>9 PetaMACS</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">FP8 / INT8</td>
+<td style="text-align:center">9 PetaFLOPS</td>
+<td style="text-align:center">4.5 PetaMACS</td>
+</tr>
+<tr>
+<td style="text-align:left">FP16 / BF16</td>
+<td style="text-align:center">4.5 PetaFLOPS</td>
+<td style="text-align:center">2.25 PetaMACS</td>
+</tr>
+</tbody>
+</table></div>
+<p>从 Roofline 模型（横轴：计算强度 MACs/Number，纵轴：性能 PetaMACS）对比 <code>FP16×FP16</code>、<code>INT8×INT8</code>、<code>INT4×FP16</code> 与 <code>INT4×INT4</code> 可以得到两个关键系统结论：</p>
+<ul>
+<li><strong>扩散模型即使在 Batch Size = 1 时也高度处于算力受限（Compute-Bounded）区域</strong>（区别于 LLM Decode 阶段的访存带宽受限）；</li>
+<li>因此，<strong>仅权重量化（Weight-Only Quantization，如 W4A16 / <code>INT4×FP16</code>）无法加速扩散模型的计算吞吐</strong>——必须同时量化权重和激活（<strong>W4A4</strong>，即 <code>INT4×INT4</code> 或 <code>FP4×FP4</code>）才能解锁硬件 4-bit Tensor Core 算力！</li>
+</ul>
+<h4>为什么 W4A4 量化极具挑战？（Slides 41–42）</h4>
+<figure class="book-figure"><img src="../assets/images/lec18_s41.png" alt="Lecture 18 Slide 41：PixArt-Σ 上 W4A4 量化的视觉退化对比——FP16 基线（Image Reward 0.931） vs 朴素 4-bit 量化（-1.12，画面严重崩坏） vs 平滑量化（0.508，仍有明显噪点与色彩失真）" loading="lazy" /><figcaption>Lecture 18 Slide 41：PixArt-Σ 上 W4A4 量化的视觉退化对比——FP16 基线（Image Reward 0.931） vs 朴素 4-bit 量化（-1.12，画面严重崩坏） vs 平滑量化（0.508，仍有明显噪点与色彩失真）</figcaption></figure>
+<p>如 Slide 41 所示，在 PixArt-$\Sigma$ 上执行 4-bit 权重和激活量化时：</p>
+<ul>
+<li><strong>FP16 基线</strong>：Image Reward 为 <strong>0.931</strong>（海滩云景与达利风格螃蟹沙拉画面清晰细腻）；</li>
+<li><strong>朴素 W4A4 量化（Naïve Quantization）</strong>：Image Reward 暴跌至 <strong>-1.12</strong>，图像彻底崩坏为彩色噪点；</li>
+<li><strong>仅使用平滑（Smoothing）</strong>：Image Reward 恢复至 <strong>0.508</strong>，但海滩纹理和主体边缘仍存在显著噪点与伪影。</li>
+</ul>
+<p>Slide 42 通过权重 $|W|$ 与输入激活 $|X|$ 的通道分布图揭示了根源：<strong>权重和激活中同时存在极端的离群值（Massive Outliers）</strong>（例如输入激活 $|X|$ 峰值可达 $10$，权重 $|W|$ 峰值可达 $2$），导致 4-bit 仅有 16 个离散量化级别时，绝大部分正常数值被挤压到极少数几个量化档位中，出现严重的<strong>低有效比特（Low Effective Bits）</strong>问题。</p>
+<hr>
+<h3 id="32-svdquanticlr-2025-highlight与-nunchaku-推理引擎slides-4354">3.2 SVDQuant（ICLR 2025 Highlight）与 Nunchaku 推理引擎（Slides 43–54）</h3>
+<p><strong>论文</strong>：<em>SVDQuant: Absorbing Outliers by Low-Rank Components for 4-Bit Diffusion Models</em>（ICLR 2025 Highlight）。</p>
+<h4>第一步：使用平滑（Smoothing）汇聚离群值（Slides 44–49）</h4>
+<p>借鉴 SmoothQuant 的思路，先利用逐通道缩放因子将激活中的离群值迁移到权重上（$X \to \hat{X}$，$W \to \hat{W}$）：</p>
+<ul>
+<li>随着平滑强度逐步加大（Slides 44–49 的动态演示），输入激活 $|\hat{X}|$ 的峰值从 <strong>$10 \to 9.5 \to 9 \to 2.5 \to 2$</strong>，通道分布变得极其平坦，<strong>激活变得易于 4-bit 量化</strong>；</li>
+<li>但硬币的另一面是，权重 $|\hat{W}|$ 的峰值从 <strong>$2 \to 3.6 \to 4.5$</strong>（在真实模型权重分组统计中，权重最大值甚至飙升至接近 <strong>20</strong>），出现了<strong>更多、更大的权重离群值</strong>，导致权重变得<strong>更难量化</strong>。</li>
+</ul>
+<h4>第二步：利用 16-bit 低秩分支吸收权重离群值（Slides 50–51）</h4>
+<p>既然激活离群值已被集中迁移到了平滑后的权重 $\hat{W}$ 中，SVDQuant 对 $\hat{W}$ 执行奇异值分解（SVD），提取秩为 <strong>$r = 32$</strong> 的低秩主成分：</p>
+<p>\[
+\hat{W} = \underbrace{L_1 L_2}_{\text{16-bit 低秩分支（无需量化）}} + \underbrace{(\hat{W} - L_1 L_2)}_{\text{残差矩阵 } R \text{（4-bit 量化）}}
+\]</p>
+<p>核心效果：</p>
+<ul>
+<li><strong>低秩分支 $L_1 L_2$（$\text{rank} = 32$）保持 16-bit 高精度计算</strong>，由于其秩极小，额外参数量与计算量微乎其微，却精准吸收了 $\hat{W}$ 中的几乎所有大幅值离群值；</li>
+<li><strong>仅对残差矩阵 $R = \hat{W} - L_1 L_2$ 进行 4-bit 量化</strong>：从 Slide 51 的分布图可见，残差 $| \hat{W} - L_1 L_2 |$ 的量化峰高从 $4.5$ 断崖式降至 <strong>$0.05$</strong>（真实分布最大值从 ~20 回落到 $< 2$），离群值数量和幅值均大幅缩减，使得<strong>激活 $\hat{X}$ 与残差权重 $R$ 两者同时易于 4-bit 量化</strong>！</li>
+</ul>
+<h4>第三步：Nunchaku 算子融合引擎（Slide 52）</h4>
+<p>如果在 GPU 上朴素地分开执行低秩分支与 4-bit 主分支，会导致严重的<strong>额外显存读写（Memory Access）开销</strong>。为此，作者设计了专用推理引擎 <strong>Nunchaku</strong>，利用两个分支的输入输出共享特性实施<strong>两阶段内核融合</strong>：</p>
+<ul>
+<li><strong>Fused Kernel 1（共享输入 $\hat{X}$）</strong>：将<strong>输入激活在线量化（Quantize：$\hat{X} \to Q_{\hat{X}}, s_{\hat{X}}$）</strong>与<strong>低秩下投影（Down Proj.：$\hat{X} L_1$）</strong>融合成一个核函数，只需从 HBM 读取一次高精度激活 $\hat{X}$；</li>
+<li><strong>Fused Kernel 2（共享输出）</strong>：将 <strong>4-bit 矩阵计算（$s_{\hat{X}} s_R Q_{\hat{X}} Q_R$）</strong>与<strong>低秩上投影（Up Proj.：$(\hat{X} L_1) L_2$）及其逐元素累加（$\oplus$）</strong>融合成一个核函数，在片上寄存器/共享内存直接完成结果融合写回，彻底消除中间输出矩阵的 HBM 读写。</li>
+</ul>
+<p>实测单层算子延迟对比（Slide 52）：</p>
+<ul>
+<li><strong>Naïve 非融合实现</strong>：4 个独立内核耗时累计约 <strong>461 μs</strong>（包含 Quantize、Down Proj.、4-bit Compute、Up Proj. 四个阶段，分别占约 7 / 17 / 150 / 287 μs）；</li>
+<li><strong>Nunchaku 融合实现</strong>：Fused Kernel 1（<strong>22 μs</strong>）+ Fused Kernel 2（<strong>300 μs</strong>）= <strong>322 μs</strong>，实现 <strong>$1.43\times$</strong> 算子级延迟加速（降低低秩分支额外开销达 $1.4\times$ 以上）。</li>
+</ul>
+<h4>画质与端到端效率评估（Slides 53–54）</h4>
+<figure class="book-figure"><img src="../assets/images/lec18_s53.png" alt="Lecture 18 Slide 53：SVDQuant 与 SOTA 量化方法（NF4、ViDiT-Q、朴素 INT4）在 FLUX.1-dev 与 PixArt-Σ 上的生成画质、LPIPS、显存与端到端延迟对比" loading="lazy" /><figcaption>Lecture 18 Slide 53：SVDQuant 与 SOTA 量化方法（NF4、ViDiT-Q、朴素 INT4）在 FLUX.1-dev 与 PixArt-Σ 上的生成画质、LPIPS、显存与端到端延迟对比</figcaption></figure>
+<p>在 <strong>FLUX.1-dev（25 步）</strong> 和 <strong>PixArt-$\Sigma$（20 步）</strong> 上的对比结果（Slide 53）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型与量化方法</th>
+<th style="text-align:center">精度格式</th>
+<th style="text-align:center">LPIPS ($\downarrow$)</th>
+<th style="text-align:center">DiT 显存占用</th>
+<th style="text-align:center">端到端延迟（E2E）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">FLUX.1-dev BF16</td>
+<td style="text-align:center">W16A16</td>
+<td style="text-align:center">0（参考）</td>
+<td style="text-align:center">22.7 GiB</td>
+<td style="text-align:center">111.7 s</td>
+</tr>
+<tr>
+<td style="text-align:left">NF4（QLoRA, NeurIPS 2023）</td>
+<td style="text-align:center">W4A16</td>
+<td style="text-align:center">0.272</td>
+<td style="text-align:center">6.9 GiB（少 $3.3\times$）</td>
+<td style="text-align:center">38.6 s（快 $2.9\times$）</td>
+</tr>
+<tr>
+<td style="text-align:left">Naïve INT4</td>
+<td style="text-align:center">W4A4</td>
+<td style="text-align:center">0.322</td>
+<td style="text-align:center">6.3 GiB（少 $3.6\times$）</td>
+<td style="text-align:center">12.5 s（快 $8.9\times$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SVDQuant INT4</strong></td>
+<td style="text-align:center"><strong>W4A4</strong></td>
+<td style="text-align:center"><strong>0.223</strong></td>
+<td style="text-align:center"><strong>6.5 GiB（少 $3.5\times$）</strong></td>
+<td style="text-align:center"><strong>12.9 s（快 $8.7\times$）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">PixArt-$\Sigma$ FP16</td>
+<td style="text-align:center">W16A16</td>
+<td style="text-align:center">0（参考）</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left">ViDiT-Q（ICLR 2025）</td>
+<td style="text-align:center">W4A8</td>
+<td style="text-align:center">0.573</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left">Naïve INT4</td>
+<td style="text-align:center">W4A4</td>
+<td style="text-align:center">0.762</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SVDQuant INT4</strong></td>
+<td style="text-align:center"><strong>W4A4</strong></td>
+<td style="text-align:center"><strong>0.323</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+</tbody>
+</table></div>
+<p>在多平台 GPU 上的单步推理延迟与模型体积实测（Slide 54）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">评估指标</th>
+<th style="text-align:center">BF16 (W16A16)</th>
+<th style="text-align:center">NF4 (W4A16)</th>
+<th style="text-align:center">SVDQuant INT4 / NVFP4 (W4A4)</th>
+<th style="text-align:center">提升倍数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">模型大小（GiB）</td>
+<td style="text-align:center">22.2</td>
+<td style="text-align:center">5.8（$3.8\times$）</td>
+<td style="text-align:center"><strong>6.1</strong></td>
+<td style="text-align:center">缩小 <strong>$3.6\times$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">DiT 推理显存（GiB）</td>
+<td style="text-align:center">22.7</td>
+<td style="text-align:center">6.9（$3.3\times$）</td>
+<td style="text-align:center"><strong>6.5</strong></td>
+<td style="text-align:center">减少 <strong>$3.5\times$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">单步延迟 · Desktop RTX 4090（ms）</td>
+<td style="text-align:center">657</td>
+<td style="text-align:center">660（无加速）</td>
+<td style="text-align:center"><strong>218（INT4）</strong></td>
+<td style="text-align:center"><strong>$3.0\times$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">单步延迟 · Laptop RTX 4090（ms）</td>
+<td style="text-align:center">4382</td>
+<td style="text-align:center">1320（$3.3\times$）</td>
+<td style="text-align:center"><strong>433（INT4）</strong></td>
+<td style="text-align:center"><strong>$10.1\times$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">单步延迟 · Desktop RTX 5090（ms）</td>
+<td style="text-align:center">484</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center"><strong>162（NVFP4）</strong></td>
+<td style="text-align:center"><strong>$3.0\times$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注：Laptop RTX 4090（16 GB 显存）在运行 22.7 GiB 的 BF16 模型时被迫触发 CPU Offloading 导致延迟暴涨至 4382 ms；SVDQuant W4A4 既消除 Offloading 又释放 4-bit 算力，从而实现惊人的 <strong>$10.1\times$</strong> 端到端单步加速。Desktop RTX 5090 上原生 <strong>NVFP4</strong> 进一步将单步延迟压低至 162 ms。</p>
+</blockquote>
+<hr>
+<h3 id="33-deltaquantcvpr-2026面向视频扩散模型的-4-bit-时空差分平滑slides-5965">3.3 DeltaQuant（CVPR 2026）：面向视频扩散模型的 4-bit 时空差分平滑（Slides 59–65）</h3>
+<p><strong>论文</strong>：<em>DeltaQuant: 4-bit Video Diffusion Models with Spatiotemporal Delta Smoothing</em>（CVPR 2026）。</p>
+<p><em>(注：原讲义 Slides 55–58 为空白模板占位页。)</em></p>
+<h4>瓶颈转移：稀疏与量化注意力之后，线性层重回主导（Slide 59）</h4>
+<p>以 <strong>Wan2.2（72K Tokens）</strong> 为例，统计单次推理的 BF16 等效浮点运算量（PetaFLOPs）：</p>
+<ul>
+<li><strong>原始 BF16</strong>：Attention 占 <strong>9.75 PF（80.9%）</strong>，Linear 占 <strong>2.24 PF（18.6%）</strong>，Other 占 0.066 PF；</li>
+<li><strong>加入 Radial Attention + SageAttention 后</strong>：总计算量缩减 <strong>$3.51\times$</strong>，Attention 骤降至 <strong>1.14 PF（33.1%）</strong>，此时 <strong>Linear 层占比飙升至 65.0%（2.24 PF）</strong>，重新成为绝对性能瓶颈；</li>
+<li><strong>再叠加 DeltaQuant</strong>：将 Linear 层计算量压缩至 <strong>0.59 PF</strong>，在此基础上再加速 <strong>$1.91\times$</strong>，累计实现 <strong>$6.70\times$</strong> 计算量削减！</li>
+</ul>
+<h4>为何传统静态平滑在视频扩散中失效？（Slide 61）</h4>
+<figure class="book-figure"><img src="../assets/images/lec18_s61.png" alt="Lecture 18 Slide 61：视频扩散中激活离群值随去噪时间步剧烈漂移——基于 timestep=0 校准的固定平滑因子在 timestep=20 处反而诱发新的离群值与低有效比特问题" loading="lazy" /><figcaption>Lecture 18 Slide 61：视频扩散中激活离群值随去噪时间步剧烈漂移——基于 timestep=0 校准的固定平滑因子在 timestep=20 处反而诱发新的离群值与低有效比特问题</figcaption></figure>
+<p>如 Slide 61 所示：</p>
+<ul>
+<li>在视频扩散模型中，<strong>激活通道幅值与离群值位置随去噪时间步（timestep）剧烈变化</strong>（例如 <code>timestep = 0</code> 时峰值达 32 且集中在特定通道，而 <code>timestep = 20</code> 时峰值变为 8 且高幅值通道完全迁移）；</li>
+<li>传统方法（如 SmoothQuant / SVDQuant 的静态平滑）只能为权重固化<strong>唯一一组永久平滑缩放因子（permanent smoothing scale）</strong>；</li>
+<li>如果按 <code>timestep = 0</code> 校准平滑因子，虽然能将 <code>timestep = 0</code> 压平（幅值 $\le 4$，易于量化），但应用到 <code>timestep = 20</code> 时反而会在原本正常的通道上制造出<strong>新的离群值（harder to quantize）</strong>，导致其他通道有效比特严重不足。</li>
+</ul>
+<h4>DeltaQuant 核心思想：时空差分分解（Slides 62–63）</h4>
+<p>DeltaQuant 与 SVDQuant 形成了优美的<strong>权重-激活对偶（Duality）</strong>：</p>
+<ul>
+<li><strong>SVDQuant（针对权重）</strong>：$16\text{-bit 权重} \approx \text{高精度低秩权重} + \text{低精度（4-bit）残差权重}$；</li>
+<li><strong>DeltaQuant（针对激活）</strong>：利用视频特征高度的<strong>时空局部相似性</strong>，分解为</li>
+</ul>
+<p>\[
+16\text{-bit 激活 Tokens} \approx \text{高精度核心 Token（Core Token）} + \text{低精度（4-bit）差分 Tokens（Delta Tokens）}
+\]</p>
+<p>具体三步流水线（Slide 63）：</p>
+<ol>
+<li><strong>3D 时空分块（Reshape into 3D Cubes）</strong>：按时空邻近性将激活重排为 $K$ 个 3D 立方体（Tiles），形状为 $X \in \mathbb{R}^{K \times (t h w) \times C_i}$；</li>
+<li><strong>提取高精度均值 Core Token</strong>：计算每个 3D 立方体的均值向量 $\bar{X} = \mathrm{mean}(X) \in \mathbb{R}^{K \times C_i}$，吸收该局部时空区域共有的通道级离群值，并用高精度 $Q_{\text{high}}(\bar{X})$ 保持；</li>
+<li><strong>4-bit 量化差分残差 Delta Tokens</strong>：计算各 Token 相对所属立方体均值的差值 $\tilde{X} = X - \bar{X} \in \mathbb{R}^{N \times C_i}$，并采用低比特 $Q_{\text{low}}(\tilde{X})$ 量化。</li>
+</ol>
+<p>Slide 63 给出了一组直观数值示例：原始 3D 立方体内的激活在三个通道上分别围绕 $-10.0, 5.0, 20.0$ 波动（跨通道动态范围极大），减去均值 Core Token 后，所有差分值 $\tilde{X}$ 瞬间收缩至 $[-1.2, +0.6]$ 的微小对称区间内，极大降低了 4-bit 量化误差。</p>
+<h4>视频画质与端到端效率（Slides 64–65）</h4>
+<ul>
+<li><strong>视觉保真度（Slide 64）</strong>：在 Wan2.2 27B/28B 上（提示词：东京塔下花园中金色与黑曜石鳞片相间的蓝眼奇幻虎形守护兽），DeltaQuant W4A4 的感知失真指标 $\mathrm{LPIPS} = \mathbf{0.316}$，优于 SVDQuant（$0.334$）。</li>
+<li><strong>显存与延迟（Slide 65）</strong>：
+<ul>
+<li><strong>模型体积</strong>：从 26.6 GiB（BF16）缩减至 9.2 GiB（<strong>$2.9\times$</strong> 缩减；GGUF 4 为 8.2 GiB，$3.3\times$）；</li>
+<li><strong>DiT 推理显存</strong>：从 61.3 GiB（BF16）缩减至 26.8 GiB（<strong>$2.3\times$</strong> 缩减；GGUF 4 为 24.5 GiB，$2.5\times$）；</li>
+<li><strong>720p 单步延迟</strong>：BF16 基线 <strong>96.3 s</strong>（GGUF 4 原生 OOM）；仅叠加 Radial+Sage（BF16&lt;em&gt;）为 63.4 s（仅 $1.5\times$）；GGUF 4&lt;/em&gt; 为 35.8 s（$2.7\times$）；<strong>DeltaQuant* 降至 21.1 s（$4.6\times$ 加速）</strong>；</li>
+<li><strong>480p 单步延迟</strong>：BF16 基线 <strong>48.2 s</strong>，BF16* 为 44.6 s，GGUF 4* 为 13.2 s（$3.7\times$），<strong>DeltaQuant* 降至 6.7 s（$7.2\times$ 加速）</strong>；</li>
+<li><strong>全栈组合极限</strong>：将 DeltaQuant 与少步蒸馏（Few-Step Distillation）及高效注意力联合部署，最终达成 <strong>$112\times$</strong> 端到端视频生成加速！</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="34-quant-videogenicml-2026面向自回归长视频生成的-2-bit-kv-cache-量化slides-6672">3.4 Quant VideoGen（ICML 2026）：面向自回归长视频生成的 2-Bit KV-Cache 量化（Slides 66–72）</h3>
+<p><strong>论文</strong>：<em>Quant VideoGen: Auto-Regressive Long Video Generation via 2-Bit KV-Cache Quantization</em>（ICML 2026）。</p>
+<h4>挑战：原始视频 KV-Cache 极难压缩到 2-Bit（Slide 67）</h4>
+<p>在自回归长视频生成中，KV-Cache 显存随生成时长线性暴涨，但直接进行超低比特量化会彻底失效：</p>
+<ul>
+<li><strong>Key 激活幅值可达 $\sim 10^2$</strong>，由少数离群通道主导；</li>
+<li>缓存分布极不规则，使用统一缩放因子（shared scale）会浪费大量精度；</li>
+<li>朴素 INT2 量化直接崩坏：例如 LLM 经典 2-bit KV 量化方法 <strong>KIVI</strong> 的 PSNR 跌至 <strong>21.6</strong>。</li>
+</ul>
+<h4>两阶段免训练方案（Slides 68–70）</h4>
+<p>Quant VideoGen 提出一套完全 <strong>Training-free（无需校准数据）</strong> 的 2-bit 量化流水线，可将量化误差从 $10^2$ 压低三个数量级至 $10^{-1}$：</p>
+<ol>
+<li><strong>语义感知平滑（Semantic-Aware Smoothing，Slide 69）</strong>：
+<ul>
+<li>使用 <strong>k-means</strong> 按语义将相似的 Token 聚类分组；</li>
+<li>每个 Token 减去所在簇的<strong>质心（Centroid）</strong>；</li>
+<li>KV 缓存分布瞬间变得规则紧凑，数值幅值塌缩至零附近。</li>
+</ul>
+</li>
+<li><strong>渐进式残差量化（Progressive Residual Quantization，Slide 70）</strong>：
+<ul>
+<li>由粗到细逐级对量化残差执行再量化（iterative residual quantization）；</li>
+<li>仅第一级残差量化即可将 MSE 降低 <strong>$5.83\times$</strong>；</li>
+<li>每一级捕获更精细的视觉细节，提供连续可调的质量-显存权衡（quality-memory trade-off）。</li>
+</ul>
+</li>
+</ol>
+<h4>显存节省、误差降幅与延迟开销（Slides 71–72）</h4>
+<ul>
+<li><strong>显存压缩 $7\times$，质量近乎无损</strong>：
+<ul>
+<li><strong>LongCat-Video</strong>：KV-Cache 显存从 <strong>34 GB $\to$ 5 GB</strong>，PSNR 高达 <strong>28.7</strong>（远超 KIVI 的 21.6）；</li>
+<li><strong>HY-WorldPlay</strong>：KV-Cache 显存从 <strong>21 GB $\to$ 4 GB</strong>；</li>
+<li>使得 <strong>8B 规模自回归视频模型可在单张 RTX 4090 上流畅运行</strong>。</li>
+</ul>
+</li>
+<li><strong>量化误差与计算开销</strong>：
+<ul>
+<li>语义感知平滑将 Key-cache 误差降低 <strong>$6.93\times$（INT2） / $7.08\times$（INT4）</strong>，Value-cache 误差降低 <strong>$2.62\times$（INT2） / $2.65\times$（INT4）</strong>；</li>
+<li>由于平滑聚类只需执行一次并在多步中摊销，总延迟开销 <strong>$< 4\%$</strong>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="4-推理优化之三视频扩散模型的任意步流映射蒸馏slides-7383">4. 推理优化之三：视频扩散模型的任意步流映射蒸馏（Slides 73–83）</h2>
+<figure class="book-figure"><img src="../assets/images/lec18_s73.png" alt="Lecture 18 Slide 73：课程进度切换至推理优化第三支柱——蒸馏（Distillation），右侧展示 SANA 生成的赛博朋克猫 MIT 霓虹牌样例" loading="lazy" /><figcaption>Lecture 18 Slide 73：课程进度切换至推理优化第三支柱——蒸馏（Distillation），右侧展示 SANA 生成的赛博朋克猫 MIT 霓虹牌样例</figcaption></figure>
+<h3 id="41-anyflow基于在线策略流映射蒸馏的任意步视频扩散模型slides-7482">4.1 AnyFlow：基于在线策略流映射蒸馏的任意步视频扩散模型（Slides 74–82）</h3>
+<p><strong>论文</strong>：<em>AnyFlow: Any-Step Video Diffusion Model with On-Policy Flow Map Distillation</em>。</p>
+<h4>痛点：为什么步数越多反而画质越差？（Slides 75–76）</h4>
+<ul>
+<li><strong>现有瓶颈（Slide 75）</strong>：传统一致性蒸馏（Consistency-distilled）视频模型在推理时呈现出反直觉的退化——在极少步数（如 4 步）早早达到峰值后，随着测试时采样步数（NFE）增加，生成质量反而<strong>持续下降</strong>；而 <strong>AnyFlow</strong> 能够随步数增加单调提升，忠实追踪教师模型的 ODE 轨迹。</li>
+<li><strong>核心转变（Slide 76）</strong>：从“端点映射”转向“任意时间跃迁映射”：
+<ul>
+<li>一致性模型总是把任意时刻 $z_t$ 直接投影到终点 $z_0$，然后再重新加噪进入下一步，反复投影-重加噪引入严重误差累积；</li>
+<li><strong>流映射（Flow Map）</strong>直接学习任意两个时刻 $t \to r$ 之间的状态跃迁 $z_t \to z_r$，天然支持<strong>任意步数（Any-Step）</strong>生成。</li>
+</ul>
+</li>
+</ul>
+<h4>两阶段训练配方与捷径反向模拟（Slides 77–79）</h4>
+<ol>
+<li><strong>阶段 1：前向流映射训练（Forward Flow Map Training，Slide 77）</strong>：
+<ul>
+<li>采用 <strong>MeanFlow</strong> 目标函数，将预训练扩散模型转化为时间跃迁算子；</li>
+<li>使用 <strong>LoRA 学生模型</strong>在教师数据上学习转移映射；</li>
+<li>采用 <strong>无雅可比向量积（JVP-free）</strong> 公式化设计，完美适配大规模 <strong>FSDP</strong> 分布式训练扩展。</li>
+</ul>
+</li>
+<li><strong>用流映射为 Rollout 抄近道（Shortcut the Rollout，Slide 78）</strong>：
+<ul>
+<li>反向模拟（Backward Simulation）将完整的 Euler 采样 Rollout 分解为若干段捷径跃迁（例如直接用流映射跳过 $T \to t$ 和 $r \to 0$）；</li>
+<li>无论目标推理步数预算（Step Budget）是多少，训练成本都保持恒定一致。</li>
+</ul>
+</li>
+<li><strong>阶段 2：在线策略蒸馏（On-Policy Distillation，Slide 79）</strong>：
+<ul>
+<li>学生模型先执行自回归/多步自主展开（Self-Rollout）；</li>
+<li>随后利用 <strong>分布匹配蒸馏（DMD, Distribution Matching Distillation）</strong>，通过对比<strong>真实速度场（Real Velocity Field）</strong>与<strong>伪造速度场（Fake Velocity Field）</strong>对学生生成的 Rollout 打分并匹配教师分布；</li>
+<li>有效消除离散化误差（Discretization Error）与曝光偏差（Exposure Bias）。</li>
+</ul>
+</li>
+</ol>
+<h4>统一性、精度表现与可继续微调优势（Slides 80–82）</h4>
+<ul>
+<li><strong>大一统架构（Slide 80）</strong>：AnyFlow 是唯一同时支持<strong>因果架构（Causal）</strong>、<strong>双向架构（Bidirectional）</strong>以及<strong>任意步推理（Any-Step）</strong>的蒸馏方案，单一流映射配方可无缝覆盖 <strong>1.3B 至 14B</strong> 参数规模。</li>
+<li><strong>快时够好，慢时更优（Slide 81）</strong>：<strong>AnyFlow-FAR</strong> 在 <strong>4 NFE</strong> 下达到 <strong>84.05</strong> 分，在 <strong>32 NFE</strong> 下进一步提升至 <strong>84.41</strong> 分，不仅超越 <strong>Krea-Realtime-14B（83.25）</strong>，而且在所有基线饱和甚至退化时独一无二地保持随步数提升。</li>
+<li><strong>蒸馏后依然保留可微调能力（Distilled, Yet Still Fine-Tunable，Slide 82）</strong>：
+<ul>
+<li>AnyFlow 的 4-NFE 流映射学生模型在蒸馏完成后，依然可以在<strong>机器人操控（Robotics）</strong>与<strong>自动驾驶（Driving）</strong>等全新领域数据上继续微调，成功纠正机械臂姿态与运动轨迹误差；</li>
+<li>相比之下，Self-Forcing 等既有蒸馏方法在蒸馏后无法通过继续微调适配新领域。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="5-本讲总结slide-83">5. 本讲总结（Slide 83）</h2>
+<figure class="book-figure"><img src="../assets/images/lec18_s83.png" alt="Lecture 18 Slide 83：扩散模型两讲完整知识体系总结——基础建模、高效架构、长上下文与推理优化三大方向（稀疏、量化、蒸馏）" loading="lazy" /><figcaption>Lecture 18 Slide 83：扩散模型两讲完整知识体系总结——基础建模、高效架构、长上下文与推理优化三大方向（稀疏、量化、蒸馏）</figcaption></figure>
+<p>至此，MIT 6.5940 关于<strong>高效扩散模型（Part I &amp; II）</strong>的完整技术版图全部串联完毕：</p>
+<ol>
+<li><strong>扩散模型基础</strong>：去噪扩散、条件生成、潜在空间扩散；</li>
+<li><strong>高效架构与长上下文</strong>：深度压缩自编码器（DC-AE）、混合线性注意力（SANA）与长序列视频建模；</li>
+<li><strong>推理优化三驾马车</strong>：
+<ul>
+<li><strong>稀疏化</strong>：Sparse VideoGen（时空头在线 Profiling + 布局转置）$\to$ Sparse VideoGen2（语义 k-means 置换 + Top-$p$ + 质心缓存）$\to$ Radial Attention（统一静态 $O(L \log L)$ 时空衰减掩码，支持 $4\times$ 长视频微调）；</li>
+<li><strong>量化</strong>：SVDQuant / Nunchaku（平滑 + 16-bit 低秩分支吸收权重离群值 + 双核融合实现 W4A4）$\to$ DeltaQuant（3D 时空立方体均值 Core Token + 4-bit Delta Token 破解跨步激活漂移）$\to$ Quant VideoGen（语义减质心 + 渐进残差实现 2-bit KV-Cache）；</li>
+<li><strong>蒸馏</strong>：AnyFlow（MeanFlow JVP-free 流映射 + 捷径反向模拟 + On-Policy DMD，兼得任意步单调增益、因果/双向统一与下游继续微调能力）。</li>
+</ul>
+</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec17/"><span class="pager-dir">← 上一节 (Lec 17)</span><span class="pager-title">L17 扩散模型加速（上）</span></a>
+        <a class="pager-card next" href="../lec19/"><span class="pager-dir">下一节 (Lec 19) →</span><span class="pager-title">L19 分布式训练（上）</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-课程导览与整体路线slides-13">1. 课程导览与整体路线（Slides 1–3）</a></li><li class="toc-h2"><a href="#2-推理优化之一视频扩散模型的注意力稀疏化slides-438">2. 推理优化之一：视频扩散模型的注意力稀疏化（Slides 4–38）</a></li><li class="toc-h3"><a href="#21-视频扩散模型的计算瓶颈3d-全注意力slides-48">2.1 视频扩散模型的计算瓶颈：3D 全注意力（Slides 4–8）</a></li><li class="toc-h3"><a href="#22-sparse-videogensvgicml-2025时空稀疏化加速slides-917">2.2 Sparse VideoGen（SVG，ICML 2025）：时空稀疏化加速（Slides 9–17）</a></li><li class="toc-h3"><a href="#23-sparse-videogen2svg2neurips-2025语义感知重排稀疏注意力slides-1826">2.3 Sparse VideoGen2（SVG2，NeurIPS 2025）：语义感知重排稀疏注意力（Slides 18–26）</a></li><li class="toc-h3"><a href="#24-radial-attentionneurips-2025面向长视频生成的-on-log-n-能量衰减稀疏注意力slides-2738">2.4 Radial Attention（NeurIPS 2025）：面向长视频生成的 $O(n \log n)$ 能量衰减稀疏注意力（Slides 27–38）</a></li><li class="toc-h2"><a href="#3-推理优化之二扩散模型低比特量化slides-3972">3. 推理优化之二：扩散模型低比特量化（Slides 39–72）</a></li><li class="toc-h3"><a href="#31-硬件-roofline-与-w4a4-量化的必要性slides-4042">3.1 硬件 Roofline 与 W4A4 量化的必要性（Slides 40–42）</a></li><li class="toc-h3"><a href="#32-svdquanticlr-2025-highlight与-nunchaku-推理引擎slides-4354">3.2 SVDQuant（ICLR 2025 Highlight）与 Nunchaku 推理引擎（Slides 43–54）</a></li><li class="toc-h3"><a href="#33-deltaquantcvpr-2026面向视频扩散模型的-4-bit-时空差分平滑slides-5965">3.3 DeltaQuant（CVPR 2026）：面向视频扩散模型的 4-bit 时空差分平滑（Slides 59–65）</a></li><li class="toc-h3"><a href="#34-quant-videogenicml-2026面向自回归长视频生成的-2-bit-kv-cache-量化slides-6672">3.4 Quant VideoGen（ICML 2026）：面向自回归长视频生成的 2-Bit KV-Cache 量化（Slides 66–72）</a></li><li class="toc-h2"><a href="#4-推理优化之三视频扩散模型的任意步流映射蒸馏slides-7383">4. 推理优化之三：视频扩散模型的任意步流映射蒸馏（Slides 73–83）</a></li><li class="toc-h3"><a href="#41-anyflow基于在线策略流映射蒸馏的任意步视频扩散模型slides-7482">4.1 AnyFlow：基于在线策略流映射蒸馏的任意步视频扩散模型（Slides 74–82）</a></li><li class="toc-h2"><a href="#5-本讲总结slide-83">5. 本讲总结（Slide 83）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

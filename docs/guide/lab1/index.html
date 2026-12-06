@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lab 1 源码精解：GPU 基础、性能剖析与矩阵/算子高效实现实战 · 交互精学版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="Fall 2026 官方 `lab1_gpu_basics` 全源码逐行解析、实验思路与优化剖析" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lab1/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link active" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lab 1 · 交互精学版</div>
+        <h1 class="chapter-title">Lab 1 源码精解：GPU 基础、性能剖析与矩阵/算子高效实现实战</h1>
+        <p class="chapter-subtitle">Fall 2026 官方 `lab1_gpu_basics` 全源码逐行解析、实验思路与优化剖析</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lab1/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>Lab 1（<code>lab1_gpu_basics</code>）是整门 MIT 6.5940 课程从算法直觉切入 <strong>AI 硬件系统工程（ML Systems）</strong> 的基石。本精学指南不依赖浅层生活类比，而是直接从 <strong>NVIDIA GPU 微架构（SM / Register File / Shared Memory SRAM / L2 / HBM / Host-Device Command Stream）</strong> 出发，系统拆解 Lab 1 五大模块背后的物理瓶颈、闭式数学推导、<code>utils/</code> 源码工程机制，并在文末提供全部必做题与附加题（Bonus）的完整参考实现与排坑清单。</p>
+<hr>
+<h2 id="一系统栈定位与-gpu-硬件微架构蓝图">一、系统栈定位与 GPU 硬件微架构蓝图</h2>
+<p>在现代深度学习系统栈中，一个 PyTorch 算子的真实端到端延迟由<strong>三道硬件物理约束</strong>共同决定：</p>
+<ol>
+<li><strong>算力上限（Compute Ceiling）</strong>：SM 内 FP32 CUDA Core 与 FP16/BF16 Tensor Core 的峰值吞吐 $P_{\text{peak}}$（TFLOPS）；</li>
+<li><strong>访存带宽上限（Memory Bandwidth Ceiling）</strong>：片外高带宽显存（HBM / GDDR）向片上 L2 / SM 传输数据的峰值带宽 $\text{BW}_{\text{HBM}}$（TB/s）；</li>
+<li><strong>主机发射与同步开销（Host Dispatch &amp; Launch Overhead）</strong>：CPU 侧 Python 解释器、ATen 调度与 CUDA Driver 向 GPU Command Queue 提交 <code>cudaLaunchKernel</code> 指令的固定延迟（通常 $3\text{–}15\;\mu\text{s}/\text{kernel}$）。</li>
+</ol>
+<pre><code class="hljs language-text">┌────────────────────────────────────────────────────────────────────────────┐
+│                          Host (CPU + System RAM)                           │
+│  Python / PyTorch Dispatcher ──► CUDA Runtime / Driver (cudaLaunchKernel)  │
+└───────────────────────────────────────┬────────────────────────────────────┘
+                                        │ PCIe / NVLink-C2C (Command Stream)
+┌───────────────────────────────────────▼────────────────────────────────────┐
+│                       NVIDIA GPU Device (e.g., A100/H100)                  │
+│                                                                            │
+│  ┌─────────────────────── Global HBM (16 GB ~ 141 GB) ──────────────────┐  │
+│  │  带宽: 0.30 TB/s (L4) ~ 2.0 TB/s (A100) ~ 4.8 TB/s (H200)            │  │
+│  │  延迟: ~300–600 cycles  |  存放权重、激活、KV Cache、中间张量          │  │
+│  └──────────────────────────────────┬───────────────────────────────────┘  │
+│                                     ▼                                      │
+│  ┌─────────────────── Shared L2 Cache (6 MB ~ 50+ MB) ──────────────────┐  │
+│  └───────────────┬───────────────────────────────────┬──────────────────┘  │
+│                  ▼                                   ▼                     │
+│  ┌──────── SM #0 (Streaming Multiprocessor) ────┐  ┌─ SM #1 ... SM #(N-1) ┐│
+│  │ ┌──────────────────────────────────────────┐ │  │  (40 ~ 132 个 SM 并行)││
+│  │ │  Warp Schedulers (每 Warp = 32 Threads)   │ │  │                      ││
+│  │ ├────────────────────┬─────────────────────┤ │  │                      ││
+│  │ │ Register File      │ L1 / Shared Memory  │ │  │                      ││
+│  │ │ (~256 KB / SM)     │ (SRAM: 96–256 KB/SM)│ │  │                      ││
+│  │ │ 延迟: ~1 cycle     │ 延迟: ~20–30 cycles │ │  │                      ││
+│  │ │ 带宽: ~80+ TB/s    │ 带宽: ~19–33 TB/s   │ │  │                      ││
+│  │ ├────────────────────┴─────────────────────┤ │  │                      ││
+│  │ │ FP32 CUDA Cores  |  FP16/BF16 Tensor Cores│ │  │                      ││
+│  │ │ (标量 FMA)        |  (矩阵 MMA/WGMMA 指令) │ │  │                      ││
+│  │ └──────────────────────────────────────────┘ │  └──────────────────────┘│
+│  └──────────────────────────────────────────────┘                          │
+└────────────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<h3 id="lab-1-五大模块与硬件瓶颈映射">Lab 1 五大模块与硬件瓶颈映射</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>实验模块</th>
+<th>核心对象</th>
+<th>主导硬件瓶颈</th>
+<th>对应系统优化手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Part 1</strong></td>
+<td>朴素 GEMM vs <code>torch.matmul</code></td>
+<td>计时失真 + CPU 标量串行无硬件并行</td>
+<td><code>torch.cuda.Event</code> + Warmup + 分块（Tiling）与 Tensor Core</td>
+</tr>
+<tr>
+<td><strong>Part 2</strong></td>
+<td>Roofline（GEMM vs GEMV）</td>
+<td>HBM 带宽墙 vs 峰值算力墙</td>
+<td>提升算术强度 AI 跨过 Ridge Point</td>
+</tr>
+<tr>
+<td><strong>Part 3</strong></td>
+<td>Gemma-3 Decoder（Prefill vs Decode）</td>
+<td>Prefill 算力主导；Decode 权重与 KV Cache 带宽主导</td>
+<td>KV Cache、GQA、增大 Decode Batch Size（<code>B</code>）</td>
+</tr>
+<tr>
+<td><strong>Part 4</strong></td>
+<td>GeLU / Gemma3MLP Profiling</td>
+<td>逐元素中间结果反复往返 HBM + CPU Kernel 发射气泡</td>
+<td>Kernel Fusion、Triton/<code>torch.compile</code>、CUDA Graphs</td>
+</tr>
+<tr>
+<td><strong>Part 5</strong></td>
+<td>SDPA vs FlashAttention</td>
+<td>$O(L^2)$ 注意力矩阵 HBM 读写与显存 OOM</td>
+<td>SRAM 分块（Tiling）+ Online Softmax 算子融合</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="utilsconfigpy-全系列-gpu-硬件参数与-roofline-拐点速查表"><code>utils/config.py</code> 全系列 GPU 硬件参数与 Roofline 拐点速查表</h3>
+<p>在 Roofline 模型中，拐点（Ridge Point）定义为：</p>
+<p>\[I_{\text{ridge}} = \frac{P_{\text{peak}}\;(\text{TFLOPS})}{\text{BW}_{\text{HBM}}\;(\text{TB/s})} \quad [\text{FLOPs/Byte}]\]</p>
+<p>因为 $1\;\text{TFLOPS} / (1\;\text{TB/s}) = (10^{12}\;\text{FLOPs/s}) / (10^{12}\;\text{Bytes/s}) = 1\;\text{FLOPs/Byte}$，所以 <code>get_ridge_point()</code> 直接用 <code>tflops / bandwidth</code> 即可得到无量纲换算误差的精确值。下表汇总了 <code>GPU_SPECS</code> 中全部 9 款 GPU 的硬件特征与双精度拐点：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>GPU 型号</th>
+<th style="text-align:right">SM 数量</th>
+<th style="text-align:right">片上 SRAM/SM</th>
+<th style="text-align:right">显存容量</th>
+<th style="text-align:right">HBM/GDDR 带宽</th>
+<th style="text-align:right">FP32 峰值</th>
+<th style="text-align:right">FP16/BF16 峰值</th>
+<th style="text-align:right">FP32 Ridge Point</th>
+<th style="text-align:right">BF16/FP16 Ridge Point</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>A6000</strong></td>
+<td style="text-align:right">84</td>
+<td style="text-align:right">128 KB</td>
+<td style="text-align:right">48 GB</td>
+<td style="text-align:right">0.768 TB/s</td>
+<td style="text-align:right">38.7 TFLOPS</td>
+<td style="text-align:right">154.8 TFLOPS</td>
+<td style="text-align:right"><strong>50.4</strong></td>
+<td style="text-align:right"><strong>201.6</strong></td>
+</tr>
+<tr>
+<td><strong>A10</strong></td>
+<td style="text-align:right">72</td>
+<td style="text-align:right">128 KB</td>
+<td style="text-align:right">24 GB</td>
+<td style="text-align:right">0.600 TB/s</td>
+<td style="text-align:right">31.2 TFLOPS</td>
+<td style="text-align:right">125.0 TFLOPS</td>
+<td style="text-align:right"><strong>52.0</strong></td>
+<td style="text-align:right"><strong>208.3</strong></td>
+</tr>
+<tr>
+<td><strong>A100 (80GB)</strong></td>
+<td style="text-align:right">108</td>
+<td style="text-align:right">192 KB</td>
+<td style="text-align:right">80 GB</td>
+<td style="text-align:right">2.000 TB/s</td>
+<td style="text-align:right">19.5 TFLOPS</td>
+<td style="text-align:right">312.0 TFLOPS</td>
+<td style="text-align:right"><strong>9.8</strong></td>
+<td style="text-align:right"><strong>156.0</strong></td>
+</tr>
+<tr>
+<td><strong>A100-40GB</strong></td>
+<td style="text-align:right">108</td>
+<td style="text-align:right">192 KB</td>
+<td style="text-align:right">40 GB</td>
+<td style="text-align:right">1.555 TB/s</td>
+<td style="text-align:right">19.5 TFLOPS</td>
+<td style="text-align:right">312.0 TFLOPS</td>
+<td style="text-align:right"><strong>12.5</strong></td>
+<td style="text-align:right"><strong>200.6</strong></td>
+</tr>
+<tr>
+<td><strong>L4</strong></td>
+<td style="text-align:right">58</td>
+<td style="text-align:right">128 KB</td>
+<td style="text-align:right">24 GB</td>
+<td style="text-align:right">0.300 TB/s</td>
+<td style="text-align:right">30.3 TFLOPS</td>
+<td style="text-align:right">121.0 TFLOPS</td>
+<td style="text-align:right"><strong>101.0</strong></td>
+<td style="text-align:right"><strong>403.3</strong></td>
+</tr>
+<tr>
+<td><strong>T4</strong></td>
+<td style="text-align:right">40</td>
+<td style="text-align:right">96 KB</td>
+<td style="text-align:right">16 GB</td>
+<td style="text-align:right">0.320 TB/s</td>
+<td style="text-align:right">8.1 TFLOPS</td>
+<td style="text-align:right">65.0 (仅 FP16)</td>
+<td style="text-align:right"><strong>25.3</strong></td>
+<td style="text-align:right"><strong>203.1</strong> (FP16)</td>
+</tr>
+<tr>
+<td><strong>H100</strong></td>
+<td style="text-align:right">132</td>
+<td style="text-align:right">256 KB</td>
+<td style="text-align:right">80 GB</td>
+<td style="text-align:right">3.350 TB/s</td>
+<td style="text-align:right">67.0 TFLOPS</td>
+<td style="text-align:right">989.0 TFLOPS</td>
+<td style="text-align:right"><strong>20.0</strong></td>
+<td style="text-align:right"><strong>295.2</strong></td>
+</tr>
+<tr>
+<td><strong>H200</strong></td>
+<td style="text-align:right">132</td>
+<td style="text-align:right">256 KB</td>
+<td style="text-align:right">141 GB</td>
+<td style="text-align:right">4.800 TB/s</td>
+<td style="text-align:right">67.0 TFLOPS</td>
+<td style="text-align:right">989.0 TFLOPS</td>
+<td style="text-align:right"><strong>14.0</strong></td>
+<td style="text-align:right"><strong>206.0</strong></td>
+</tr>
+<tr>
+<td><strong>RTX 4090</strong></td>
+<td style="text-align:right">128</td>
+<td style="text-align:right">128 KB</td>
+<td style="text-align:right">24 GB</td>
+<td style="text-align:right">1.008 TB/s</td>
+<td style="text-align:right">82.6 TFLOPS</td>
+<td style="text-align:right">165.0 TFLOPS</td>
+<td style="text-align:right"><strong>81.9</strong></td>
+<td style="text-align:right"><strong>163.7</strong></td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>架构洞察：为什么 H200 相比 H100 算力不变，但 LLM 推理吞吐显著提升？</strong>
+对比上表可见，H100 与 H200 的 BF16 Tensor Core 峰值均为 <strong>989 TFLOPS</strong>，但 H100 的 BF16 拐点高达 <strong>295.2 FLOPs/Byte</strong>（计算增长远超带宽增长导致算力“喂不饱”）；H200 升级 HBM3e 将显存带宽提升至 <strong>4.8 TB/s</strong>（$+43\%$），把拐点拉回 <strong>206.0 FLOPs/Byte</strong>，使 Memory-Bound 的 Decode 阶段直接获得约 $1.43\times$ 硬件上限加速，同时在更小的 Batch Size 下即可进入 Compute-Bound 区间。</p>
+</div>
+<hr>
+<h2 id="二part-1-硬件深度解析cuda-异步计时gemm-复杂度与分块原理">二、Part 1 硬件深度解析：CUDA 异步计时、GEMM 复杂度与分块原理</h2>
+<h3 id="21-为什么-timetime-不能直接测-gpu-算子">2.1 为什么 <code>time.time()</code> 不能直接测 GPU 算子？</h3>
+<p>PyTorch 中的 CUDA 算子执行默认是 <strong>Host-Device 异步（Asynchronous）</strong> 的：当 Python 执行 <code>y = torch.matmul(A, B)</code> 时，CPU 仅把内核参数与网格配置压入 CUDA Stream 的命令队列（耗时约 $5\text{–}15\;\mu\text{s}$）就立即返回下一行 Python 代码，GPU 此时可能尚未开始执行该内核。若直接用 <code>time.time()</code> 包裹，测得的只是<strong>主机端发射耗时</strong>而非 GPU 实际执行耗时。</p>
+<p><code>utils/benchmark.py</code> 采用工业界标准的 <strong>CUDA Event + Stream 同步 + Warmup</strong> 范式：</p>
+<pre><code class="hljs language-text">Host Thread:  start.record() ──► launch fn() ──► end.record() ──► cuda.synchronize() (阻塞等待)
+                    │                 │               │                       ▲
+CUDA Stream:  ──[ Event_S ]═════[ GPU Kernels ]════[ Event_E ]────────────────┘
+                                 |&lt;─── start.elapsed_time(end) (硬件时间戳差, ms) ──&gt;|
+</code></pre>
+<p><strong>为什么 Question 1.2 中无预热的单次计时会出现剧烈波动（特别是第一次极慢）？</strong></p>
+<ol>
+<li><strong>CUDA 上下文与驱动冷启动（Lazy Init）</strong>：首次调用 CUDA API 或 cuBLAS/cuDNN 内核时，驱动需加载 PTX/SASS 二进制并初始化句柄与显存工作区（Workspace）；</li>
+<li><strong>PyTorch Caching Allocator 首次向操作系统申请显存</strong>：首轮执行触发 <code>cudaMalloc</code>，后续轮次直接复用缓存池；</li>
+<li><strong>GPU 动态频率爬坡（Boost Clock Ramp-Up）</strong>：空闲 GPU 处于低功耗 P-State，经过若干 Warmup 迭代后核心频率才会稳定在满频状态；</li>
+<li><strong>CPU / L2 Cache 与 Python 字节码预热</strong>：对于 <code>gemm()</code> 中的纯 Python 三重循环，CPython 解释器与操作系统调度、CPU 睿频及数据缓存命中率也会引入微秒到毫秒级抖动。</li>
+</ol>
+<h3 id="22-gemm-理论计算量macflops与理想-io-推导">2.2 GEMM 理论计算量（MAC/FLOPs）与理想 I/O 推导</h3>
+<p>给定矩阵 $A \in \mathbb{R}^{N \times K}$ 与 $B \in \mathbb{R}^{K \times M}$，计算 $C = AB \in \mathbb{R}^{N \times M}$：</p>
+<p>\[C_{ij} = \sum_{k=0}^{K-1} A_{ik} B_{kj}, \quad 0 \le i < N,\; 0 \le j < M\]</p>
+<ul>
+<li><strong>MAC 数</strong>：输出矩阵共 $N \times M$ 个元素，每个元素需要 $K$ 次乘累加（Multiply-Accumulate），故：
+\[\text{MAC}(A, B) = N \cdot K \cdot M\]</li>
+<li><strong>FLOPs 数</strong>：每次 MAC 包含 1 次浮点乘法与 1 次浮点加法（2 FLOPs），故：
+\[\text{FLOPs}(A, B) = 2 \cdot N \cdot K \cdot M\]</li>
+<li><strong>理想最小 HBM I/O（假设数据复用完全在片上完成，每个元素仅读写一次）</strong>：设每元素占 $b$ 字节（<code>fp32</code> 时 $b=4$，<code>fp16/bf16</code> 时 $b=2$），需从 HBM 读取 $A$（$NK$ 个元素）和 $B$（$KM$ 个元素），并向 HBM 写回 $C$（$NM$ 个元素）：
+\[\text{I/O}_{\text{ideal}}(A, B) = b \cdot (N K + K M + N M)\;\text{Bytes}\]</li>
+</ul>
+<h3 id="23-为什么朴素三重循环比-torchmatmul-慢-104timestext106times">2.3 为什么朴素三重循环比 <code>torch.matmul</code> 慢 $10^4\times\text{–}10^6\times$？</h3>
+<p>在 Question 1.1 中，纯 Python 三重循环运行在单核 CPU 上且每步触发 CPython 字节码解释与动态类型分派；而在 GPU 上，<code>torch.matmul</code> 调用高度调优的 <strong>cuBLAS / CUTLASS</strong> 内核，其核心硬件优化称为 <strong>分层分块（Hierarchical Tiling）</strong>：</p>
+<pre><code class="hljs language-text">Global HBM (慢, 大)                 SM Shared Memory (SRAM, 快)        Thread Register File (最快)
+┌──────────────────┐               ┌───────────┐                      ┌─────────┐
+│   A (N × K)      │── 合并访存 ──►│ Tile A    │── 广播/向量加载 ────►│ Reg A   │
+│                  │   每次读入     │ (BM × BK) │   (无 Bank Conflict) │ (TM×1)  │
+│   B (K × M)      │   BM×BK 与    │ Tile B    │                      │ Reg B   │─► Tensor Core
+│                  │   BK×BN 块    │ (BK × BN) │                      │ (1×TN)  │   外积累加到 Reg C
+└──────────────────┘               └───────────┘                      └────┬────┘   (TM × TN)
+         ▲                                                                 │
+         └──────────────────── 沿 K 维累加完所有块后，仅写回 HBM 一次 ───────┘
+</code></pre>
+<ul>
+<li><strong>数据复用倍增</strong>：每个 $B_M \times B_N$ 的输出块（Thread Block）在遍历 $K$ 维时，将 $A$ 的 $B_M \times B_K$ 子块与 $B$ 的 $B_K \times B_N$ 子块加载进片上 SRAM（Shared Memory），随后在寄存器级重复使用 $B_M$ 次和 $B_N$ 次，将全局 HBM 访存量降低约 $\frac{1}{B_M} + \frac{1}{B_N}$ 倍；</li>
+<li><strong>合并访存（Coalesced Memory Access）</strong>：同一 Warp 内 32 个连续线程访问 HBM 中连续 128 字节缓存行（Cache Line），跑满 HBM 带宽；</li>
+<li><strong>双缓冲软件流水线（Software Pipelining / <code>cp.async</code>）</strong>：在 Tensor Core 计算第 $t$ 块矩阵乘时，DMA 引擎异步预取第 $t+1$ 块数据至 SRAM，完全隐藏数百周期的 HBM 访存延迟。</li>
+</ul>
+<hr>
+<h2 id="三part-2-硬件深度推导roofline-模型拐点与-gemm-vs-gemv">三、Part 2 硬件深度推导：Roofline 模型、拐点与 GEMM vs GEMV</h2>
+<h3 id="31-roofline-性能上界方程">3.1 Roofline 性能上界方程</h3>
+<p>任意算子在给定硬件上的理论可达吞吐 $P_{\text{attainable}}$ 受限于显存带宽与计算峰值的较小者：</p>
+<p>\[P_{\text{attainable}}(\text{AI}) = \min\!\Big(P_{\text{peak}},\; \text{BW}_{\text{HBM}} \cdot \text{AI}\Big)\]</p>
+<p>在对数-对数（log-log）坐标系下：</p>
+<ul>
+<li>当 $\text{AI} < I_{\text{ridge}}$：算子处于<strong>访存受限区（Memory-Bound）</strong>，曲线呈斜率为 1 的直线，性能与 $\text{AI}$ 成正比；</li>
+<li>当 $\text{AI} \ge I_{\text{ridge}}$：算子处于<strong>计算受限区（Compute-Bound）</strong>，曲线呈水平平台，性能封顶于 $P_{\text{peak}}$。</li>
+</ul>
+<h3 id="32-question-212-严格闭式推导方阵-gemm-的计算受限临界维度-n">3.2 Question 2.1.2 严格闭式推导：方阵 GEMM 的计算受限临界维度 $N$</h3>
+<p>对于方阵乘法 $A, B \in \mathbb{R}^{N \times N}$（精度每元素 $b$ 字节）：</p>
+<p>\[\text{FLOPs} = 2 N^3, \qquad \text{I/O} = b \cdot (N^2 + N^2 + N^2) = 3 b N^2\]</p>
+<p>因此算术强度与维度 $N$ 成<strong>严格线性关系</strong>：</p>
+<p>\[\text{AI}_{\text{GEMM}}(N) = \frac{2 N^3}{3 b N^2} = \frac{2 N}{3 b}\]</p>
+<p>代入题目条件（<strong>A6000，<code>float32</code></strong>）：</p>
+<ul>
+<li>$b = 4\;\text{Bytes}$，故 $\text{AI}_{\text{GEMM}}(N) = \frac{N}{6}\;\text{FLOPs/Byte}$；</li>
+<li>A6000 的 FP32 峰值 $P_{\text{peak}} = 38.7\;\text{TFLOPS}$，带宽 $\text{BW} = 0.768\;\text{TB/s}$，拐点为：
+\[I_{\text{ridge}}^{\text{A6000, FP32}} = \frac{38.7}{0.768} = 50.390625\;\text{FLOPs/Byte}\]</li>
+<li>令 $\text{AI}_{\text{GEMM}}(N) \ge I_{\text{ridge}}$：
+\[\frac{N}{6} \ge 50.390625 \implies N \ge 302.34375 \implies N_{\min} = 303\]</li>
+</ul>
+<blockquote>
+<p><strong>拓展对照</strong>：若切换为 A6000 的 <strong>BF16/FP16 Tensor Core</strong>（$b=2,\; P_{\text{peak}}=154.8\;\text{TFLOPS},\; I_{\text{ridge}} = 201.5625$），则 $\text{AI} = \frac{N}{3} \ge 201.5625 \implies N_{\min} = 605$。在 H100 BF16 上（$I_{\text{ridge}} = 295.2$），则需要 $N \ge 886$ 才能跑满 Tensor Core！</p>
+</blockquote>
+<h3 id="33-question-22-严格证明为什么-gemv-永远无法进入计算受限区">3.3 Question 2.2 严格证明：为什么 GEMV 永远无法进入计算受限区？</h3>
+<p>考虑矩阵-向量乘 $y = A v$，其中 $A \in \mathbb{R}^{N \times N}$、$v \in \mathbb{R}^{N \times 1}$、$y \in \mathbb{R}^{N \times 1}$：</p>
+<p>\[\text{FLOPs} = 2 N^2, \qquad \text{I/O} = b \cdot (N^2 + N + N) = b (N^2 + 2N)\]</p>
+<p>因此 GEMV 的算术强度为：</p>
+<p>\[\text{AI}_{\text{GEMV}}(N) = \frac{2 N^2}{b(N^2 + 2N)} = \frac{2}{b \left(1 + \frac{2}{N}\right)} < \frac{2}{b}\]</p>
+<ul>
+<li>在 <code>float32</code>（$b=4$）下：无论 $N$ 增大到 $1024$、$8192$ 还是 $10^6$，$\text{AI}_{\text{GEMV}}(N)$ 始终被锁死在 <strong>$0.5\;\text{FLOPs/Byte}$</strong> 以下（具体地，$N=1024$ 时为 $0.4990$，$N=8192$ 时为 $0.4999$）！</li>
+<li>在 A6000（FP32 Ridge $= 50.39$）上，GEMV 最高可达性能仅 $0.768 \times 0.5 = 0.384\;\text{TFLOPS}$，算力利用率不足 <strong>$1\%$</strong>；在 H100 BF16（$b=2,\; \text{AI} < 1.0,\; P_{\text{peak}} = 989\;\text{TFLOPS}$）上，GEMV 可达性能仅 $3.35\;\text{TFLOPS}$，算力利用率低至 <strong>$0.34\%$</strong>！</li>
+<li><strong>物理本质</strong>：GEMV 中权重矩阵 $A$ 的每一个元素从 HBM 读进 SM 后，仅参与 <strong>1 次乘累加（2 FLOPs）</strong> 就被丢弃，<strong>零权重复用（Zero Weight Reuse）</strong>；而 GEMM 中权重矩阵 $A$ 的每个元素会被 $B$ 的 $M$ 列重复使用 $M$ 次，数据复用率提升 $M$ 倍。</li>
+</ul>
+<hr>
+<h2 id="四part-3-实战剖析gemma-3-解码器层prefill-vs-decode-与源码细节">四、Part 3 实战剖析：Gemma-3 解码器层、Prefill vs Decode 与源码细节</h2>
+<h3 id="41-gemma3decoderlayer-架构流与超参数特征">4.1 <code>Gemma3DecoderLayer</code> 架构流与超参数特征</h3>
+<p>与标准 Llama-2 解码器层相比，Lab 1 解剖的 <code>Gemma3DecoderLayer</code> 具有 4 个鲜明的现代大模型工程特征：</p>
+<pre><code class="hljs language-text">hidden_states (B, L, D=640)
+    │
+    ├──────────────────────────────────────────┐ (Residual 1)
+    ▼                                          │
+[1] input_layernorm (Gemma3RMSNorm)            │
+    ▼                                          │
+[2] Gemma3Attention (GQA: n_h=4, n_kv=1, d=256)│
+    ├─ q_proj (640 → 1024) → q_norm (d=256)    │
+    ├─ k_proj (640 →  256) → k_norm (d=256)    │
+    ├─ v_proj (640 →  256)                     │
+    ├─ RoPE (full_attn θ=1e6 / sliding θ=1e4)  │
+    ├─ KV Cache concat (dim=2) + SDPA          │
+    └─ o_proj (1024 → 640)                     │
+    ▼                                          │
+[3] post_attention_layernorm (RMSNorm)         │
+    ▼                                          │
+   (+) ◄───────────────────────────────────────┘
+    │
+    ├──────────────────────────────────────────┐ (Residual 2)
+    ▼                                          │
+[4] pre_feedforward_layernorm (RMSNorm)        │
+    ▼                                          │
+[5] Gemma3MLP (GeGLU: D=640, I=2048)           │
+    ├─ gate_proj (640 → 2048) ─► GELUTanh ─┐   │
+    ├─ up_proj   (640 → 2048) ─────────────┴─(*)─► down_proj (2048 → 640)
+    ▼                                          │
+[6] post_feedforward_layernorm (RMSNorm)       │
+    ▼                                          │
+   (+) ◄───────────────────────────────────────┘
+    ▼
+output hidden_states (B, L, D=640)
+</code></pre>
+<blockquote>
+<p><strong>注意两个关键配置细节（<code>utils/config.py</code>）</strong>：</p>
+<ol>
+<li>在 <code>GEMMA3_270M_CONFIG</code> 中，<code>hidden_size=640</code>，而 <code>num_attention_heads * head_dim = 4 * 256 = 1024 != 640</code>！也就是说 $n_h \cdot d$ 并不等于 $H$，因此在编写 <strong>Bonus 3.1 / 3.2</strong> 时<strong>切忌把 <code>q_proj</code> / <code>o_proj</code> 的维度硬写成 $H \times H$</strong>，必须严格使用 <code>n_h * d</code> 与 <code>n_kv * d</code>！</li>
+<li>Gemma-3 采用 <strong>MQA/GQA</strong>（270M 配置为 $n_h = 4, n_{kv} = 1$，4 倍 KV 压缩；而 <code>GEMMA3_PESUDO_CONFIG</code> 为 $n_h = 8, n_{kv} = 8$ 的标准 MHA）。</li>
+</ol>
+</blockquote>
+<h3 id="42-mlp-算术强度闭式分析prefill-vs-decodeq341q343-核心揭秘">4.2 MLP 算术强度闭式分析：Prefill vs Decode（Q3.4.1–Q3.4.3 核心揭秘）</h3>
+<p>根据 Notebook 中 <code>calc_mlp_flops</code> 与 <code>calc_mlp_io</code>（BF16/FP16，$b=2$）的定义，设总 Token 数为 $T = B \cdot L$：</p>
+<p>\[\text{FLOPs}_{\text{MLP}} = 6 T D I + 9 T I = T I (6D + 9)\]</p>
+<p>\[\text{I/O}_{\text{MLP}} = 2 \Big(3 T D + 3 D I + 8 T I\Big) = 6 D I + 2 T (3D + 8I)\]</p>
+<p>将分子分母同时除以 $T$，得到关于总 Token 数 $T = BL$ 的精确算术强度函数：</p>
+<p>\[\text{AI}_{\text{MLP}}(T) = \frac{I(6D + 9)}{\dfrac{6DI}{T} + 2(3D + 8I)}\]</p>
+<p>这条公式极其优雅地同时解释了 <strong>Question 3.4.1、3.4.2、3.4.3</strong> 的全部实验现象（代入 Gemma-3-270M：$D=640, I=2048$）：</p>
+<ol>
+<li>
+<p><strong>为什么 Decode 处于访存受限、Prefill 处于计算受限（Q3.4.1）？</strong></p>
+<ul>
+<li>定义特征拐点 Token 数 $T_0 = \frac{6DI}{2(3D + 8I)} = \frac{3DI}{3D + 8I} = \frac{3 \times 640 \times 2048}{3 \times 640 + 8 \times 2048} \approx \mathbf{214.8}\;\text{tokens}$。</li>
+<li><strong>Decode 阶段</strong>（如 $B=8, L=1 \implies T = 8 \ll T_0$）：输入形状为 $(B, 1, D)$，线性投影退化为瘦矩阵/近似 <strong>GEMV</strong>。此时分母由权重访存项 $\frac{6DI}{T}$ 绝对主导，$\text{AI}_{\text{MLP}}(T) \approx \frac{6DI}{6DI/T} = T$（$T=8$ 时 $\text{AI} \approx 7.72\;\text{FLOPs/Byte}$），远低于 A6000 BF16 拐点（201.6）与 FP32 拐点（50.4），<strong>严重访存受限</strong>。</li>
+<li><strong>Prefill 阶段</strong>（如 $B=8, L=2048 \implies T = 16384 \gg T_0$）：输入形状为 $(B, L, D)$，线性投影是大规模 <strong>GEMM</strong>，权重从 HBM 读取一次后被 $16384$ 个 Token 共同复用，分母权重项 $\frac{6DI}{T}$ 几乎归零，$\text{AI}_{\text{MLP}} \approx 212.5\;\text{FLOPs/Byte}$，越过 A6000 的 BF16 拐点（201.6），进入<strong>计算受限区</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>Decode 扫描 Batch Size $B \in \{1, 4, 16, 64\}$（Q3.4.2）</strong>：</p>
+<ul>
+<li>代入公式得：$B=1 \to \text{AI}=1.00$；$B=4 \to \text{AI}=3.94$；$B=16 \to \text{AI}=14.95$；$B=64 \to \text{AI}=49.36\;\text{FLOPs/Byte}$。</li>
+<li><strong>核心规律</strong>：在 $B \ll 215$ 区间，增大 Batch Size $B$ 使权重复用倍数线性增加，$\text{AI}$ 几乎与 $B$ 成正比向右推进，单位时间生成的总 Token 吞吐随 $B$ 近似线性放大，而单步延迟几乎不变——这正是大模型推理引擎（vLLM / TensorRT-LLM）采用 <strong>Continuous Batching</strong> 的第一性原理！</li>
+</ul>
+</li>
+<li>
+<p><strong>Prefill 扫描序列长度 $L_q \in \{64, 256, 1024, 4096\}$（$B=32$，Q3.4.3）</strong>：</p>
+<ul>
+<li>此时 $T = 32 L_q \in \{2048, 8192, 32768, 131072\}$，均已远大于 $T_0 \approx 214.8$！</li>
+<li>代入精确值：$L_q=64 \to 194.9$；$L_q=256 \to 209.9$；$L_q=1024 \to 213.9$；$L_q=4096 \to 215.0\;\text{FLOPs/Byte}$。</li>
+<li><strong>关键发现（很多同学容易答错！）</strong>：虽然 $L_q$ 放大了 $64\times$，但 <strong>MLP 的算术强度几乎不再增长，而是迅速收敛到一个渐近天花板</strong>：
+\[\lim_{T \to \infty} \text{AI}_{\text{MLP}}(T) = \frac{I(6D+9)}{2(3D+8I)} \approx \mathbf{215.3\;\text{FLOPs/Byte}}\]</li>
+<li><strong>为什么会饱和？</strong> 因为分母中的激活读写项 $2T(3D + 8I)$ 同样与 $T$ 线性增长！特别是未融合的 <code>act_fn</code>（$4TI$）与 <code>gate_up</code>（$6TI$）贡献了高达 $10TI$ 的 HBM 字节读写（占极限总 I/O 的 $55\%$）。如果通过 Part 4 的 <strong>算子融合</strong> 把 <code>act_fn + gate_up</code> 融合，可消除大量中间激活 HBM 往返，把 MLP 的渐近 AI 天花板抬升至 $300+$ FLOPs/Byte，从而在 H100（Ridge $= 295.2$）上也彻底跨入 Compute-Bound！</li>
+</ul>
+</li>
+</ol>
+<h3 id="43-交互探索decode-阶段-kv-cache-显存与-hbm-带宽地板">4.3 交互探索：Decode 阶段 KV Cache 显存与 HBM 带宽地板</h3>
+<p>在 Attention 路径的 Decode 阶段，除了模型权重，每生成一个新 Token 还必须将历史所有 $L_{kv}$ 个 Token 的 Key/Value Cache 从 HBM 完整读取一遍。调节下方上下文长度、KV 精度与 GQA 头数，直观感受长上下文 Decode 的显存压力与 H100 访存延迟下界：</p>
+<div data-widget="mit-kv-budget"></div>
+<h3 id="44-utils-官方源码工程细节剖析">4.4 <code>utils/</code> 官方源码工程细节剖析</h3>
+<p>阅读 <code>utils/config.py</code> 与 <code>utils/model.py</code> 时，有三个值得关注的实战工程设计：</p>
+<ol>
+<li><strong>向后兼容垫片（Compatibility Shims，<code>utils/config.py</code> L13–L55）</strong>：针对 <code>transformers==4.57.6</code> 缺少 <code>main</code> 分支新增的 <code>Gemma3TextConfig.convert_rope_params_to_dict</code> 与 <code>transformers.utils.generic.maybe_autocast</code>，源码通过 <code>if not hasattr(...)</code> 做了 Monkey-Patch 回移植，既兼容 4.57.x 又对新版本保持无副作用（no-op）。</li>
+<li><strong><code>multi_layer_*_forward</code> 复用单层权重（<code>utils/model.py</code> L58–L67）</strong>：为避免在 24–40 GB GPU 上为测试 26 层延迟而分配 26 份权重导致 OOM，函数循环调用同一个 <code>layer</code> 对象 26 次（注：实际多卡/真实 26 层模型因 L2 Cache 无法跨层命中权重，真实延迟会略高于复用单层，但趋势完全一致）。</li>
+<li><strong>KV Cache 拼接与参数名细节（<code>utils/model.py</code> L49–L55 与 Notebook <code>Gemma3Attention</code>）</strong>：<code>decode_forward</code> 传入了关键字参数 <code>cache_positions=cache_positions</code>（复数），而被 <code>Gemma3Attention.forward</code> 的 <code>**kwargs</code> 吸收；在自定义 <code>Gemma3Attention</code> 中，KV 缓存拼接是通过直接读取 <code>past_key_values.layers[self.layer_idx].keys</code> 并 <code>torch.cat</code> 实现的（而非调用 <code>StaticCache.update()</code>）。阅读源码时识别这一差异，有助于避免在魔改 <code>model.py</code> 或写 <strong>Bonus 4.2</strong> 时踩坑。</li>
+</ol>
+<hr>
+<h2 id="五part-4-硬件级剖析pytorch-profiler算子融合torchcompile-与-cuda-graphs">五、Part 4 硬件级剖析：PyTorch Profiler、算子融合、<code>torch.compile</code> 与 CUDA Graphs</h2>
+<h3 id="51-从硬件访存本质看算子融合kernel-fusion以-gelu-为例">5.1 从硬件访存本质看算子融合（Kernel Fusion）：以 GeLU 为例</h3>
+<p>Tanh 近似 GeLU 的数学表达式为：</p>
+<p>\[\text{GELU}(x) \approx 0.5 x \left[1 + \tanh\!\left(\sqrt{\frac{2}{\pi}}\left(x + 0.044715 x^3\right)\right)\right]\]</p>
+<p>假设输入张量 $x \in \mathbb{R}^{10^6}$（FP32，占用 <strong>$4\;\text{MB}$</strong>）。对比两种执行方式在 GPU 存储层次上的数据流：</p>
+<pre><code class="hljs language-text">[A] 未融合 Eager 实现 (gelu_tanh_python): 约 8 个独立 CUDA Kernels
+HBM ──(4MB)──► SM [ x^3 ]        ──(4MB)──► HBM   (Kernel 1: pow)
+HBM ──(4MB)──► SM [ * 0.044715 ] ──(4MB)──► HBM   (Kernel 2: mul)
+HBM ──(8MB)──► SM [ x + ... ]    ──(4MB)──► HBM   (Kernel 3: add)
+HBM ──(4MB)──► SM [ * sqrt(2/π) ]──(4MB)──► HBM   (Kernel 4: mul)
+HBM ──(4MB)──► SM [ tanh(...) ]  ──(4MB)──► HBM   (Kernel 5: tanh)
+HBM ──(4MB)──► SM [ 1 + ... ]    ──(4MB)──► HBM   (Kernel 6: add)
+HBM ──(4MB)──► SM [ 0.5 * x ]    ──(4MB)──► HBM   (Kernel 7: mul)
+HBM ──(8MB)──► SM [ * ... ]      ──(4MB)──► HBM   (Kernel 8: mul)
+总 HBM 流量 ≈ 18 × 4 MB = 72 MB  |  CPU 发射 8 次 cudaLaunchKernel
+
+[B] 融合实现 (F.gelu 或 torch.compile 生成的 Triton Kernel): 仅 1 个 CUDA Kernel
+HBM ──(4MB 读一次)──► SM Registers [ 全部 8 步算术与 SFU tanh 在寄存器内连续完成 ] ──(4MB 写一次)──► HBM
+总 HBM 流量 = 2 × 4 MB = 8 MB (减少 9×!)  |  CPU 发射 1 次 cudaLaunchKernel (减少 8×!)
+</code></pre>
+<ul>
+<li><strong>算术强度跃升</strong>：非融合 GeLU 每个 Kernel 的 $\text{AI} \approx \frac{1\;\text{FLOP}}{8\text{–}12\;\text{Bytes}} \approx 0.08\text{–}0.125\;\text{FLOPs/Byte}$；融合后 $\text{AI} = \frac{8\text{–}10\;\text{FLOPs}}{8\;\text{Bytes}} \approx 1.0\text{–}1.25\;\text{FLOPs/Byte}$（虽然仍是 Memory-Bound，但 HBM 流量锐减 $\sim 9\times$，且消除了 7 次发射开销，因此在 GPU 上实测通常可获得 <strong>$4\times\text{–}8\times$</strong> 端到端加速）。</li>
+</ul>
+<h3 id="52-torchcompiletorchinductor-triton与-cuda-graphs-发射流水线对比">5.2 <code>torch.compile</code>（TorchInductor + Triton）与 CUDA Graphs 发射流水线对比</h3>
+<p>观察 Perfetto (<code>https://ui.perfetto.dev/</code>) 时间线时，若发现相邻 GPU 内核块之间存在大量空白间隙（GPU Idle Bubbles），通常说明程序处于 <strong>CPU Launch Overhead Bound（发射受限）</strong>，这在中小 Batch 的 Decode 阶段尤为致命。</p>
+<pre><code class="hljs language-text">1. Eager Mode (未编译 MLP): 多小核 + CPU 发射气泡
+CPU: [L1][L2][L3][L4][L5][L6][L7][L8][L9][L10]
+GPU:   [gate_mm]..[up_mm]..[k1][k2][k3][k4][k5][k6][mul]..[down_mm]
+                          ↑ 大量短核与空白间隙 (launch latency &gt; kernel duration)
+
+2. torch.compile(mode=&quot;max-autotune-no-cudagraphs&quot;): 算子融合 + GEMM Autotune
+CPU: [L1]     [L2]     [L3]          [L4]
+GPU:   [gate_mm] [up_mm] [triton_fused_gelu_mul] [down_mm]
+       (元素级算子全部融合成 1 个 Triton Kernel; 但 CPU 仍需逐个发射 4 次)
+
+3. torch.compile(mode=&quot;max-autotune&quot;) + CUDA Graphs: 单次整图回放
+CPU: [cudaGraphLaunch] ──────────────────────────► (CPU 几乎零开销，立刻释放)
+GPU:   [gate_mm][up_mm][triton_fused_gelu_mul][down_mm]
+       (内核紧贴无缝衔接，消除全部 Host-Device 发射间隙!)
+</code></pre>
+<div class="callout"><p><strong>CUDA Graphs 关键工程机制与约束</strong>：</p>
+<ol>
+<li><strong>为什么 Bonus 4.4.2 必须在 <code>with torch.no_grad():</code> 下运行？</strong> 在开启梯度跟踪时，TorchInductor 的 CUDAGraph Trees 会保留前向保存的激活缓冲区以等待反向传播（Backward），若循环中只跑前向不跑反向，缓存池与生命周期校验会阻止 CUDA Graph 复用（Fallback 回普通逐核发射）。</li>
+<li><strong>CUDA Graphs 的三大静态前提</strong>：捕获期间的输入张量<strong>形状（Shape）与显存地址</strong>必须固定（动态 Shape 需通过多套桶状 Graph 或 Padding 处理），图内<strong>不能有 CPU-GPU 同步</strong>（如 <code>.item()</code>、<code>torch.cuda.synchronize()</code> 或数据依赖的 Python <code>if</code> 分支），且<strong>不能动态调用 <code>cudaMalloc</code></strong>。</li>
+</ol>
+</div>
+<hr>
+<h2 id="六part-5-硬件级算法突破flashattentionio-aware-tiling-online-softmax">六、Part 5 硬件级算法突破：FlashAttention（IO-Aware Tiling + Online Softmax）</h2>
+<h3 id="61-标准-sdpa-的-ol2-显存墙与-hbm-流量账单">6.1 标准 SDPA 的 $O(L^2)$ 显存墙与 HBM 流量账单</h3>
+<p>标准缩放点积注意力按三步显式物化（Materialize）中间大矩阵：</p>
+<p>\[S = \frac{Q K^T}{\sqrt{d}} \in \mathbb{R}^{B \times H \times L \times L}, \qquad P = \text{softmax}(S) \in \mathbb{R}^{B \times H \times L \times L}, \qquad O = P V \in \mathbb{R}^{B \times H \times L \times d}\]</p>
+<p>以 Part 5 基准配置（$B=1,\; H=16,\; d=128,\; \text{FP16 } b=2$）计算不同序列长度下的显存占用：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right">序列长度 $L$</th>
+<th style="text-align:right">单个 $S$ 矩阵理论大小 ($H L^2 \cdot 2\text{ B}$)</th>
+<th style="text-align:right">$Q, K, V, O$ 合计 ($4 H L d \cdot 2\text{ B}$)</th>
+<th style="text-align:right">标准 SDPA 实际峰值估算（含 $S, P$ 及 FP32 Softmax 临时缓冲）</th>
+<th>常见 GPU 状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">512</td>
+<td style="text-align:right">8.39 MB</td>
+<td style="text-align:right">8.39 MB</td>
+<td style="text-align:right">~0.04 GB</td>
+<td>轻松运行</td>
+</tr>
+<tr>
+<td style="text-align:right">2,048</td>
+<td style="text-align:right">134.2 MB</td>
+<td style="text-align:right">33.6 MB</td>
+<td style="text-align:right">~0.55 GB</td>
+<td>正常</td>
+</tr>
+<tr>
+<td style="text-align:right">4,096</td>
+<td style="text-align:right">536.9 MB</td>
+<td style="text-align:right">67.1 MB</td>
+<td style="text-align:right">~2.2 GB</td>
+<td>正常</td>
+</tr>
+<tr>
+<td style="text-align:right">8,192</td>
+<td style="text-align:right">2.15 GB</td>
+<td style="text-align:right">134.2 MB</td>
+<td style="text-align:right">~8.6 GB</td>
+<td>16 GB T4 接近吃紧</td>
+</tr>
+<tr>
+<td style="text-align:right">16,384</td>
+<td style="text-align:right"><strong>8.59 GB</strong></td>
+<td style="text-align:right">268.4 MB</td>
+<td style="text-align:right"><strong>~25–34 GB</strong></td>
+<td><strong>T4 (16GB) / A10 / 4090 (24GB) 直接 OOM</strong></td>
+</tr>
+<tr>
+<td style="text-align:right">32,768</td>
+<td style="text-align:right"><strong>34.36 GB</strong></td>
+<td style="text-align:right">536.9 MB</td>
+<td style="text-align:right"><strong>~100+ GB</strong></td>
+<td><strong>A100-40GB / A6000 (48GB) / A100-80GB 全部 OOM</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>可以看到，即使输入输出张量 $Q, K, V, O$ 在 $L=32768$ 时总共只占 <strong>0.54 GB</strong>，标准 SDPA 却因为必须把 $S$ 和 $P$ 写入 HBM 而消耗超过 <strong>100 GB</strong> 显存，且 HBM 总访存量达到 $\Theta(B H (L d + L^2))$！对于 Softmax 这一步，算术强度极低（每个元素仅几步标量指数/加法却反复读写 HBM），将整个注意力模块拖入深度 Memory-Bound。</p>
+<h3 id="62-flashattention-核心数学推导online-softmax-sram-分块">6.2 FlashAttention 核心数学推导：Online Softmax + SRAM 分块</h3>
+<p>FlashAttention 的核心思想是<strong>绝不将 $L \times L$ 的 $S$ 与 $P$ 写入片外 HBM</strong>，而是根据 SM 片上 SRAM 容量 $M$（如 A100 192 KB/SM、H100 256 KB/SM），将 $Q$ 按行切分为块大小 $B_r$，将 $K, V$ 按行切分为块大小 $B_c$（均满足 $B_r d, B_c d, B_r B_c \lesssim M$），在单个融合内核中于 SRAM 内完成局部 $S_{ij} = Q_i K_j^T / \sqrt{d}$、Softmax 归约与 $P_{ij} V_j$ 累加。</p>
+<p><strong>难点在于</strong>：Softmax 的分母 $\sum_{k=1}^{L} e^{S_{ik} - m_i}$ 依赖整行的全局最大值 $m_i$ 与全局指数和 $\ell_i$，而分块循环每次只见到一小块 $K_j, V_j$！</p>
+<p><strong>Online Softmax 精确递推推导</strong>：
+假设处理完前 $j-1$ 个 $K,V$ 分块后，我们在 SM 寄存器/SRAM 中维护了三个仅占 $O(B_r)$ 空间的统计量：</p>
+<ul>
+<li>当前行最大值 $m_i^{\text{old}}$；</li>
+<li>当前指数和 $\ell_i^{\text{old}} = \sum_{t \in \text{prev}} e^{S_{it} - m_i^{\text{old}}}$；</li>
+<li>当前已归一化的局部输出 $O_i^{\text{old}} = \frac{1}{\ell_i^{\text{old}}} \sum_{t \in \text{prev}} e^{S_{it} - m_i^{\text{old}}} V_t$。</li>
+</ul>
+<p>现在加载第 $j$ 块 $K_j, V_j$ 至 SRAM，计算当前块得分 $S_{ij} = \frac{Q_i K_j^T}{\sqrt{d}}$，并求局部最大值 $\tilde{m}_{ij} = \text{rowmax}(S_{ij})$、未归一化权重 $\tilde{P}_{ij} = \exp(S_{ij} - \tilde{m}_{ij})$ 与局部和 $\tilde{\ell}_{ij} = \text{rowsum}(\tilde{P}_{ij})$。</p>
+<p>为了在不重读历史 $S$ 的情况下合并新旧两块，更新全局最大值为：</p>
+<p>\[m_i^{\text{new}} = \max\!\left(m_i^{\text{old}},\; \tilde{m}_{ij}\right)\]</p>
+<p>利用指数恒等式 $e^{x - m^{\text{new}}} = e^{m^{\text{old}} - m^{\text{new}}} \cdot e^{x - m^{\text{old}}}$ 对新旧两项同时做<strong>重缩放（Rescaling）</strong>：</p>
+<p>\[\ell_i^{\text{new}} = e^{m_i^{\text{old}} - m_i^{\text{new}}} \ell_i^{\text{old}} + e^{\tilde{m}_{ij} - m_i^{\text{new}}} \tilde{\ell}_{ij}\]</p>
+<p>\[O_i^{\text{new}} = \text{diag}(\ell_i^{\text{new}})^{-1} \left( \text{diag}(\ell_i^{\text{old}}) \, e^{m_i^{\text{old}} - m_i^{\text{new}}} \, O_i^{\text{old}} + e^{\tilde{m}_{ij} - m_i^{\text{new}}} \, \tilde{P}_{ij} V_j \right)\]</p>
+<p>当遍历完所有 $T_c = \lceil L / B_c \rceil$ 个块后，$O_i$ 与标准全局 Softmax 注意力<strong>在数学上完全精确等价（Zero Approximation）</strong>，最终仅将 $O_i$ 写回 HBM 一次！（FlashAttention-2 进一步把外循环改为遍历 $Q_i$、内循环遍历 $K_j, V_j$，并将最后的 $\text{diag}(\ell_i)^{-1}$ 除法推迟到全部内循环结束后只执行一次，彻底消除 $O_i$ 的反复 HBM 读写并减少非矩阵乘指令。）</p>
+<h3 id="63-复杂度与-roofline-演进总结">6.3 复杂度与 Roofline 演进总结</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>标准 SDPA</th>
+<th>FlashAttention</th>
+<th>物理本质</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>额外显存复杂度</strong></td>
+<td>$O(B H L^2)$</td>
+<td><strong>$O(B H L)$</strong>（仅保存每行 logsumexp）</td>
+<td>彻底消除 $S, P$ 在 HBM 中的物化</td>
+</tr>
+<tr>
+<td><strong>HBM 访存复杂度</strong></td>
+<td>$\Theta(B H (L d + L^2))$</td>
+<td><strong>$\Theta\!\left(B H \dfrac{L^2 d^2}{M}\right)$</strong></td>
+<td>当 $M \gg d^2$ 时（如 A100 $M=192\text{ KB}$, $d=128$），访存量缩减 $5\times\text{–}9\times$</td>
+</tr>
+<tr>
+<td><strong>CUDA Kernel 数量</strong></td>
+<td>多个分离核（bmm + div + softmax + bmm 等）</td>
+<td><strong>1 个融合内核</strong></td>
+<td>零中间结果落盘 + 最小化 Launch 开销</td>
+</tr>
+<tr>
+<td><strong>随序列长度 $L$ 的加速比趋势</strong></td>
+<td>$L$ 越大，二次项 $L^2$ HBM 读写占比越接近 $100\%$</td>
+<td>始终将 $S_{ij}, P_{ij}$ 留在片上 SRAM，计算逼近 Tensor Core 峰值</td>
+<td>序列越长，SDPA 带宽墙越惨重，FlashAttention <strong>加速比单调扩大</strong>（典型 $2\times\text{–}6\times$）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="七完整参考实现闭式答卷与工程排坑清单">七、完整参考实现、闭式答卷与工程排坑清单</h2>
+<p>以下折叠块提供 <code>lab1.ipynb</code> 全部必做题与 Bonus 题的完整可运行参考代码、严格数值校验及高频排坑指南。建议先独立在 Notebook 中推导实现，再展开核对。</p>
+<details class="problem-details"><summary>完整参考实现：Part 1 &amp; Part 2（GEMM、延迟基准、MAC/I/O 与 Roofline）</summary><div class="details-body"><h4>Question 1.1：朴素三重循环 GEMM</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">gemm</span>(<span class="hljs-params">A, B</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    A: (N, K), B: (K, M) -&gt; C: (N, M) on A&#x27;s device and dtype.
+    Plain Python triple loop (no NumPy/SciPy/PyTorch matmul APIs).
+    &quot;&quot;&quot;</span>
+    N, K = A.shape
+    K2, M = B.shape
+    <span class="hljs-keyword">assert</span> K == K2, <span class="hljs-string">f&quot;Incompatible shapes: <span class="hljs-subst">{A.shape}</span> vs <span class="hljs-subst">{B.shape}</span>&quot;</span>
+
+    a_list = A.detach().cpu().tolist()
+    b_list = B.detach().cpu().tolist()
+    c_list = [[<span class="hljs-number">0.0</span>] * M <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(N)]
+
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(N):
+        ai = a_list[i]
+        ci = c_list[i]
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(K):
+            aik = ai[k]
+            bk = b_list[k]
+            <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(M):
+                ci[j] += aik * bk[j]
+
+    <span class="hljs-keyword">return</span> torch.tensor(c_list, device=A.device, dtype=A.dtype)
+</code></pre>
+<blockquote>
+<p>注：循环顺序写成 <code>i-k-j</code> 相比 <code>i-j-k</code> 在 Python 列表索引与 CPU 缓存局部性上更友好，结果完全一致。</p>
+</blockquote>
+<h4>Question 1.2：连续单次计时波动分析</h4>
+<pre><code class="hljs language-python">a = torch.randn(<span class="hljs-number">64</span>, <span class="hljs-number">64</span>, dtype=torch.float32, device=device)
+b = torch.randn(<span class="hljs-number">64</span>, <span class="hljs-number">64</span>, dtype=torch.float32, device=device)
+
+single_shot_ms = []
+<span class="hljs-keyword">for</span> run <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>):
+    start = torch.cuda.Event(enable_timing=<span class="hljs-literal">True</span>)
+    end = torch.cuda.Event(enable_timing=<span class="hljs-literal">True</span>)
+    start.record()
+    _ = gemm(a, b)
+    end.record()
+    torch.cuda.synchronize()
+    elapsed = start.elapsed_time(end)
+    single_shot_ms.append(elapsed)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Run <span class="hljs-subst">{run:2d}</span>: <span class="hljs-subst">{elapsed:<span class="hljs-number">.3</span>f}</span> ms&quot;</span>)
+</code></pre>
+<p><strong>参考分析要点</strong>：</p>
+<ol>
+<li>首次运行的耗时往往明显高于后续运行（包含 CUDA Context / Event / 显存分配器初始化与 CPU/GPU 频率冷启动开销）；</li>
+<li>即使后续各次运行，单次测量结果仍存在明显方差（受操作系统调度、Python GC、PCIe D2H/H2D 抖动及 GPU 动态调频影响）；</li>
+<li>因此严谨的 GPU 基准测试必须先执行 <code>warmup</code> + <code>torch.cuda.synchronize()</code>，再进行多次 <code>repeat</code> 取均值（或中位数/P50）。</li>
+</ol>
+<h4>Question 1.3：<code>gemm_mac</code></h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">gemm_mac</span>(<span class="hljs-params">x, y</span>):
+    N, K = x.shape
+    K2, M = y.shape
+    <span class="hljs-keyword">assert</span> K == K2
+    <span class="hljs-keyword">return</span> N * K * M
+</code></pre>
+<p><strong>公开测试核验</strong>：<code>512 * 512 * 512 = 134,217,728</code>；<code>512 * 256 * 512 = 67,108,864</code>（全部通过）。</p>
+<h4>Question 1.4：<code>gemm_io</code>（FP32，每元素 4 字节）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">gemm_io</span>(<span class="hljs-params">A, B</span>):
+    N, K = A.shape
+    K2, M = B.shape
+    <span class="hljs-keyword">assert</span> K == K2
+    bytes_per_elem = <span class="hljs-number">4</span>  <span class="hljs-comment"># fp32</span>
+    <span class="hljs-keyword">return</span> bytes_per_elem * (N * K + K * M + N * M)
+</code></pre>
+<p><strong>公开测试核验</strong>：</p>
+<ul>
+<li><code>(512,512)@(512,512)</code>: <code>4 * (262144 + 262144 + 262144) = 3,145,728</code> ✓</li>
+<li><code>(512,256)@(256,512)</code>: <code>4 * (131072 + 131072 + 262144) = 2,097,152</code> ✓</li>
+<li><code>(128,256)@(256,512)</code>: <code>4 * (32768 + 131072 + 65536) = 917,504</code> ✓</li>
+</ul>
+<h4>Question 2.1.1：GEMM Roofline 绘图</h4>
+<pre><code class="hljs language-python">Ns = [<span class="hljs-number">1024</span>, <span class="hljs-number">2048</span>, <span class="hljs-number">4096</span>, <span class="hljs-number">8192</span>]
+gpu_name = <span class="hljs-string">&quot;A6000&quot;</span>
+gpu_spec = GPU_SPECS[gpu_name]
+peak_flops = gpu_spec[<span class="hljs-string">&quot;fp32_tflops&quot;</span>]
+peak_bandwidth = gpu_spec[<span class="hljs-string">&quot;memory_bandwidth_tb_s&quot;</span>]
+
+ai_gemm = {}
+<span class="hljs-keyword">for</span> N <span class="hljs-keyword">in</span> Ns:
+    flops = <span class="hljs-number">2</span> * (N ** <span class="hljs-number">3</span>)
+    io_bytes = <span class="hljs-number">4</span> * (<span class="hljs-number">3</span> * (N ** <span class="hljs-number">2</span>))
+    ai_gemm[<span class="hljs-string">f&quot;GEMM_<span class="hljs-subst">{N}</span>&quot;</span>] = flops / io_bytes  <span class="hljs-comment"># = N / 6</span>
+
+plot_roofline(gpu_name, peak_flops, peak_bandwidth, operations=ai_gemm,
+              title=<span class="hljs-string">f&quot;GEMM Roofline (FP32) - <span class="hljs-subst">{gpu_name}</span>&quot;</span>)
+</code></pre>
+<h4>Question 2.1.2：A6000 FP32 下 GEMM 计算受限阈值</h4>
+<ul>
+<li>$\text{AI}(N) = \frac{2N^3}{4 \cdot 3N^2} = \frac{N}{6}\;\text{FLOPs/Byte}$</li>
+<li>$I_{\text{ridge}} = \frac{38.7\;\text{TFLOPS}}{0.768\;\text{TB/s}} = 50.390625\;\text{FLOPs/Byte}$</li>
+<li>令 $\frac{N}{6} \ge 50.390625 \implies N \ge 302.34 \implies \mathbf{N \ge 303}$。</li>
+</ul>
+<h4>Question 2.2：GEMV Roofline 绘图与分析</h4>
+<pre><code class="hljs language-python">ai_gemv = {}
+<span class="hljs-keyword">for</span> N <span class="hljs-keyword">in</span> Ns:
+    flops = <span class="hljs-number">2</span> * (N ** <span class="hljs-number">2</span>)
+    io_bytes = <span class="hljs-number">4</span> * (N ** <span class="hljs-number">2</span> + <span class="hljs-number">2</span> * N)
+    ai_gemv[<span class="hljs-string">f&quot;GEMV_<span class="hljs-subst">{N}</span>&quot;</span>] = flops / io_bytes  <span class="hljs-comment"># = N / (2 * (N + 2)) &lt; 0.5</span>
+
+plot_roofline(gpu_name, peak_flops, peak_bandwidth, operations=ai_gemv,
+              title=<span class="hljs-string">f&quot;GEMV Roofline (FP32) - <span class="hljs-subst">{gpu_name}</span>&quot;</span>)
+</code></pre>
+<p><strong>核心发现</strong>：四个尺寸的 GEMV 落点全部高度重叠在 $\text{AI} \approx 0.5\;\text{FLOPs/Byte}$ 处，远在拐点（50.39）左侧，属于极端 Memory-Bound；增大矩阵维度 $N$ 无法改善 GEMV 的算术强度与硬件计算利用率。</p>
+</div></details>
+<details class="problem-details"><summary>完整参考实现：Part 3（SDPA、Gemma3Attention 全模块 MAC/I/O 与 Prefill/Decode Roofline）</summary><div class="details-body"><h4>Question 3.1：<code>scaled_dot_product_attention</code> 与 <code>calc_attn_mac</code></h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> math
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">scaled_dot_product_attention</span>(<span class="hljs-params">q, k, v, attn_mask=<span class="hljs-literal">None</span></span>):
+    <span class="hljs-comment"># q: (B, H, L_q, D_h), k/v: (B, H, L_kv, D_h)</span>
+    d_h = q.shape[-<span class="hljs-number">1</span>]
+    scores = torch.matmul(q, k.transpose(-<span class="hljs-number">2</span>, -<span class="hljs-number">1</span>)) / math.sqrt(d_h)
+    <span class="hljs-keyword">if</span> attn_mask <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>:
+        <span class="hljs-keyword">if</span> attn_mask.dtype == torch.<span class="hljs-built_in">bool</span>:
+            scores = scores.masked_fill(~attn_mask, <span class="hljs-built_in">float</span>(<span class="hljs-string">&quot;-inf&quot;</span>))
+        <span class="hljs-keyword">else</span>:
+            scores = scores + attn_mask
+    attn_weights = torch.softmax(scores, dim=-<span class="hljs-number">1</span>)
+    <span class="hljs-keyword">return</span> torch.matmul(attn_weights, v)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">calc_attn_mac</span>(<span class="hljs-params">B, H, L_q, L_kv, D_h</span>):
+    qk = B * H * L_q * L_kv * D_h
+    softmax = <span class="hljs-number">0</span>
+    attn_v = B * H * L_q * L_kv * D_h
+    <span class="hljs-keyword">return</span> qk + softmax + attn_v
+</code></pre>
+<p><strong>公开测试核验</strong>：<code>1 * 4 * 173 * 256 * 128 * 2 = 45,350,912</code> ✓。</p>
+<h4>Bonus 3.1：完整 <code>Gemma3Attention</code> 模块 MAC（支持 GQA）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">calc_attn_module_mac</span>(<span class="hljs-params">batch_size, query_len, kv_len, gemma_config</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Assumptions:
+    - With KV cache (standard prefill S_q=S_kv, or decode S_q=1, S_kv=past+1):
+      q_proj, k_proj, v_proj, o_proj all project the `query_len` incoming tokens.
+    - Non-MAC elementwise ops (q_norm, k_norm, RoPE, softmax) contribute 0 MACs.
+    &quot;&quot;&quot;</span>
+    B = batch_size
+    S_q = query_len
+    S_kv = kv_len
+    H = gemma_config.hidden_size
+    n_h = gemma_config.num_attention_heads
+    n_kv = gemma_config.num_key_value_heads
+    d = gemma_config.head_dim
+
+    q_proj = B * S_q * H * (n_h * d)
+    k_proj = B * S_q * H * (n_kv * d)
+    v_proj = B * S_q * H * (n_kv * d)
+    sdpa = calc_attn_mac(B, n_h, S_q, S_kv, d)  <span class="hljs-comment"># 2 * B * n_h * S_q * S_kv * d</span>
+    o_proj = B * S_q * (n_h * d) * H
+    <span class="hljs-keyword">return</span> q_proj + k_proj + v_proj + sdpa + o_proj
+</code></pre>
+<blockquote>
+<p>注：若考虑无 KV Cache 的 Decode（即 <code>use_kv_cache=False</code>），<code>k_proj</code> 与 <code>v_proj</code> 需对全部 $S_{kv}$ 个 Token 重算，相应项中的 <code>S_q</code> 替换为 <code>S_kv</code>，注释中写明假设即可获满分。</p>
+</blockquote>
+<h4>Question 3.2：标准 SDPA 的 I/O（FP32）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">calc_attn_io</span>(<span class="hljs-params">B, H, L_q, L_kv, D_h</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Assumptions (following notebook hint):
+    - All tensors in fp32 (4 bytes/elem).
+    - q @ k.T: read Q (B,H,L_q,D_h), read K (B,H,L_kv,D_h), write S (B,H,L_q,L_kv).
+    - softmax (incl. scaling): 5 * (B * H * L_q * L_kv) * 4 bytes per hint.
+    - attn @ v: read P (B,H,L_q,L_kv), read V (B,H,L_kv,D_h), write O (B,H,L_q,D_h).
+    &quot;&quot;&quot;</span>
+    bytes_per_elem = <span class="hljs-number">4</span>
+    qk_io = (B * H * L_q * D_h + B * H * L_kv * D_h + B * H * L_q * L_kv) * bytes_per_elem
+    softmax_io = <span class="hljs-number">5</span> * (B * H * L_q * L_kv) * bytes_per_elem
+    attn_v_io = (B * H * L_q * L_kv + B * H * L_kv * D_h + B * H * L_q * D_h) * bytes_per_elem
+    <span class="hljs-keyword">return</span> qk_io + softmax_io + attn_v_io
+</code></pre>
+<blockquote>
+<p>化简公式：$\text{I/O}_{\text{SDPA}} = 4 \cdot B H (2 L_q D_h + 2 L_{kv} D_h + 7 L_q L_{kv})$ 字节（若将 <code>/ sqrt(d)</code> 额外计作一次未融合读写，则多 $+2 B H L_q L_{kv} \cdot 4$，注明即可）。</p>
+</blockquote>
+<h4>Bonus 3.2：完整 <code>Gemma3Attention</code> Prefill 阶段 I/O（BF16，忽略权重加载）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">calc_attn_module_io</span>(<span class="hljs-params">batch_size, query_len, kv_len, gemma_config</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Prefill stage (S_q = S_kv), bfloat16 (2 bytes/elem), excluding model weight loads.
+    &quot;&quot;&quot;</span>
+    B = batch_size
+    S_q = query_len
+    S_kv = kv_len
+    H = gemma_config.hidden_size
+    n_h = gemma_config.num_attention_heads
+    n_kv = gemma_config.num_key_value_heads
+    d = gemma_config.head_dim
+    b = <span class="hljs-number">2</span>  <span class="hljs-comment"># bf16</span>
+
+    <span class="hljs-comment"># Linear projections (activation read + output write, weights excluded)</span>
+    q_proj_io = (B * S_q * H + B * S_q * n_h * d) * b
+    k_proj_io = (B * S_kv * H + B * S_kv * n_kv * d) * b
+    v_proj_io = (B * S_kv * H + B * S_kv * n_kv * d) * b
+    o_proj_io = (B * S_q * n_h * d + B * S_q * H) * b
+
+    <span class="hljs-comment"># Q/K RMSNorm (read + write)</span>
+    q_norm_io = <span class="hljs-number">2</span> * (B * S_q * n_h * d) * b
+    k_norm_io = <span class="hljs-number">2</span> * (B * S_kv * n_kv * d) * b
+
+    <span class="hljs-comment"># RoPE: read Q, K, cos, sin + write rotated Q, K</span>
+    rope_io = (<span class="hljs-number">2</span> * B * S_q * n_h * d + <span class="hljs-number">2</span> * B * S_kv * n_kv * d + <span class="hljs-number">2</span> * B * S_q * d) * b
+
+    <span class="hljs-comment"># SDPA in bf16 (standard materialized SDPA, K/V expanded to n_h heads)</span>
+    qk_io = (B * n_h * S_q * d + B * n_h * S_kv * d + B * n_h * S_q * S_kv) * b
+    softmax_io = <span class="hljs-number">5</span> * (B * n_h * S_q * S_kv) * b
+    attn_v_io = (B * n_h * S_q * S_kv + B * n_h * S_kv * d + B * n_h * S_q * d) * b
+
+    <span class="hljs-keyword">return</span> q_proj_io + k_proj_io + v_proj_io + q_norm_io + k_norm_io + rope_io + qk_io + softmax_io + attn_v_io + o_proj_io
+</code></pre>
+<h4>Question 3.4.2 &amp; 3.4.3：扫 Batch Size $B$ 与扫 Prefill 长度 $L_q$ 代码</h4>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Question 3.4.2: Vary Batch Size B in Decode (L_q = 1)</span>
+Bs = [<span class="hljs-number">1</span>, <span class="hljs-number">4</span>, <span class="hljs-number">16</span>, <span class="hljs-number">64</span>]
+D, I = GEMMA3_270M_CONFIG.hidden_size, GEMMA3_270M_CONFIG.intermediate_size
+ai_decode_bs = {
+    <span class="hljs-string">f&quot;decode_B=<span class="hljs-subst">{B}</span>&quot;</span>: calc_mlp_flops(B, <span class="hljs-number">1</span>, D, I) / calc_mlp_io(B, <span class="hljs-number">1</span>, D, I)
+    <span class="hljs-keyword">for</span> B <span class="hljs-keyword">in</span> Bs
+}
+plot_roofline(gpu_name, gpu_spec[<span class="hljs-string">&quot;bf16_tflops&quot;</span>] <span class="hljs-keyword">or</span> gpu_spec[<span class="hljs-string">&quot;fp16_tflops&quot;</span>],
+              peak_bandwidth, operations=ai_decode_bs,
+              title=<span class="hljs-string">f&quot;MLP Decode Roofline vs Batch Size - <span class="hljs-subst">{gpu_name}</span>&quot;</span>)
+
+<span class="hljs-comment"># Question 3.4.3: Vary Prefill Length L_q (B = 32)</span>
+B = <span class="hljs-number">32</span>
+Ls = [<span class="hljs-number">64</span>, <span class="hljs-number">256</span>, <span class="hljs-number">1024</span>, <span class="hljs-number">4096</span>]
+ai_prefill_ls = {
+    <span class="hljs-string">f&quot;prefill_L=<span class="hljs-subst">{L}</span>&quot;</span>: calc_mlp_flops(B, L, D, I) / calc_mlp_io(B, L, D, I)
+    <span class="hljs-keyword">for</span> L <span class="hljs-keyword">in</span> Ls
+}
+plot_roofline(gpu_name, gpu_spec[<span class="hljs-string">&quot;bf16_tflops&quot;</span>] <span class="hljs-keyword">or</span> gpu_spec[<span class="hljs-string">&quot;fp16_tflops&quot;</span>],
+              peak_bandwidth, operations=ai_prefill_ls,
+              title=<span class="hljs-string">f&quot;MLP Prefill Roofline vs Seq Length - <span class="hljs-subst">{gpu_name}</span>&quot;</span>)
+</code></pre>
+</div></details>
+<details class="problem-details"><summary>完整参考实现：Part 4 &amp; Part 5（GeLU 融合、Profiler、CUDA Graphs 与 FlashAttention 剖析）</summary><div class="details-body"><h4>Question 4.3.1 &amp; 4.3.2：手写 Tanh 近似 GeLU 与延迟基准测试</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> math
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">gelu_tanh_python</span>(<span class="hljs-params"><span class="hljs-built_in">input</span></span>):
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0.5</span> * <span class="hljs-built_in">input</span> * (
+        <span class="hljs-number">1.0</span> + torch.tanh(math.sqrt(<span class="hljs-number">2.0</span> / math.pi) * (<span class="hljs-built_in">input</span> + <span class="hljs-number">0.044715</span> * torch.<span class="hljs-built_in">pow</span>(<span class="hljs-built_in">input</span>, <span class="hljs-number">3.0</span>)))
+    )
+
+x = torch.randn(<span class="hljs-number">1000000</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+python_gelu_latency = benchmark_latency(gelu_tanh_python, x)
+pytorch_gelu_latency = benchmark_latency(
+    <span class="hljs-keyword">lambda</span> t: torch.nn.functional.gelu(t, approximate=<span class="hljs-string">&quot;tanh&quot;</span>), x
+)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Python GeLU latency:  <span class="hljs-subst">{python_gelu_latency:<span class="hljs-number">.6</span>f}</span> ms&quot;</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;PyTorch GeLU latency: <span class="hljs-subst">{pytorch_gelu_latency:<span class="hljs-number">.6</span>f}</span> ms&quot;</span>)
+</code></pre>
+<h4>Question 4.3.3 &amp; 4.3.4：PyTorch Profiler 对比解释</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">with</span> profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], schedule=default_schedule) <span class="hljs-keyword">as</span> prof_py:
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>):
+        _ = gelu_tanh_python(x)
+        prof_py.step()
+    torch.cuda.synchronize()
+
+<span class="hljs-keyword">with</span> profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], schedule=default_schedule) <span class="hljs-keyword">as</span> prof_pt:
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>):
+        _ = torch.nn.functional.gelu(x, approximate=<span class="hljs-string">&quot;tanh&quot;</span>)
+        prof_pt.step()
+    torch.cuda.synchronize()
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=== Python Unfused GeLU ===&quot;</span>)
+<span class="hljs-built_in">print</span>(prof_py.key_averages().table(sort_by=<span class="hljs-string">&quot;cuda_time_total&quot;</span>, row_limit=<span class="hljs-number">15</span>))
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Kernel counts:&quot;</span>, count_cuda_kernels(prof_py))
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=== PyTorch Fused GeLU ===&quot;</span>)
+<span class="hljs-built_in">print</span>(prof_pt.key_averages().table(sort_by=<span class="hljs-string">&quot;cuda_time_total&quot;</span>, row_limit=<span class="hljs-number">15</span>))
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Kernel counts:&quot;</span>, count_cuda_kernels(prof_pt))
+</code></pre>
+<p><strong>核心结论</strong>：</p>
+<ul>
+<li><code>gelu_tanh_python</code> 每次前向发射 ~8 个独立的逐元素 CUDA 内核（<code>pow</code>, <code>mul</code>, <code>add</code>, <code>mul</code>, <code>tanh</code>, <code>add</code>, <code>mul</code>, <code>mul</code>），每次都将 $10^6 \times 4\;\text{B} = 4\;\text{MB}$ 中间结果写回 HBM 再重新读取，同时累积 8 倍 CPU 内核发射开销；</li>
+<li><code>F.gelu(..., approximate=&quot;tanh&quot;)</code> 仅发射 <strong>1 个融合 CUDA 内核</strong>（如 <code>GeluKernelImpl</code>），每元素仅从 HBM 读 1 次、在 SM 寄存器内完成全部运算并写回 HBM 1 次，延迟通常快 <strong>$4\times\text{–}8\times$</strong>。</li>
+</ul>
+<h4>Question 4.4.1 &amp; Bonus 4.4.2：编译后的 MLP 与 CUDA Graphs 剖析</h4>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Question 4.4.1: max-autotune-no-cudagraphs</span>
+batch_size, seq_len = <span class="hljs-number">4</span>, <span class="hljs-number">1024</span>
+hidden_size = GEMMA3_270M_CONFIG.hidden_size
+x = torch.randn(batch_size, seq_len, hidden_size, device=device, dtype=half_dtype)
+
+<span class="hljs-keyword">with</span> profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], schedule=default_schedule) <span class="hljs-keyword">as</span> prof_c:
+    <span class="hljs-keyword">with</span> torch.no_grad():
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>):
+            _ = compiled_mlp(x)
+            prof_c.step()
+    torch.cuda.synchronize()
+
+<span class="hljs-built_in">print</span>(prof_c.key_averages().table(sort_by=<span class="hljs-string">&quot;cuda_time_total&quot;</span>, row_limit=<span class="hljs-number">20</span>))
+prof_c.export_chrome_trace(<span class="hljs-string">&quot;mlp_compiled_no_cg.json&quot;</span>)
+
+<span class="hljs-comment"># Bonus 4.4.2: max-autotune (with CUDA Graphs)</span>
+mlp_cg = torch.<span class="hljs-built_in">compile</span>(
+    Gemma3MLP(GEMMA3_270M_CONFIG).to(device=device, dtype=half_dtype),
+    mode=<span class="hljs-string">&quot;max-autotune&quot;</span>
+)
+<span class="hljs-keyword">with</span> torch.no_grad():
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">3</span>):
+        _ = mlp_cg(x)  <span class="hljs-comment"># 触发编译与 Graph 捕获</span>
+torch.cuda.synchronize()
+
+<span class="hljs-keyword">with</span> profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], schedule=default_schedule) <span class="hljs-keyword">as</span> prof_cg:
+    <span class="hljs-keyword">with</span> torch.no_grad():
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>):
+            _ = mlp_cg(x)
+            prof_cg.step()
+    torch.cuda.synchronize()
+
+<span class="hljs-built_in">print</span>(prof_cg.key_averages().table(sort_by=<span class="hljs-string">&quot;cuda_time_total&quot;</span>, row_limit=<span class="hljs-number">20</span>))
+prof_cg.export_chrome_trace(<span class="hljs-string">&quot;mlp_compiled_cudagraphs.json&quot;</span>)
+</code></pre>
+<p><strong>对比变化要点</strong>：</p>
+<ol>
+<li><code>max-autotune-no-cudagraphs</code> 将 <code>GELUTanh</code> 与门控乘法 <code>* up_x</code> 融合成单个 <strong>Triton Pointwise Kernel</strong>（大幅削减内核总数与中间激活 HBM 流量），并在 SM 数充足的 GPU（如 A100/A6000/H100）上对 3 个线性层 GEMM 进行模板自动调优；</li>
+<li>进一步开启 CUDA Graphs（<code>max-autotune</code>）后，Perfetto 时间线中 CPU 侧的多次 <code>cudaLaunchKernel</code> 合并为单个 <strong><code>cudaGraphLaunch</code></strong>，GPU 侧各核之间几乎零间隙连续执行。</li>
+</ol>
+<h4>Bonus 4.2：完整 <code>Gemma3DecoderLayer</code> Decode 阶段剖析</h4>
+<pre><code class="hljs language-python">B, L = <span class="hljs-number">8</span>, <span class="hljs-number">1024</span>
+cfg = GEMMA3_270M_CONFIG
+dec_layer = Gemma3DecoderLayer(cfg, layer_idx=<span class="hljs-number">5</span>).to(device=<span class="hljs-string">&quot;cuda&quot;</span>, dtype=half_dtype)
+rope = Gemma3RotaryEmbedding(cfg, layer_type=<span class="hljs-string">&quot;full_attention&quot;</span>)
+
+<span class="hljs-comment"># 先执行一次 Prefill 填充 KV Cache</span>
+p_in, p_pos = create_prefill_inputs(B, L, cfg.hidden_size, half_dtype, <span class="hljs-string">&quot;cuda&quot;</span>)
+p_emb = get_position_embeddings(p_in, p_pos, rope, <span class="hljs-string">&quot;full_attention&quot;</span>)
+kv_cache = initialize_kv_cache(cfg, max_cache_len=L + <span class="hljs-number">32</span>)
+_ = prefill_forward(dec_layer, p_in, p_pos, p_emb, kv_cache)
+
+<span class="hljs-comment"># 构造 Decode 单步输入并剖析</span>
+d_in, d_pos, d_cpos = create_decode_inputs_with_cache(B, L, cfg.hidden_size, half_dtype, <span class="hljs-string">&quot;cuda&quot;</span>)
+d_emb = get_position_embeddings(d_in, d_pos, rope, <span class="hljs-string">&quot;full_attention&quot;</span>)
+
+<span class="hljs-keyword">with</span> profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], schedule=default_schedule) <span class="hljs-keyword">as</span> prof_dec:
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>):
+        _ = decode_forward(dec_layer, d_in, d_pos, d_emb, <span class="hljs-literal">True</span>, kv_cache, d_cpos, <span class="hljs-literal">None</span>)
+        prof_dec.step()
+    torch.cuda.synchronize()
+
+<span class="hljs-built_in">print</span>(prof_dec.key_averages().table(sort_by=<span class="hljs-string">&quot;cuda_time_total&quot;</span>, row_limit=<span class="hljs-number">25</span>))
+prof_dec.export_chrome_trace(<span class="hljs-string">&quot;decoder_decode_trace.json&quot;</span>)
+</code></pre>
+<h4>Bonus 5.1 &amp; 5.2：Flash Attention 满分分析要点</h4>
+<ul>
+<li><strong>Bonus 5.1</strong>：
+<ol>
+<li><strong>显存复杂度</strong>：$O(B \cdot H \cdot L^2)$（按序列长度 $L$ 呈二次方增长）；</li>
+<li><strong>OOM 临界长度</strong>：在 $B=1, H=16, D_h=128$, FP16 下，16 GB T4 / 24 GB L4·A10 通常在 $L=16384$ 触发 OOM；40 GB A100 / 48 GB A6000 在 $L=32768$ 触发 OOM（单张 $S$ 矩阵已达 $34.36\;\text{GB}$，加上 $P$ 与 Softmax 临时缓冲远超显存上限）；</li>
+<li><strong>主要显存开销与受限场景</strong>：主要开销来自在 HBM 中显式物化完整 $L \times L$ 注意力分数矩阵 $S$ 与归一化概率矩阵 $P$；在<strong>长上下文 LLM 推理（Long-Context Prefill、百万字文档问答/代码库理解）与长序列预训练</strong>中成为致命显存墙。</li>
+</ol>
+</li>
+<li><strong>Bonus 5.2</strong>：
+<ol>
+<li><strong>为何标准 SDPA 访存受限</strong>：尽管两次矩阵乘（$QK^T$ 与 $PV$）计算密度较高，但中间步骤（Scaling、Mask、Softmax）为低算术强度的逐元素/归约操作，且每步都将 $O(L^2)$ 矩阵反复读写 HBM，总访存量 $\Theta(L^2)$ 远超计算隐藏能力；</li>
+<li><strong>FlashAttention 如何转向计算受限</strong>：通过 <strong>Tiling + Online Softmax + Kernel Fusion</strong>，将 $Q, K, V$ 切块驻留于高带宽片上 SRAM，在单核内完成打分、在线 Softmax 重缩放与 $V$ 累加，彻底消除 $S, P$ 的 HBM 读写，HBM 流量降至 $\Theta(L^2 d^2 / M)$，大幅抬升算术强度并减少内核发射次数；</li>
+<li><strong>为何加速比随 $L$ 增大而提高</strong>：标准 SDPA 的 HBM 读写按 $O(L^2)$ 膨胀并迅速主导端到端延迟，且超大规模中间张量完全溢出 L2 Cache；而 FlashAttention 将中间张量永远限制在固定大小的 SRAM 块内，其 Tensor Core 计算效率随 $L$ 增大反而更易跑满，因此两者耗时比值随 $L$ 持续扩大。</li>
+</ol>
+</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>工程排坑清单（Common Lab 1 Bugs &amp; Hardware Traps）</summary><div class="details-body"><ol>
+<li><strong>漏写 <code>torch.cuda.synchronize()</code> 导致假延迟</strong>：只调用 <code>start.record(); fn(); end.record()</code> 却不同步，直接调用 <code>start.elapsed_time(end)</code> 会抛出 <code>RuntimeError: Event not recorded/completed</code>，或用 Python <code>time.perf_counter()</code> 测出微秒级虚假延迟。</li>
+<li><strong>混淆 MAC 与 FLOPs（差 2 倍）或 FP32 与 BF16 字节数（差 2 倍）</strong>：
+<ul>
+<li>Part 1/2 和 Q3.2 默认使用 <strong>FP32（4 字节）</strong>，而 Part 3 的 MLP 示例与 Bonus 3.2 使用 <strong>BF16/FP16（2 字节）</strong>；</li>
+<li>计算算术强度 $\text{AI}$ 时分子必须是 <strong>FLOPs（$= 2 \times \text{MAC}$）</strong>，而非 MAC！</li>
+</ul>
+</li>
+<li><strong>Bonus 3.1 / 3.2 忽略 GQA 与 <code>head_dim * n_h != hidden_size</code></strong>：<code>GEMMA3_270M_CONFIG</code> 中 <code>H=640</code>, <code>n_h=4</code>, <code>n_kv=1</code>, <code>d=256</code>，<code>n_h * d = 1024 != 640</code>。切勿直接把投影权重维度写成 $H^2$。</li>
+<li><strong>CUDA Graphs 剖析漏掉 <code>with torch.no_grad():</code></strong>：默认启用梯度计算时，<code>torch.compile(..., mode=&quot;max-autotune&quot;)</code> 的 CUDA Graph 回放会被挂起的反向传播阻止，导致 Perfetto 时间线里看不到 <code>cudaGraphLaunch</code>。</li>
+<li><strong><code>flash_attn_func</code> 与 <code>F.scaled_dot_product_attention</code> 张量排布相反</strong>：
+<ul>
+<li>PyTorch SDPA 期望 <strong><code>(B, H, L, D)</code></strong>；</li>
+<li><code>flash_attn_func</code> 期望 <strong><code>(B, L, H, D)</code></strong>，且转置后必须调用 <code>.contiguous()</code>！否则触发非法步幅报错或静默算错维度。</li>
+</ul>
+</li>
+<li><strong>Colab T4 硬件代际限制（SM 7.5 Turing）</strong>：
+<ul>
+<li>T4 <strong>不支持原生 BF16 Tensor Core</strong>（<code>GPU_SPECS[&quot;T4&quot;][&quot;bf16_tflops&quot;] = None</code>），代码需回退至 <code>torch.float16</code>（Notebook 开头的 <code>half_dtype</code> 已自动处理）；</li>
+<li><code>flash-attn</code>（FlashAttention-2）要求 Ampere 及以上架构（Compute Capability $\ge 8.0$，如 A100/A6000/L4/H100），无法在 T4 上运行；</li>
+<li>T4 仅 40 个 SM，<code>torch.compile(..., mode=&quot;max-autotune&quot;)</code> 会打印 <code>Not enough SMs to use max_autotune_gemm mode</code> 并跳过 GEMM 调优，这是正常现象，元素级 Triton 融合仍会生效。</li>
+</ul>
+</li>
+<li><strong><code>transformers</code> 版本不匹配导致导入失败</strong>：务必按 README 固定 <code>transformers==4.57.6</code>，避免新版移除了 <code>utils/config.py</code> 依赖的内部字段或缓存 API。</li>
+<li><strong>Perfetto 剖析 <code>flash_attn_func</code> 不稳定</strong>：如 Notebook Cell 101 注释所述，直接用 PyTorch Profiler 包装第三方 C++ 扩展 <code>flash_attn_func</code> 可能出现统计异常，统计内核数时应通过 PyTorch 原生集成的 <code>torch.nn.functional.scaled_dot_product_attention</code>（在 BF16/FP16 下自动路由至 FlashAttention 后端）进行 Profiler 采集。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec20/"><span class="pager-dir">← 上一节 (Lec 20)</span><span class="pager-title">L20 分布式训练（下）</span></a>
+        <div></div>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一系统栈定位与-gpu-硬件微架构蓝图">一、系统栈定位与 GPU 硬件微架构蓝图</a></li><li class="toc-h3"><a href="#lab-1-五大模块与硬件瓶颈映射">Lab 1 五大模块与硬件瓶颈映射</a></li><li class="toc-h3"><a href="#utilsconfigpy-全系列-gpu-硬件参数与-roofline-拐点速查表">utils/config.py 全系列 GPU 硬件参数与 Roofline 拐点速查表</a></li><li class="toc-h2"><a href="#二part-1-硬件深度解析cuda-异步计时gemm-复杂度与分块原理">二、Part 1 硬件深度解析：CUDA 异步计时、GEMM 复杂度与分块原理</a></li><li class="toc-h3"><a href="#21-为什么-timetime-不能直接测-gpu-算子">2.1 为什么 time.time() 不能直接测 GPU 算子？</a></li><li class="toc-h3"><a href="#22-gemm-理论计算量macflops与理想-io-推导">2.2 GEMM 理论计算量（MAC/FLOPs）与理想 I/O 推导</a></li><li class="toc-h3"><a href="#23-为什么朴素三重循环比-torchmatmul-慢-104timestext106times">2.3 为什么朴素三重循环比 torch.matmul 慢 $10^4\times\text{–}10^6\times$？</a></li><li class="toc-h2"><a href="#三part-2-硬件深度推导roofline-模型拐点与-gemm-vs-gemv">三、Part 2 硬件深度推导：Roofline 模型、拐点与 GEMM vs GEMV</a></li><li class="toc-h3"><a href="#31-roofline-性能上界方程">3.1 Roofline 性能上界方程</a></li><li class="toc-h3"><a href="#32-question-212-严格闭式推导方阵-gemm-的计算受限临界维度-n">3.2 Question 2.1.2 严格闭式推导：方阵 GEMM 的计算受限临界维度 $N$</a></li><li class="toc-h3"><a href="#33-question-22-严格证明为什么-gemv-永远无法进入计算受限区">3.3 Question 2.2 严格证明：为什么 GEMV 永远无法进入计算受限区？</a></li><li class="toc-h2"><a href="#四part-3-实战剖析gemma-3-解码器层prefill-vs-decode-与源码细节">四、Part 3 实战剖析：Gemma-3 解码器层、Prefill vs Decode 与源码细节</a></li><li class="toc-h3"><a href="#41-gemma3decoderlayer-架构流与超参数特征">4.1 Gemma3DecoderLayer 架构流与超参数特征</a></li><li class="toc-h3"><a href="#42-mlp-算术强度闭式分析prefill-vs-decodeq341q343-核心揭秘">4.2 MLP 算术强度闭式分析：Prefill vs Decode（Q3.4.1–Q3.4.3 核心揭秘）</a></li><li class="toc-h3"><a href="#43-交互探索decode-阶段-kv-cache-显存与-hbm-带宽地板">4.3 交互探索：Decode 阶段 KV Cache 显存与 HBM 带宽地板</a></li><li class="toc-h3"><a href="#44-utils-官方源码工程细节剖析">4.4 utils/ 官方源码工程细节剖析</a></li><li class="toc-h2"><a href="#五part-4-硬件级剖析pytorch-profiler算子融合torchcompile-与-cuda-graphs">五、Part 4 硬件级剖析：PyTorch Profiler、算子融合、torch.compile 与 CUDA Graphs</a></li><li class="toc-h3"><a href="#51-从硬件访存本质看算子融合kernel-fusion以-gelu-为例">5.1 从硬件访存本质看算子融合（Kernel Fusion）：以 GeLU 为例</a></li><li class="toc-h3"><a href="#52-torchcompiletorchinductor-triton与-cuda-graphs-发射流水线对比">5.2 torch.compile（TorchInductor + Triton）与 CUDA Graphs 发射流水线对比</a></li><li class="toc-h2"><a href="#六part-5-硬件级算法突破flashattentionio-aware-tiling-online-softmax">六、Part 5 硬件级算法突破：FlashAttention（IO-Aware Tiling + Online Softmax）</a></li><li class="toc-h3"><a href="#61-标准-sdpa-的-ol2-显存墙与-hbm-流量账单">6.1 标准 SDPA 的 $O(L^2)$ 显存墙与 HBM 流量账单</a></li><li class="toc-h3"><a href="#62-flashattention-核心数学推导online-softmax-sram-分块">6.2 FlashAttention 核心数学推导：Online Softmax + SRAM 分块</a></li><li class="toc-h3"><a href="#63-复杂度与-roofline-演进总结">6.3 复杂度与 Roofline 演进总结</a></li><li class="toc-h2"><a href="#七完整参考实现闭式答卷与工程排坑清单">七、完整参考实现、闭式答卷与工程排坑清单</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

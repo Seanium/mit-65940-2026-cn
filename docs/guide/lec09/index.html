@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 09：知识蒸馏（KD）与紧凑高效神经网络设计 · 交互精学版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="Logit 软标签温度缩放、特征层/注意力蒸馏、MobileNet 与深度可分离卷积" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec09/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link active" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 09 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 09：知识蒸馏（KD）与紧凑高效神经网络设计</h1>
+        <p class="chapter-subtitle">Logit 软标签温度缩放、特征层/注意力蒸馏、MobileNet 与深度可分离卷积</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec09/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在 MIT 6.5940 模块 I 的高效模型全栈路线图中，前六讲分别从<strong>去除冗余连接（剪枝 L03–L04）</strong>、<strong>压缩数值精度（量化 L05–L06）</strong>与<strong>自动化拓扑设计（NAS L07–L08）</strong>三条路线压低模型的计算与存储成本。然而，当我们真正把网络压缩到 <strong>MobileNetV2-Tiny（23.5M MACs）</strong> 或面向 <strong>256 KB SRAM 微控制器（MCU）</strong> 的极致体量时，会出现一个棘手的训练瓶颈：<strong>模型结构已经足够小，但它在大规模数据集上严重欠拟合（Underfitting），常规训练与正则化反而越训越差</strong>。</p>
+<p>本精学指南围绕第 9 讲的两大工程核心展开深度剖析：（1）<strong>知识蒸馏（Knowledge Distillation）与网络增强（NetAug）</strong>——从 $T^2$ 梯度缩放的严格微积分证明、各类中间层特征/注意力/关系蒸馏的统一数学框架，一直延伸至检测、分割、GAN 与 LLM（Minitron）的大规模系统实践；（2）<strong>紧凑高效网络基本构建模块（MobileNetV1/V2、ShuffleNet、SqueezeNet）</strong>——逐层推导其 MACs、参数量、访存代价（Memory Access Cost）与峰值激活内存（Peak Activation SRAM），为下一讲 <strong>MCUNet（L10）</strong> 的微控制器内存调度打下坚实基础。</p>
+<div class="callout"><p><strong>本讲在全栈系统中的核心定位</strong></p>
+<ul>
+<li><strong>解决什么瓶颈</strong>：大模型（如 ResNet50 4.1G MACs、NVIDIA B300 75 TFLOPS / 288 GB）受限于<strong>过拟合与推理成本</strong>；微小端侧模型（MFLOPs 算力 / 256 KB SRAM）受限于<strong>容量不足导致的欠拟合</strong>与<strong>中间激活峰值内存墙</strong>。</li>
+<li><strong>两类零推理开销（Zero Inference Overhead）的训练赋能工具</strong>：
+<ol>
+<li><strong>知识蒸馏（KD）</strong>：在训练期引入教师网络的软目标、中间表征、注意力或关系结构作为监督，推理期仅部署学生网络；</li>
+<li><strong>网络增强（NetAug）</strong>：反 Dropout 之道而行之，在训练期将微小模型嵌入动态放大的超网中获取辅助梯度，推理期完全丢弃增强通道。</li>
+</ol>
+</li>
+</ul>
+</div>
+<hr>
+<h2 id="一知识蒸馏核心数学温度缩放-kl-梯度与-t2-补偿严格证明">一、知识蒸馏核心数学：温度缩放 KL 梯度与 $T^2$ 补偿严格证明</h2>
+<p>原版讲义（Slides 6–10）用猫/狗二分类直觉展示了温度参数 $T$ 平滑概率分布的现象，但在真实代码实现中，若不理解温度对反向传播梯度的二阶缩放效应，直接调大 $T$ 会导致蒸馏信号几乎完全消失。下面给出完整的微积分推导。</p>
+<h3 id="11-温度缩放-softmax-与-kl-蒸馏损失">1.1 温度缩放 Softmax 与 KL 蒸馏损失</h3>
+<p>设类别总数为 $C$，对于单个输入样本，学生网络输出的未归一化 logits 为 $\mathbf{z} = (z_1, \dots, z_C)$，固定教师网络输出的 logits 为 $\mathbf{v} = (v_1, \dots, v_C)$。定义温度为 $T > 0$ 的软概率分布：</p>
+<p>\[p_s^{(T)}(i) = \frac{\exp(z_i / T)}{\sum_{j=1}^C \exp(z_j / T)}, \qquad p_t^{(T)}(i) = \frac{\exp(v_i / T)}{\sum_{j=1}^C \exp(v_j / T)}\]</p>
+<p>教师分布 $p_t^{(T)}$ 与学生分布 $p_s^{(T)}$ 之间的前向 KL 散度（Forward KL Divergence）定义为：</p>
+<p>\[\mathcal{L}_{\mathrm{KL}}^{(T)} = D_{\mathrm{KL}}\!\left(p_t^{(T)} \,\|\, p_s^{(T)}\right) = \sum_{i=1}^C p_t^{(T)}(i) \log p_t^{(T)}(i) - \sum_{i=1}^C p_t^{(T)}(i) \log p_s^{(T)}(i)\]</p>
+<p>由于教师网络参数固定，第一项 $-H(p_t^{(T)})$ 对学生参数 $\mathbf{z}$ 的梯度恒为 $0$，因此最小化 KL 散度等价于最小化软交叉熵 $\mathcal{L}_{\mathrm{soft}}^{(T)} = -\sum_{i=1}^C p_t^{(T)}(i) \log p_s^{(T)}(i)$。</p>
+<h3 id="12-逐行求导fracpartial-mathcallmathrmkltpartial-zk-与高温度极限下的-1t2-衰减">1.2 逐行求导：$\frac{\partial \mathcal{L}_{\mathrm{KL}}^{(T)}}{\partial z_k}$ 与高温度极限下的 $1/T^2$ 衰减</h3>
+<p>将 $\log p_s^{(T)}(i) = \frac{z_i}{T} - \log\!\left(\sum_{j=1}^C \exp(z_j / T)\right)$ 代入软交叉熵损失：</p>
+<p>\[\mathcal{L}_{\mathrm{soft}}^{(T)} = -\sum_{i=1}^C p_t^{(T)}(i)\frac{z_i}{T} + \underbrace{\left(\sum_{i=1}^C p_t^{(T)}(i)\right)}_{= 1} \log\!\left(\sum_{j=1}^C \exp(z_j / T)\right)\]</p>
+<p>对任意第 $k$ 个学生 logit $z_k$ 求偏导：</p>
+<p>\[\frac{\partial \mathcal{L}_{\mathrm{KL}}^{(T)}}{\partial z_k} = -\frac{1}{T} p_t^{(T)}(k) + \frac{\frac{1}{T}\exp(z_k / T)}{\sum_{j=1}^C \exp(z_j / T)} = \frac{1}{T}\!\left(p_s^{(T)}(k) - p_t^{(T)}(k)\right)\]</p>
+<p>这是任何温度 $T > 0$ 下的<strong>精确梯度公式</strong>。接下来考察<strong>高温极限</strong>（$T \gg \max_i |z_i|, |v_i|$）：对指数函数做一阶泰勒展开 $\exp(x) = 1 + x + \mathcal{O}(x^2)$：</p>
+<p>\[p_s^{(T)}(k) = \frac{1 + \frac{z_k}{T} + \mathcal{O}(T^{-2})}{\sum_{j=1}^C \left(1 + \frac{z_j}{T} + \mathcal{O}(T^{-2})\right)} = \frac{1 + \frac{z_k}{T}}{C + \frac{1}{T}\sum_{j=1}^C z_j} + \mathcal{O}(T^{-2})\]</p>
+<p>假设教师与学生的 logits 均经过零均值中心化（即 $\sum_{j=1}^C z_j = \sum_{j=1}^C v_j = 0$，由于 Softmax 具有平移不变性 $p(\mathbf{z} + c) = p(\mathbf{z})$，该假设不失一般性），则：</p>
+<p>\[p_s^{(T)}(k) \approx \frac{1}{C} + \frac{z_k}{CT}, \qquad p_t^{(T)}(k) \approx \frac{1}{C} + \frac{v_k}{CT}\]</p>
+<p>将其代回精确梯度公式：</p>
+<p>\[\frac{\partial \mathcal{L}_{\mathrm{KL}}^{(T)}}{\partial z_k} \approx \frac{1}{T}\!\left[\left(\frac{1}{C} + \frac{z_k}{CT}\right) - \left(\frac{1}{C} + \frac{v_k}{CT}\right)\right] = \frac{1}{C T^2}(z_k - v_k)\]</p>
+<div class="callout"><p><strong>推导揭示的两条核心工程规律</strong></p>
+<ol>
+<li><strong>高温 KL 蒸馏等价于 Logit MSE 回归</strong>：$\frac{\partial}{\partial z_k}\!\left(\frac{1}{2C}\|\mathbf{z}-\mathbf{v}\|_2^2\right) = \frac{1}{C}(z_k - v_k)$。这直接统一了讲义 Slide 13 中 Hinton（软交叉熵/KL）与 Ba &amp; Caruana（Logit $L_2$ 匹配）两种看似不同的方法——<strong>Logit $L_2$ 匹配正是温度 $T \to \infty$ 时的特例</strong>；而中等温度（如 $T \in [2, 6]$）会自然抑制极负 logits 的噪声，只保留有意义的语义暗知识。</li>
+<li><strong>为何总损失必须乘以 $T^2$</strong>：真实标签硬交叉熵的梯度量级为 $\frac{\partial \mathcal{L}_{\mathrm{CE}}}{\partial z_k} = p_s^{(1)}(k) - y_k = \mathcal{O}(1)$，而未缩放的软目标梯度随温度按 $\mathcal{O}(1/T^2)$ 衰减！若设定 $T=10$ 却忘记乘以 $T^2$，软目标梯度会凭空缩小 <strong>$100\times$</strong>，被硬标签梯度彻底淹没。因此标准联合损失写作：
+\[\mathcal{L}_{\mathrm{total}} = (1 - \alpha)\,\mathcal{L}_{\mathrm{CE}}\!\left(p_s^{(1)}, y\right) + \alpha T^2\,D_{\mathrm{KL}}\!\left(p_t^{(T)} \,\|\, p_s^{(T)}\right)\]
+使得调节超参数 $T$ 时，硬监督与软监督的梯度量级始终保持解耦与平衡。</li>
+</ol>
+</div>
+<h3 id="13-pytorch-工程实现与经典-bug-排查">1.3 PyTorch 工程实现与经典 Bug 排查</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.nn.functional <span class="hljs-keyword">as</span> F
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">kd_loss</span>(<span class="hljs-params">student_logits: torch.Tensor,
+            teacher_logits: torch.Tensor,
+            targets: torch.Tensor,
+            T: <span class="hljs-built_in">float</span> = <span class="hljs-number">4.0</span>,
+            alpha: <span class="hljs-built_in">float</span> = <span class="hljs-number">0.7</span></span>) -&gt; torch.Tensor:
+    <span class="hljs-string">&quot;&quot;&quot;
+    标准温度缩放知识蒸馏损失。
+    工程陷阱检查：
+      1) F.kl_div 第一参数必须是 log_softmax(student)，第二参数是 softmax(teacher)；
+      2) 必须使用 reduction=&#x27;batchmean&#x27;（默认 &#x27;mean&#x27; 会额外除以类别数 C，在 ImageNet 上缩小 1000x！）；
+      3) 必须乘以 (T * T) 补偿 1/T^2 梯度衰减；
+      4) teacher_logits 必须 detach() 或包裹在 torch.no_grad() 中避免保存教师计算图浪费显存。
+    &quot;&quot;&quot;</span>
+    ce_loss = F.cross_entropy(student_logits, targets)
+    log_p_s = F.log_softmax(student_logits / T, dim=-<span class="hljs-number">1</span>)
+    p_t = F.softmax(teacher_logits.detach() / T, dim=-<span class="hljs-number">1</span>)
+    kl_loss = F.kl_div(log_p_s, p_t, reduction=<span class="hljs-string">&quot;batchmean&quot;</span>) * (T * T)
+    <span class="hljs-keyword">return</span> (<span class="hljs-number">1.0</span> - alpha) * ce_loss + alpha * kl_loss
+</code></pre>
+<details class="problem-details"><summary>自测题 1：基于讲义 Slides 7–9 数值，定量验证 $T=1$ 与 $T=10$ 的梯度衰减与 $T^2$ 补偿</summary><div class="details-body"><p><strong>题目</strong>：沿用讲义 Slides 7–9 的二分类数值示例：教师 logits 为 $\mathbf{v} = (5, 1)$（Cat=5, Dog=1），学生 logits 为 $\mathbf{z} = (3, 2)$（Cat=3, Dog=2）。假设真实标签为 Cat（$y=(1,0)$）。</p>
+<ol>
+<li>分别计算 $T=1$ 与 $T=10$ 下，未乘 $T^2$ 时 $\mathcal{L}_{\mathrm{KL}}^{(T)}$ 对学生 Cat logit $z_1$ 的精确梯度 $\frac{\partial \mathcal{L}_{\mathrm{KL}}^{(T)}}{\partial z_1}$；</li>
+<li>乘以 $T^2$ 后比较梯度幅值，并与零均值中心化后的高温泰勒近似值 $\frac{1}{C}(z_1' - v_1')$ 对比。</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong>计算精确梯度 $\frac{\partial \mathcal{L}_{\mathrm{KL}}^{(T)}}{\partial z_1} = \frac{1}{T}\big(p_s^{(T)}(1) - p_t^{(T)}(1)\big)$</strong>：</p>
+<ul>
+<li>当 <strong>$T=1$</strong> 时：
+\[p_t^{(1)}(1) = \frac{e^5}{e^5 + e^1} = \frac{1}{1 + e^{-4}} \approx 0.9820, \qquad p_s^{(1)}(1) = \frac{e^3}{e^3 + e^2} = \frac{1}{1 + e^{-1}} \approx 0.7311\]
+\[\frac{\partial \mathcal{L}_{\mathrm{KL}}^{(1)}}{\partial z_1} = \frac{1}{1}(0.7311 - 0.9820) = -0.2509\]</li>
+<li>当 <strong>$T=10$</strong> 时：
+\[p_t^{(10)}(1) = \frac{e^{0.5}}{e^{0.5} + e^{0.1}} = \frac{1}{1 + e^{-0.4}} \approx 0.5987, \qquad p_s^{(10)}(1) = \frac{e^{0.3}}{e^{0.3} + e^{0.2}} = \frac{1}{1 + e^{-0.1}} \approx 0.5250\]
+未补偿前的梯度为：
+\[\frac{\partial \mathcal{L}_{\mathrm{KL}}^{(10)}}{\partial z_1} = \frac{1}{10}(0.5250 - 0.5987) = -0.00737\]
+可见温度升至 $10$ 后，未补偿梯度骤降为原来的约 <strong>$2.9\%$</strong>（几乎被硬标签梯度 $0.7311 - 1 = -0.2689$ 彻底淹没）。</li>
+</ul>
+</li>
+<li>
+<p><strong>乘以 $T^2 = 100$ 补偿并与高温近似对比</strong>：</p>
+<ul>
+<li>补偿后的精确梯度为：
+\[T^2 \frac{\partial \mathcal{L}_{\mathrm{KL}}^{(10)}}{\partial z_1} = 100 \times (-0.00737) = -0.737\]</li>
+<li>将教师与学生 logits 做零均值中心化：$\mathbf{v}' = (2, -2)$，$\mathbf{z}' = (0.5, -0.5)$，$C = 2$。高温极限下 $T^2$ 补偿后的理论渐近值为：
+\[\frac{1}{C}(z_1' - v_1') = \frac{1}{2}(0.5 - 2.0) = -0.750\]</li>
+<li>$-0.737$ 与理论极限 $-0.750$ 误差不足 $1.8\%$！这精确验证了高温极限下 $T^2 D_{\mathrm{KL}}$ 梯度收敛于恒定尺度的 logit 差值，不再随 $T$ 增大而消失。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="二中间层特征注意力激活边界与关系蒸馏的数学统一">二、中间层特征、注意力、激活边界与关系蒸馏的数学统一</h2>
+<p>仅对齐最终输出层的 $C$ 维 logits 往往不足以指导极深或极窄的小网络（特别是当教师与学生存在显著结构差异时）。讲义第 2 部分系统展开了 6 类蒸馏信号，本节补全每类方法在论文中的核心公式、张量维度约束与工程取舍。</p>
+<h3 id="21-fitnets中间表征与权重提示与-nstmmd-分布对齐">2.1 FitNets（中间表征与权重提示）与 NST（MMD 分布对齐）</h3>
+<ol>
+<li>
+<p><strong>FitNets [Romero et al., ICLR 2015]（Slide 16）</strong>：
+设教师第 $h$ 层（Hint Layer）输出特征图 $u_h(x; W_{\mathrm{Hint}}) \in \mathbb{R}^{C_T \times H \times W}$，更窄更深的学生第 $g$ 层（Guided Layer）输出特征图 $v_g(x; W_{\mathrm{Guided}}) \in \mathbb{R}^{C_S \times H \times W}$（通常 $C_S < C_T$）。FitNets 引入一个 $1\times 1$ 卷积/线性回归器 $r(\cdot; W_r)$ 将 $C_S$ 升维至 $C_T$，最小化提示损失：
+\[\mathcal{L}_{\mathrm{Hint}}(W_{\mathrm{Guided}}, W_r) = \frac{1}{2}\left\| u_h(x; W_{\mathrm{Hint}}) - r\!\left(v_g(x; W_{\mathrm{Guided}});\, W_r\right) \right\|_2^2\]
+<strong>工程要点</strong>：FitNets 采用<strong>两阶段训练</strong>——阶段一仅用 $\mathcal{L}_{\mathrm{Hint}}$ 预训练学生前 $g$ 层权重至 $W_{\mathrm{Guided}}^*$，阶段二再端到端以标准 Logit KD 微调整个学生网络，避免强约束中间层在后期损害最终分类泛化。</p>
+</li>
+<li>
+<p><strong>Neuron Selectivity Transfer（NST）[Huang &amp; Wang, 2017]（Slide 18）</strong>：
+直接逐像素做 $L_2$ 匹配（如 FitNets）要求学生通道与教师通道呈显式线性一一对应。NST 改用<strong>最大均值差异（MMD）</strong>将每个通道展平并 $L_2$ 归一化后的空间特征图 $\tilde{f}_{T,i}, \tilde{f}_{S,j} \in \mathbb{R}^{HW}$ 视为分布采样点，通过核函数 $k(\cdot,\cdot)$（如多项式核 $k(\mathbf{a},\mathbf{b}) = (\mathbf{a}^\top \mathbf{b} + c)^d$ 或高斯 RBF 核）对齐两个集合的统计分布：
+\[\mathcal{L}_{\mathrm{MMD}}^2(F_T, F_S) = \frac{1}{C_T^2}\sum_{i=1}^{C_T}\sum_{i'=1}^{C_T} k(\tilde{f}_{T,i}, \tilde{f}_{T,i'}) + \frac{1}{C_S^2}\sum_{j=1}^{C_S}\sum_{j'=1}^{C_S} k(\tilde{f}_{S,j}, \tilde{f}_{S,j'}) - \frac{2}{C_T C_S}\sum_{i=1}^{C_T}\sum_{j=1}^{C_S} k(\tilde{f}_{T,i}, \tilde{f}_{S,j})\]
+<strong>结构优势</strong>：MMD 仅计算通道空间响应之间的核内积，<strong>完全不需要引入额外的 $1\times 1$ 适配器，也不要求 $C_T = C_S$</strong>。</p>
+</li>
+</ol>
+<h3 id="22-attention-transfer梯度注意力与通道归约注意力图">2.2 Attention Transfer（梯度注意力与通道归约注意力图）</h3>
+<p>在 <em>Paying More Attention to Attention</em> [Zagoruyko &amp; Komodakis, ICLR 2017]（Slides 20–22）中，作者定义了两类空间注意力映射 $\mathcal{F}: \mathbb{R}^{C \times H \times W} \to \mathbb{R}^{H \times W}$：</p>
+<ul>
+<li><strong>基于梯度的注意力（Slide 20）</strong>：直接计算损失关于特征图的敏感度 $J = \frac{\partial \mathcal{L}}{\partial A}$，敏感度越高的空间坐标 $(i,j)$ 对决策越关键；</li>
+<li><strong>基于激活的跨通道归约注意力（Slide 21 底部四种算子）</strong>：对三维特征张量 $A \in \mathbb{R}^{C \times H \times W}$ 沿通道维归约为二维空间热力图：
+\[F_{\mathrm{sum}}(A) = \sum_{c=1}^{C} |A_c|, \qquad F_{\mathrm{sum}}^{p}(A) = \sum_{c=1}^{C} |A_c|^{p}\ (p=2,4), \qquad F_{\max}^{p}(A) = \max_{c \in \{1,\dots,C\}} |A_c|^{p}\]
+提高幂次 $p$（从 $1 \to 2 \to 4$）会更加突出高激活区域，抑制背景噪声。将教师与学生各对应阶段 $j \in \mathcal{I}$ 的空间注意力图展平为向量 $Q_T^j, Q_S^j \in \mathbb{R}^{HW}$ 并做 $L_2$ 归一化后匹配：
+\[\mathcal{L}_{\mathrm{AT}} = \sum_{j \in \mathcal{I}} \left\| \frac{Q_S^j}{\|Q_S^j\|_2} - \frac{Q_T^j}{\|Q_T^j\|_2} \right\|_p\]</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/images/lec09_s21.png" alt="Lecture 9 Slide 21：ImageNet 上不同性能模型（NIN 62%、ResNet34 73%、ResNet101 77%）采用 F_sum、F_sum^2、F_sum^4、F_max^2 跨通道归约得到的空间注意力图对比" loading="lazy" /><figcaption>Lecture 9 Slide 21：ImageNet 上不同性能模型（NIN 62%、ResNet34 73%、ResNet101 77%）采用 F_sum、F_sum^2、F_sum^4、F_max^2 跨通道归约得到的空间注意力图对比</figcaption></figure>
+<blockquote>
+<p><strong>工程直觉</strong>：因为 $F_{\mathrm{sum}}^p$ 已经把通道维 $C$ 聚合掉，只保留空间维 $(H, W)$，所以 Attention Transfer 天然兼容任意不同的通道宽度 $C_T \neq C_S$，且计算开销极低（相比梯度注意力只需一次前向即可获得激活注意力，无需二阶反向传播）。</p>
+</blockquote>
+<h3 id="23-activation-boundariesrelu-稀疏激活模式的可微替代损失">2.3 Activation Boundaries（ReLU 稀疏激活模式的可微替代损失）</h3>
+<p>讲义 Slide 24 展示了 [Heo et al., AAAI 2019] 的激活边界蒸馏：目标是指示函数 $\rho(x) = \mathbb{1}[x > 0]$ 在师生网络中一致。但一个关键工程问题是：<strong>阶跃指示函数 $\mathbb{1}[x > 0]$ 的导数几乎处处为 $0$，无法直接用于梯度下降！</strong></p>
+<p>为此，论文在 <strong>ReLU 之前的预激活值（Pre-activation）</strong> $S_i, T_i$ 上构造了一个带裕度 $\mu > 0$ 的<strong>可微铰链平方替代损失（Differentiable Margin Loss）</strong>：</p>
+<p>\[\mathcal{L}_{\mathrm{AB}}(I) = \sum_{i} \Big\| \rho(T_i)\odot \max(0,\, \mu - r(S_i)) + \big(1 - \rho(T_i)\big)\odot \max(0,\, r(S_i) + \mu) \Big\|_2^2\]</p>
+<p>当教师神经元激活（$T_i > 0 \Rightarrow \rho(T_i)=1$）时，要求映射后的学生预激活 $r(S_i) \ge \mu > 0$；当教师神经元抑制（$T_i \le 0 \Rightarrow \rho(T_i)=0$）时，要求 $r(S_i) \le -\mu < 0$。这样既无需精确拟合具体数值，又把教师隐藏神经元切割出的高维超平面分类边界精准迁移给了学生。</p>
+<h3 id="24-关系蒸馏层间-fsp-与样本间-rkd">2.4 关系蒸馏：层间 FSP 与样本间 RKD</h3>
+<ol>
+<li>
+<p><strong>层间关系 FSP [Yim et al., CVPR 2017]（Slide 26）</strong>：
+对于同一残差阶段入口特征 $F^{\mathrm{in}} \in \mathbb{R}^{C_{\mathrm{in}} \times H \times W}$ 与出口特征 $F^{\mathrm{out}} \in \mathbb{R}^{C_{\mathrm{out}} \times H \times W}$，定义流解过程（Flow of Solution Procedure）矩阵 $G \in \mathbb{R}^{C_{\mathrm{in}} \times C_{\mathrm{out}}}$：
+\[G_{i,j}(x) = \frac{1}{H \cdot W}\sum_{h=1}^{H}\sum_{w=1}^{W} F^{\mathrm{in}}_{i,h,w}(x)\,F^{\mathrm{out}}_{j,h,w}(x)\]
+FSP 刻画的是“输入特征如何经由若干卷积层变换为输出特征”的通道相关性流，因此允许师生在<strong>深度（层数）</strong>上差异巨大，但严格要求对应阶段的通道数 $(C_{\mathrm{in}}, C_{\mathrm{out}})$ 一致。</p>
+</li>
+<li>
+<p><strong>样本间关系 RKD [Park et al., CVPR 2019]（Slides 27–28）</strong>：
+对一个 mini-batch 内的 $n$ 个样本特征 $\{t_1,\dots,t_n\} \subset \mathbb{R}^{d_T}$ 与 $\{s_1,\dots,s_n\} \subset \mathbb{R}^{d_S}$，RKD 提取两类几何不变量并用 Smooth-$L_1$（Huber）损失对齐：</p>
+<ul>
+<li><strong>二阶距离势能（Distance-wise）</strong>：$\psi_D(t_i, t_j) = \frac{1}{\mu}\|t_i - t_j\|_2$（其中 $\mu$ 为批内平均成对距离，消除尺度差异；共 $\frac{n(n-1)}{2}$ 对，对应 Slide 28 公式）；</li>
+<li><strong>三阶角度势能（Angle-wise）</strong>：$\psi_A(t_i, t_j, t_k) = \cos\angle t_i t_j t_k = \left\langle \frac{t_i - t_j}{\|t_i - t_j\|_2},\,\frac{t_k - t_j}{\|t_k - t_j\|_2} \right\rangle$。
+由于只对齐样本在表征空间中的相对距离比与夹角，<strong>学生嵌入维度 $d_S$ 与教师维度 $d_T$ 可以完全不同</strong>，极具泛用性。</li>
+</ul>
+</li>
+</ol>
+<h3 id="25-六大蒸馏匹配维度对比总览">2.5 六大蒸馏匹配维度对比总览</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">匹配类别</th>
+<th style="text-align:left">代表论文</th>
+<th style="text-align:left">核心数学形式</th>
+<th style="text-align:center">是否要求 $C_T = C_S$</th>
+<th style="text-align:center">是否需辅助投影层 $W_r$</th>
+<th style="text-align:center">额外显存/计算开销</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>输出 Logits</strong></td>
+<td style="text-align:left">Hinton 2014 / Ba 2014</td>
+<td style="text-align:left">$T^2 D_{\mathrm{KL}}(p_t^{(T)} \| p_s^{(T)})$ 或 $\|z-v\|_2^2$</td>
+<td style="text-align:center">否（仅需类别数 $C$ 同）</td>
+<td style="text-align:center">否</td>
+<td style="text-align:center">极低</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>中间层权重/提示</strong></td>
+<td style="text-align:left">FitNets (ICLR 2015)</td>
+<td style="text-align:left">$\|u_h - r(v_g; W_r)\|_2^2$</td>
+<td style="text-align:center">否</td>
+<td style="text-align:center">是（$1\times 1$ Conv / FC）</td>
+<td style="text-align:center">中</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>中间特征分布</strong></td>
+<td style="text-align:left">NST (2017)</td>
+<td style="text-align:left">通道空间响应间的 $\mathrm{MMD}^2(F_T, F_S)$</td>
+<td style="text-align:center">否</td>
+<td style="text-align:center">否</td>
+<td style="text-align:center">中（$O(C^2 HW)$ 核矩阵）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>注意力图/梯度</strong></td>
+<td style="text-align:left">AT (ICLR 2017)</td>
+<td style="text-align:left">归一化空间图 $F_{\mathrm{sum}}^p(A)$ 或 $\partial \mathcal{L}/\partial A$</td>
+<td style="text-align:center">否（通道已归约）</td>
+<td style="text-align:center">否（仅需 $(H,W)$ 对齐）</td>
+<td style="text-align:center">低（激活）/ 高（梯度）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>稀疏激活边界</strong></td>
+<td style="text-align:left">AB (AAAI 2019)</td>
+<td style="text-align:left">预激活可微 Margin 损失对齐 $\mathbb{1}[x>0]$</td>
+<td style="text-align:center">否</td>
+<td style="text-align:center">是（需投影匹配通道）</td>
+<td style="text-align:center">中</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>层间 / 样本间关系</strong></td>
+<td style="text-align:left">FSP (2017) / RKD (2019)</td>
+<td style="text-align:left">FSP 矩阵 $G \in \mathbb{R}^{C_{\mathrm{in}}\times C_{\mathrm{out}}}$；批内距离/角度 $\psi$</td>
+<td style="text-align:center">FSP 是 / RKD 否</td>
+<td style="text-align:center">否</td>
+<td style="text-align:center">中（RKD $O(B^2 d)$）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="三蒸馏训练范式演进与跨任务系统工程">三、蒸馏训练范式演进与跨任务系统工程</h2>
+<h3 id="31-四大蒸馏拓扑架构对比offline-self-online-combined">3.1 四大蒸馏拓扑架构对比（Offline / Self / Online / Combined）</h3>
+<p>当没有现成预训练大模型、或师生容量差距过大导致“教师太强反而学生学不动（Capacity Gap）”时，工业界转向自蒸馏与在线蒸馏（Slides 30–39）：</p>
+<pre><code class="hljs language-text">[1] 传统离线蒸馏 (Offline KD)         [2] 自蒸馏 (Born-Again NNs, BAN)
+  大教师 T (冻结) ──► 软标签           T(Gen0) ──► S1(Gen1) ──► S2(Gen2) ──► ... ──► Sk
+                      │                 架构全同: T = S1 = S2 = ... = Sk
+  小模型 S (训练) ◄───┴── KL + CE       精度递增: Acc(T) &lt; Acc(S1) &lt; ... &lt; Acc(Sk)
+
+[3] 在线互学习 (Deep Mutual Learning)  [4] 在线自蒸馏 (Be Your Own Teacher)
+  Net Θ1 (从零训练) ◄═══ KL(p1||p2)     Input ─►[Stage1]─►[Stage2]─►[Stage3]─►[Stage4]─►Head4 (Teacher)
+         │                  ║                      │         │         │                  │
+         ▼                  ▼                      ▼         ▼         ▼                  │
+    CE(Θ1, y)          KL(p2||p1)                Head1     Head2     Head3  ◄── 软标签+特征蒸馏
+  Net Θ2 (从零训练) ════════╝            推理可选任意 Early-Exit 分支（如 3/4 即可超越 Baseline）
+</code></pre>
+<ul>
+<li><strong>为何同构自蒸馏（BAN / DML）反而能涨点？</strong> 即使两个模型架构完全相同，由于随机初始化与 SGD 采样轨迹不同，教师在非目标类别上形成的类间软概率仍然充当了<strong>样本自适应标签平滑（Instance-Specific Label Smoothing）</strong>——相比对所有样本一视同仁的均匀 Label Smoothing，教师的软概率精准指出了哪些样本困难、哪些类别外观相近，从而在损失曲面上引导学生收敛至更平坦（Flatter）、泛化更好的极小值。</li>
+</ul>
+<h3 id="32-跨任务蒸馏视觉密集预测gan-与-llmvlm">3.2 跨任务蒸馏：视觉密集预测、GAN 与 LLM/VLM</h3>
+<ol>
+<li>
+<p><strong>目标检测（Slides 41–48）</strong>：</p>
+<ul>
+<li><strong>前背景失衡与教师上界回归 [Chen et al., NeurIPS 2017]</strong>：若直接强制学生回归框逼近教师，当教师自身预测偏离真值 $y^*$ 时会误导学生。教师上界回归损失（Teacher Bounded Loss）写作：
+\[\mathcal{L}_{\mathrm{reg\text{-}bound}}(b_s, b_t, y^*) = \begin{cases} \|b_s - y^*\|_2^2, & \text{若 } \|b_s - y^*\|_2^2 + m > \|b_t - y^*\|_2^2 \\ 0, & \text{否则（学生已显著优于教师，停止惩罚）} \end{cases}\]</li>
+<li><strong>定位蒸馏（LD）[Zheng et al., CVPR 2022]</strong>：用 $n$ 个离散 bin（如讲义中的 $6$ 个 bin）将连续边界坐标 $e \in [e_{\min}, e_{\max}]$ 表达为概率分布 $p = \mathrm{Softmax}(\mathbf{z}_e / T)$，最终坐标由期望 $\hat{e} = \sum_{k=1}^n p_k \cdot \mathrm{bin}_k$ 还原。这样一条被遮挡模糊的物体边界会产生双峰/宽分布，KL 散度便能完整传递定位不确定性。</li>
+</ul>
+</li>
+<li>
+<p><strong>GAN Compression（Slides 51–54）</strong>：</p>
+</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/images/lec09_s51.png" alt="Lecture 9 Slide 51：GAN Compression 框架——超网学生生成器、中间特征 L2 蒸馏、重建损失与 cGAN 对抗损失联合优化及子网搜索流程" loading="lazy" /><figcaption>Lecture 9 Slide 51：GAN Compression 框架——超网学生生成器、中间特征 L2 蒸馏、重建损失与 cGAN 对抗损失联合优化及子网搜索流程</figcaption></figure>
+<p><strong>系统性能深度解读（MACs 压缩 $11.8\times$ 为何只换来 $2.5\times$ 实测加速？）</strong>：
+Slide 54 给出一组极为真实的硬件实测数据（NVIDIA Jetson Nano GPU，Horse2zebra）：CycleGAN 的 MACs 从 <code>56.8G</code> 压缩到 <code>4.81G</code>（<strong>$11.8\times$ 理论计算量缩减</strong>），但实测帧率仅从 <code>1.6 FPS</code> 提升至 <code>3.9 FPS</code>（<strong>$2.5\times$ 实际端到端加速</strong>）。原因直指 MIT 6.5940 第 2 讲的 Roofline 原理：</p>
+<ul>
+<li>通道数被大幅裁剪后，卷积核权重与计算量按 $C^2$ 缩小，但高分辨率输入/输出特征图访存（读写带宽）仅按 $C$ 缩小，导致大量细瘦卷积层从 <strong>Compute-bound 滑落至 Memory-bandwidth-bound</strong>；</li>
+<li>此外，GPU Kernel 启动开销、InstanceNorm/ReLU 等逐元素算子以及图像前后处理（CPU-GPU PCIe 拷贝）均无法随卷积 MACs 线性缩减。</li>
+</ul>
+<ol start="3">
+<li><strong>LLM / VLM 剪枝与多点蒸馏：Minitron（Slides 57–58）</strong>：</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/images/lec09_s58.png" alt="Lecture 9 Slide 58：Minitron 迭代剪枝与多点知识蒸馏工作流——重要性估计、排序裁剪及 Logits/中间层特征联合蒸馏" loading="lazy" /><figcaption>Lecture 9 Slide 58：Minitron 迭代剪枝与多点知识蒸馏工作流——重要性估计、排序裁剪及 Logits/中间层特征联合蒸馏</figcaption></figure>
+<p>在现代大模型（如 NVIDIA Minitron 4B/8B、Meta Llama 3.2 1B/3B）生产流水线中，<strong>“先对大模型做结构化宽/深裁剪，再用原大模型做知识蒸馏恢复”</strong> 的训练成本比从零预训练小模型节省超过 $10\times$–$40\times$ 的 Token 预算。Minitron 的关键工程洞见包括：</p>
+<ul>
+<li><strong>联合宽度与深度裁剪</strong>：在 Embedding 维、Attention Head、MLP 隐藏通道和 Transformer 层深度四个轴上基于激活幅值估计重要性，迭代“排名 → 裁剪 → 蒸馏恢复”；</li>
+<li><strong>Forward KL vs Reverse KL（LLM 蒸馏的关键抉择）</strong>：
+<ul>
+<li><strong>Forward KL</strong> $D_{\mathrm{KL}}(p_t \| p_s)$ 具有 <strong>Mode-Covering（覆盖所有模式）</strong> 特性——只要教师给出非零概率的词，学生就必须分配概率，适合通用预训练恢复（Minitron 默认使用）；</li>
+<li><strong>Reverse KL</strong> $D_{\mathrm{KL}}(p_s \| p_t)$ 具有 <strong>Mode-Seeking（聚焦主模式）</strong> 特性——防止小容量学生为了强行覆盖教师全部长尾分布而生成胡言乱语的幻觉词，在生成式指令微调（如 MiniLLM）中尤为有效。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="四网络增强netaug破解微小模型欠拟合的逆向思维">四、网络增强（NetAug）：破解微小模型欠拟合的逆向思维</h2>
+<h3 id="41-过拟合区-vs-欠拟合区为何-dropout-与数据增强会杀死小模型">4.1 过拟合区 vs 欠拟合区：为何 Dropout 与数据增强会“杀死”小模型？</h3>
+<figure class="book-figure"><img src="../../assets/images/lec09_s66.png" alt="Lecture 9 Slide 66：传统防过拟合正则化对比——数据增强、标准 Dropout、SpatialDropout 与 DropBlock" loading="lazy" /><figcaption>Lecture 9 Slide 66：传统防过拟合正则化对比——数据增强、标准 Dropout、SpatialDropout 与 DropBlock</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/lec09_s70.png" alt="Lecture 9 Slide 70：网络增强（NetAug）直觉与 ImageNet Top-1 准确率对比——ResNet50（4.1G MACs）与 MobileNetV2-Tiny（23.5M MACs）的截然相反曲线" loading="lazy" /><figcaption>Lecture 9 Slide 70：网络增强（NetAug）直觉与 ImageNet Top-1 准确率对比——ResNet50（4.1G MACs）与 MobileNetV2-Tiny（23.5M MACs）的截然相反曲线</figcaption></figure>
+<p>从统计学习的偏差-方差分解（Bias-Variance Tradeoff）来看，总泛化误差由 $\mathrm{Bias}^2 + \mathrm{Variance} + \sigma^2$ 决定：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">容量区间</th>
+<th style="text-align:left">典型模型</th>
+<th style="text-align:left">主导误差源</th>
+<th style="text-align:left">Mixup / DropBlock / Dropout 的作用</th>
+<th style="text-align:left">NetAug 的作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>高容量过拟合区</strong></td>
+<td style="text-align:left">ResNet50（4.1G MACs）</td>
+<td style="text-align:left">高方差（Variance）</td>
+<td style="text-align:left">随机削减网络子结构或扰动数据，压低方差 $\Rightarrow$ <strong>验证精度提升 $+0.8\% \sim +1.5\%$</strong></td>
+<td style="text-align:left">增大训练期有效容量，训练集 $+1.6\%$ 但验证集 <strong>$-0.3\%$</strong>（加剧过拟合）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>低容量欠拟合区</strong></td>
+<td style="text-align:left">MobileNetV2-Tiny（23.5M MACs）</td>
+<td style="text-align:left">高偏差（Bias）</td>
+<td style="text-align:left">进一步压缩有限容量、加重拟合负担 $\Rightarrow$ <strong>验证精度暴跌 $-0.7\% \sim -3.8\%$</strong></td>
+<td style="text-align:left">训练期动态拓宽网络注入辅助监督，训练集 <strong>$+1.3\%$</strong> 且验证集 <strong>$+1.6\%$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="42-netaug-权重共享梯度分解与训练代码骨架">4.2 NetAug 权重共享梯度分解与训练代码骨架</h3>
+<p>设目标微小模型的参数为 $W_{\mathrm{base}}$，在每步迭代中从候选扩展配置（例如宽度扩展倍率 $w \in \{1.5\times, 2.0\times, 2.5\times\}$）随机采样一个增强网络，其参数由基础权重与额外扩充权重拼接而成 $[W_{\mathrm{base}}, W_{\mathrm{aug}}]$。联合损失为：</p>
+<p>\[\mathcal{L}_{\mathrm{aug}} = \mathcal{L}(W_{\mathrm{base}}) + \alpha\,\mathcal{L}\big([W_{\mathrm{base}}, W_{\mathrm{aug}}]\big)\]</p>
+<p>对基础模型权重 $W_{\mathrm{base}}$ 求梯度：</p>
+<p>\[\nabla_{W_{\mathrm{base}}} \mathcal{L}_{\mathrm{aug}} = \underbrace{\nabla_{W_{\mathrm{base}}} \mathcal{L}(W_{\mathrm{base}})}_{g_{\mathrm{base}}\text{：独立运行梯度}} + \alpha \underbrace{\nabla_{W_{\mathrm{base}}} \mathcal{L}\big([W_{\mathrm{base}}, W_{\mathrm{aug}}]\big)}_{g_{\mathrm{aug}}\text{：辅助超网协同梯度}}\]</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># NetAug 单步训练核心逻辑（训练期零额外推理成本）</span>
+optimizer.zero_grad()
+
+<span class="hljs-comment"># Step A: 基础微小模型前向与反向（独立预测监督）</span>
+out_base = supernet.forward_subnetwork(x, width_mult=<span class="hljs-number">1.0</span>)
+loss_base = F.cross_entropy(out_base, y)
+loss_base.backward()  <span class="hljs-comment"># 累积 g_base 到 W_base.grad</span>
+
+<span class="hljs-comment"># Step B: 随机采样增强宽度（共享 W_base，启用额外通道 W_aug）</span>
+aug_width = random.choice([<span class="hljs-number">1.25</span>, <span class="hljs-number">1.5</span>, <span class="hljs-number">2.0</span>, <span class="hljs-number">2.5</span>])
+out_aug = supernet.forward_subnetwork(x, width_mult=aug_width)
+loss_aug = alpha * F.cross_entropy(out_aug, y)
+loss_aug.backward()   <span class="hljs-comment"># 累积 alpha * g_aug 到 W_base.grad 与 W_aug.grad</span>
+
+optimizer.step()
+<span class="hljs-comment"># 部署阶段：直接切片保留 width_mult=1.0 对应的 W_base，零推理开销！</span>
+</code></pre>
+<p><strong>为何 NetAug 在下游迁移学习上全面击败 KD（Slide 79）？</strong>
+知识蒸馏迫使小模型去死记硬背教师在<strong>上游数据集（ImageNet）</strong>类别上的细粒度决策边界，学到的特征高度特化于 ImageNet 1000 类；而 NetAug 让 $W_{\mathrm{base}}$ 在多样化的高容量超网上下文中作为核心特征提取器接受真实任务梯度，学到的是<strong>更通用、判别力更强的中低层视觉表征</strong>，因此在迁移至 Food101、Flowers102、Cars、Pets、Pascal VOC 及 YOLOv3 目标检测（同等精度节省 <strong>38%–41% MACs</strong>）时表现出更强的泛化韧性。并且因为二者机制完全正交，<strong>NetAug + KD 叠加</strong>可在 ImageNet 上取得最高精度（Slide 78）。</p>
+<hr>
+<h2 id="五高效神经网络核心构建模块macs参数量与峰值激活内存推导">五、高效神经网络核心构建模块：MACs、参数量与峰值激活内存推导</h2>
+<p>在本讲中，端侧小模型反复以 <strong>MobileNetV2-Tiny（23.5M MACs）</strong>、<strong>MobileNetV3</strong>、<strong>MCUNet</strong> 等轻量级架构为核心载体。要在 256 KB SRAM 的 MCU 或边缘 GPU 上设计并蒸馏高效模型，必须掌握四大经典紧凑构建块（MobileNetV1、MobileNetV2、ShuffleNet、SqueezeNet）的<strong>精确计算量（MACs）、参数量（Params）与内存瓶颈推导</strong>。</p>
+<p>统一记号：输入特征图尺寸 $H \times W \times C_{\mathrm{in}}$，输出特征图尺寸 $H \times W \times C_{\mathrm{out}}$（默认 stride $= 1$ 以便公平对比；若 stride $= s$，则空间面积缩减为 $H'W' = HW/s^2$），空间卷积核尺寸 $K \times K$。</p>
+<h3 id="51-基准标准二维卷积standard-conv">5.1 基准：标准二维卷积（Standard Conv）</h3>
+<ul>
+<li><strong>参数量</strong>：$\mathrm{Params}_{\mathrm{Std}} = K^2 C_{\mathrm{in}} C_{\mathrm{out}}$</li>
+<li><strong>计算量</strong>：$\mathrm{MACs}_{\mathrm{Std}} = H W K^2 C_{\mathrm{in}} C_{\mathrm{out}}$</li>
+</ul>
+<h3 id="52-mobilenetv1深度可分离卷积depthwise-separable-convolution">5.2 MobileNetV1：深度可分离卷积（Depthwise Separable Convolution）</h3>
+<p>将标准卷积分解为两步连续算子：<strong>空间滤波</strong>与<strong>通道融合</strong>彻底解耦：</p>
+<pre><code class="hljs language-text">Input (H × W × C_in)
+  │
+  ▼ [1] Depthwise Conv (K × K, groups = C_in) ──► 中间特征 (H × W × C_in)
+  │
+  ▼ [2] Pointwise Conv (1 × 1, C_in → C_out)   ──► Output  (H × W × C_out)
+</code></pre>
+<ol>
+<li><strong>Depthwise Conv（逐通道空间卷积）</strong>：每个输入通道独立对应一个 $K\times K$ 卷积核（分组数 $g = C_{\mathrm{in}}$）：
+\[\mathrm{Params}_{\mathrm{DW}} = K^2 C_{\mathrm{in}}, \qquad \mathrm{MACs}_{\mathrm{DW}} = H W K^2 C_{\mathrm{in}}\]</li>
+<li><strong>Pointwise Conv（$1\times 1$ 逐点卷积）</strong>：在每个空间位置做线性通道组合：
+\[\mathrm{Params}_{\mathrm{PW}} = C_{\mathrm{in}} C_{\mathrm{out}}, \qquad \mathrm{MACs}_{\mathrm{PW}} = H W C_{\mathrm{in}} C_{\mathrm{out}}\]</li>
+<li><strong>总压缩比（MACs 与参数量完全同比例缩减）</strong>：
+\[\frac{\mathrm{MACs}_{\mathrm{DSC}}}{\mathrm{MACs}_{\mathrm{Std}}} = \frac{H W K^2 C_{\mathrm{in}} + H W C_{\mathrm{in}} C_{\mathrm{out}}}{H W K^2 C_{\mathrm{in}} C_{\mathrm{out}}} = \frac{1}{C_{\mathrm{out}}} + \frac{1}{K^2}\]
+对于最常见的 $K=3$ 且 $C_{\mathrm{out}} \gg 9$（如 $C_{\mathrm{out}} = 256$），计算量与参数量均下降至标准卷积的 $\frac{1}{9} + \frac{1}{256} \approx 0.115$，即取得 <strong>$8\text{–}9\times$ 压缩</strong>！</li>
+</ol>
+<div class="callout"><p><strong>硬件 Roofline 警示：DWConv 极易陷入访存受限（Memory-Bound）</strong></p>
+<ul>
+<li>DWConv 的算术强度（Arithmetic Intensity）极低：读取输入 $HWC_{\mathrm{in}}$ + 写回输出 $HWC_{\mathrm{in}}$ 共约 $2HWC_{\mathrm{in}}$ 个元素（权重仅 $K^2 C_{\mathrm{in}}$ 可忽略），执行 $2 H W K^2 C_{\mathrm{in}}$ FLOPs（$1\text{ MAC}=2\text{ FLOPs}$），以 FP16（2 Bytes）计，其算术强度仅约：
+\[\mathrm{AI}_{\mathrm{DW}} \approx \frac{2 K^2}{2 \times 2\text{ B}} = \frac{K^2}{2} = 4.5\text{ FLOPs/Byte}\quad (K=3)\]
+远低于现代 GPU（数百 FLOPs/Byte）的拐点！相反，$1\times 1$ PWConv 本质是大矩阵乘法（GEMM），占据了 MobileNetV1 <strong>约 95% 的 MACs 与 75% 的参数</strong>，硬件利用率高得多。</li>
+</ul>
+</div>
+<h3 id="53-mobilenetv2倒残差块与线性瓶颈inverted-residual-amp-linear-bottleneck">5.3 MobileNetV2：倒残差块与线性瓶颈（Inverted Residual &amp; Linear Bottleneck）</h3>
+<p>ResNet 采用“宽 $\to$ 窄 $\to$ 宽”的瓶颈结构（压缩通道再恢复）；MobileNetV2 反其道而行之，采用<strong>“窄 $\to$ 宽（扩展 $t$ 倍）$\to$ 窄”的倒残差结构（MBConv）</strong>，并在最后一个 $1\times 1$ 降维投影层移除非线性激活函数（Linear Bottleneck）：</p>
+<pre><code class="hljs language-text">Input (H × W × C) ───────────────────────────────────────────────┐ (Skip Add, s=1)
+  │                                                              │
+  ▼ [1] 1×1 Expansion + BN + ReLU6   ──► 扩展张量 (H × W × tC)    │
+  │                                                              │  ◄── 峰值激活 SRAM 暴涨区！
+  ▼ [2] 3×3 Depthwise + BN + ReLU6   ──► 扩展张量 (H × W × tC)    │      (常规需同时驻留 2·t·H·W·C)
+  │                                                              │
+  ▼ [3] 1×1 Projection + BN (Linear) ──► 降维张量 (H × W × C) ───┴──► Output (H × W × C)
+</code></pre>
+<ol>
+<li>
+<p><strong>参数量与 MACs 推导</strong>（设 $s=1, C_{\mathrm{in}} = C_{\mathrm{out}} = C$，扩展倍率 $t$，典型值 $t=6$）：</p>
+<ul>
+<li>阶段 [1] $1\times 1$ 扩展层：$\mathrm{Params}_1 = t C^2$，$\mathrm{MACs}_1 = H W t C^2$</li>
+<li>阶段 [2] $K\times K$ DWConv：$\mathrm{Params}_2 = K^2 t C$，$\mathrm{MACs}_2 = H W K^2 t C$</li>
+<li>阶段 [3] $1\times 1$ 线性投影层：$\mathrm{Params}_3 = t C^2$，$\mathrm{MACs}_3 = H W t C^2$</li>
+<li><strong>总计</strong>：
+\[\mathrm{Params}_{\mathrm{MBConv}} = t C (2C + K^2), \qquad \mathrm{MACs}_{\mathrm{MBConv}} = H W t C (2C + K^2)\]</li>
+</ul>
+</li>
+<li>
+<p><strong>为何末端必须是线性瓶颈（Linear Bottleneck）？</strong>
+若低维流形（Interest Manifold）被压缩至窄通道 $C$ 后再经过 ReLU，所有负半轴信息会被截断清零，在低维空间中造成不可逆的信息坍塌；而将其投影到 $tC$ 的高维空间后再施加 ReLU6，即便部分通道被截断，其余冗余维度仍能无损重构原始流形。</p>
+</li>
+<li>
+<p><strong>倒残差的隐藏杀手——峰值激活内存暴涨（Peak Activation SRAM Spike）</strong>：</p>
+<ul>
+<li>在执行阶段 [2] 的 $3\times 3$ DWConv 时，常规推理框架需要同时在 SRAM 中驻留：<strong>残差跳跃连接输入</strong> $HWC$、<strong>DWConv 输入扩展张量</strong> $t HWC$ 以及 <strong>DWConv 输出扩展张量</strong> $t HWC$，总活跃内存高达：
+\[M_{\mathrm{peak}}^{\mathrm{MBConv}} = (2t + 1) H W C \cdot b\text{ Bytes}\]
+（若输入残差不复用或无跳连时也至少为 $2t HWC \cdot b$）。</li>
+<li>当 $t=6$ 时，单层峰值激活内存飙升至输入特征图的 <strong>$12\times\text{–}13\times$</strong>！这正是 MobileNetV2 参数虽小却在 256 KB SRAM 的 MCU 上直接 OOM 的根本原因，也是下一讲 <strong>MCUNet / TinyEngine</strong> 提出 <strong>In-Place Depthwise Conv</strong>（将峰值降至 $(t+1)HWC$）和 <strong>Patch-by-Patch 推理</strong> 的直接动机！</li>
+</ul>
+</li>
+</ol>
+<h3 id="54-shufflenetv1-v2分组卷积通道混洗与访存代价-am-gm-证明">5.4 ShuffleNet（V1 / V2）：分组卷积、通道混洗与访存代价 AM-GM 证明</h3>
+<p>针对 MobileNetV1 中 $1\times 1$ PWConv 占 95% 计算量的瓶颈，ShuffleNetV1 对 $1\times 1$ 卷积进一步施加<strong>分组卷积（Group Convolution，分组数 $g$）</strong>：</p>
+<p>\[\mathrm{Params}_{\mathrm{GConv}(1\times 1)} = \frac{C_{\mathrm{in}} C_{\mathrm{out}}}{g}, \qquad \mathrm{MACs}_{\mathrm{GConv}(1\times 1)} = \frac{H W C_{\mathrm{in}} C_{\mathrm{out}}}{g}\]</p>
+<p>为防止各分组之间彻底隔离形成“信息孤岛”，在两组卷积之间插入 <strong>Channel Shuffle</strong>（将通道维 reshape 为 $(g, C/g)$ $\to$ 转置为 $(C/g, g)$ $\to$ 展平回 $C$），<strong>零 MACs 增加</strong>即可恢复跨组通道信息交流。</p>
+<p>然而在 <strong>ShuffleNetV2</strong> 中，作者揭示了“<strong>相同 FLOPs 下不同架构实测延迟可相差数倍</strong>”的本质，并给出了基于<strong>访存代价（Memory Access Cost, $\mathrm{MAC}_{\mathrm{mem}}$）</strong>的四条经典硬件设计准则：</p>
+<ul>
+<li><strong>准则 G1（输入输出通道相等最小化访存）</strong>：考虑一个 $1\times 1$ 卷积，固定计算量 $B = H W C_1 C_2$（常量）。其读写特征图与权重的总访存元素数（Memory Access Cost）为：
+\[\mathrm{MAC}_{\mathrm{mem}} = H W (C_1 + C_2) + C_1 C_2\]
+由均值不等式（AM-GM Inequality）：
+\[C_1 + C_2 \ge 2\sqrt{C_1 C_2} = 2\sqrt{\frac{B}{HW}} \implies \mathrm{MAC}_{\mathrm{mem}} \ge 2\sqrt{H W B} + \frac{B}{HW}\]
+<strong>等号成立当且仅当 $C_1 = C_2$</strong>！即同等计算量下，保持输入输出通道等宽可严格最小化内存带宽消耗。</li>
+<li><strong>准则 G2（过大分组数 $g$ 会恶化访存代价）</strong>：对于分组数为 $g$ 的 $1\times 1$ 分组卷积，固定总计算量 $B = H W C_1 C_2 / g$，则：
+\[\mathrm{MAC}_{\mathrm{mem}} = H W (C_1 + C_2) + \frac{C_1 C_2}{g} = H W C_1 + \frac{B g}{C_1} + \frac{B}{HW}\]
+可见在固定计算预算 $B$ 时，增大分组数 $g$ 反而会<strong>线性推高特征图访存代价</strong>！因此不应盲目堆高 $g$。</li>
+<li><strong>准则 G3（网络分支碎片化降低 GPU 并行度）</strong>：多分支并行小算子（如复杂 Inception/NAS 单元）会引入同步与 Kernel 启动开销。</li>
+<li><strong>准则 G4（逐元素算子不可忽略）</strong>：ReLU、Add、Bias、Channel Shuffle 虽然几乎零 FLOPs，但均为纯内存带宽受限操作，在移动端与 GPU 上往往占据 20%–30% 的真实推理时间。</li>
+</ul>
+<h3 id="55-squeezenetfire-module-与小权重-vs-大激活权衡">5.5 SqueezeNet：Fire Module 与“小权重 vs 大激活”权衡</h3>
+<p>SqueezeNet 的核心构建块是 <strong>Fire Module</strong>，由一个纯 $1\times 1$ 的 <strong>Squeeze 层</strong>（输出通道 $s_{1\times 1}$）级联一个混合了 $1\times 1$ 与 $3\times 3$ 滤波器的 <strong>Expand 层</strong>（输出通道分别为 $e_{1\times 1}$ 与 $e_{3\times 3}$，拼接后总输出 $C_{\mathrm{out}} = e_{1\times 1} + e_{3\times 3}$，设计约束 $s_{1\times 1} < e_{1\times 1} + e_{3\times 3}$）组成：</p>
+<p>\[\mathrm{Params}_{\mathrm{Fire}} = C_{\mathrm{in}} s_{1\times 1} + s_{1\times 1}\big(e_{1\times 1} + 9\,e_{3\times 3}\big), \qquad \mathrm{MACs}_{\mathrm{Fire}} = H W \cdot \mathrm{Params}_{\mathrm{Fire}}\]</p>
+<ul>
+<li><strong>权重极度紧凑</strong>：凭借大量 $1\times 1$ 卷积替代 $3\times 3$ 卷积并压缩输入通道，SqueezeNet 以比 AlexNet 少 <strong>$50\times$ 的参数量</strong>达到同等精度（配合 Deep Compression 后模型文件仅 $<0.5\text{ MB}$）；</li>
+<li><strong>激活内存隐患</strong>：为了在极少参数下保住精度，SqueezeNet 刻意<strong>延迟下采样（Late Downsampling）</strong>，使前中期层长期保持较大的 $(H, W)$ 分辨率；结果虽然权重体积微乎其微，但<strong>前中期特征图激活内存与总 MACs 反而显著高于同等精度的 MobileNet</strong>。</li>
+</ul>
+<h3 id="56-五大模块定量横向对比统一设定-hw56-cmathrmincmathrmout64-k3">5.6 五大模块定量横向对比（统一设定 $H=W=56, C_{\mathrm{in}}=C_{\mathrm{out}}=64, K=3$）</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模块架构</th>
+<th style="text-align:left">关键超参数设定</th>
+<th style="text-align:center">参数量（Params）</th>
+<th style="text-align:center">计算量（MACs）</th>
+<th style="text-align:center">相对标准 Conv MACs</th>
+<th style="text-align:center">单层峰值活跃激活估算（不含权重，以元素数计）</th>
+<th style="text-align:left">核心硬件瓶颈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Standard Conv</strong></td>
+<td style="text-align:left">$3\times 3$</td>
+<td style="text-align:center">$36{,}864$</td>
+<td style="text-align:center">$115.6\text{ M}$</td>
+<td style="text-align:center">$1.00\times$</td>
+<td style="text-align:center">$2 HWC = 401\text{ K}$</td>
+<td style="text-align:left">参数与计算量双高</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MobileNetV1 (DSC)</strong></td>
+<td style="text-align:left">$3\times 3$ DW + $1\times 1$ PW</td>
+<td style="text-align:center">$4{,}672$</td>
+<td style="text-align:center">$14.7\text{ M}$</td>
+<td style="text-align:center"><strong>$0.127\times$（$7.9\times$ 缩减）</strong></td>
+<td style="text-align:center">$2 HWC = 401\text{ K}$</td>
+<td style="text-align:left">DWConv 低 AI 访存受限</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MobileNetV2 (MBConv)</strong></td>
+<td style="text-align:left">扩展比 $t=6$</td>
+<td style="text-align:center">$52{,}608$（注：单层升维块）</td>
+<td style="text-align:center">$165.0\text{ M}$（同宽 $C=64$）</td>
+<td style="text-align:center">注：实际用更窄瓶颈 $C=24$ 仅 $24.6\text{ M}$</td>
+<td style="text-align:center">$(2t+1)HWC = \mathbf{2.61\text{ M}}$（$C=24$ 时仍达 $979\text{ K}$！）</td>
+<td style="text-align:left"><strong>倒残差扩展导致 SRAM 峰值飙升</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ShuffleNetV1 块</strong></td>
+<td style="text-align:left">$g=4$ 分组 $1\times 1$ + $3\times 3$ DW</td>
+<td style="text-align:center">$\approx 2{,}624$（两层 GConv + DW）</td>
+<td style="text-align:center">$\approx 8.2\text{ M}$</td>
+<td style="text-align:center"><strong>$0.071\times$</strong></td>
+<td style="text-align:center">$\approx 2 HWC$</td>
+<td style="text-align:left">大 $g$ 推高访存代价与 Shuffle 搬运</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SqueezeNet Fire</strong></td>
+<td style="text-align:left">$s_{1\times 1}=16,\ e_{1\times 1}=e_{3\times 3}=32$</td>
+<td style="text-align:center">$6{,}144$</td>
+<td style="text-align:center">$19.3\text{ M}$</td>
+<td style="text-align:center"><strong>$0.167\times$</strong></td>
+<td style="text-align:center">$(C_{\mathrm{in}}+s+C_{\mathrm{out}})HW \approx 452\text{ K}$（延迟池化导致整体 $HW$ 大）</td>
+<td style="text-align:left">权重极小但高分辨率激活占用大</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="六深度推导与工程自测">六、深度推导与工程自测</h2>
+<details class="problem-details"><summary>自测题 2：在 256 KB SRAM 的 MCU 上部署 MobileNetV2 倒残差块——峰值内存账本计算</summary><div class="details-body"><p><strong>题目</strong>：某微控制器仅有 <strong>256 KB 片上 SRAM</strong>，模型全部权重已量化为 INT8 存放在 Flash 中，激活张量也为 <strong>INT8（1 Byte/元素）</strong>。考虑 MobileNetV2 早期的一个倒残差块：输入分辨率 $H=W=56$，输入输出通道 $C_{\mathrm{in}} = C_{\mathrm{out}} = 24$，扩展倍率 $t = 6$，步长 $s = 1$（带跳跃连接）。</p>
+<ol>
+<li>计算该倒残差块的精确参数量与 MACs；</li>
+<li>若采用常规逐层执行引擎（不进行算子融合或原地计算），计算该块在执行过程中的<strong>峰值激活 SRAM 占用</strong>，判断是否会超出 256 KB 限制；</li>
+<li>若采用 <strong>In-Place Depthwise Conv</strong>（原位覆盖单通道缓冲，只需极小行缓存）并释放不再使用的张量，峰值激活内存可降至多少？还需要什么技术才能塞进 256 KB SRAM？</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong>参数量与 MACs</strong>：</p>
+<ul>
+<li>扩展后通道数：$t C = 6 \times 24 = 144$。</li>
+<li>参数量（不含 BN）：
+\[\mathrm{Params} = t C(2C + K^2) = 144 \times (2 \times 24 + 9) = 144 \times 57 = 8{,}208 \approx 8.2\text{ KB (INT8)}\]</li>
+<li>计算量：
+\[\mathrm{MACs} = H W \cdot \mathrm{Params} = 56 \times 56 \times 8{,}208 = 3{,}136 \times 8{,}208 \approx 25.74\text{ M MACs}\]</li>
+</ul>
+</li>
+<li>
+<p><strong>常规逐层执行的峰值激活 SRAM 占用</strong>：</p>
+<ul>
+<li>跳跃连接（Skip）输入张量大小：$56 \times 56 \times 24 \times 1\text{ B} = 75{,}264\text{ B} \approx 73.5\text{ KB}$；</li>
+<li>$1\times 1$ Expansion 输出张量（即 DWConv 输入）：$56 \times 56 \times 144 \times 1\text{ B} = 451{,}584\text{ B} = \mathbf{441.0\text{ KB}}$；</li>
+<li>执行 $3\times 3$ DWConv 时，内存中须同时保存 Skip 输入 + DWConv 输入 + DWConv 输出：
+\[M_{\mathrm{peak}}^{\mathrm{naive}} = 73.5 + 441.0 + 441.0 = \mathbf{955.5\text{ KB}} \gg 256\text{ KB}\]</li>
+<li>结论：<strong>严重 OOM（超出 256 KB 限制近 $3.7\times$）</strong>！即便把整个模型参数压到不足 1 MB，单这一个早期倒残差块就足以让微控制器彻底崩溃。</li>
+</ul>
+</li>
+<li>
+<p><strong>In-Place DWConv 与迈向 MCUNet（L10/L11）</strong>：</p>
+<ul>
+<li>因为 DWConv 各通道彼此独立，TinyEngine 每次只计算 1 个通道（$56 \times 56 \times 1\text{ B} \approx 3.1\text{ KB}$ 临时缓冲）并原地写回原扩展张量位置，从而把两份 $441\text{ KB}$ 压缩为一份：
+\[M_{\mathrm{peak}}^{\mathrm{in\text{-}place}} \approx 73.5 + 441.0 + 3.1 = \mathbf{517.6\text{ KB}}\]</li>
+<li>仍大于 256 KB！因此还必须在<strong>架构侧</strong>（如 MCUNet TinyNAS 缩小早期通道与扩展比 $t$）与<strong>编译调度侧</strong>（<strong>Patch-by-Patch 分块推理</strong>，将 $56\times 56$ 空间切分为小 Patch 跨层流水计算）进行算法-系统协同优化——这正是第 10、11 讲的核心内容。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 3：为什么在蒸馏极小模型时，更强的教师模型有时反而导致学生精度下降？（Capacity Gap 与 Minitron/NetAug 的应对思路）</summary><div class="details-body"><p><strong>题目</strong>：工程实践中经常观察到一个反直觉现象：用 ResNet-152 或巨型 ViT 作为教师去蒸馏一个极小的 MobileNetV2-Tiny（23.5M MACs），效果有时反而<strong>不如</strong>用中等规模的 ResNet-50 甚至 ResNet-34 作为教师。请结合本讲知识从优化与容量视角剖析原因，并给出三种系统化的工程解决策略。</p>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong>核心成因——师生容量鸿沟（Capacity Gap）与分布尖锐度</strong>：</p>
+<ul>
+<li>巨型教师模型在高维特征空间中构建了极度复杂、曲率陡峭的决策边界，其输出的软概率往往高度自信（接近 one-hot），即便调高温度 $T$，其类间高阶语义关系也超出了极窄学生网络的表达上限；</li>
+<li>学生在优化 $D_{\mathrm{KL}}(p_t^{(T)} \| p_s^{(T)})$ 时被迫耗费有限参数去拟合自身容量无法表达的复杂分布（Forward KL 的 Mode-Covering 惩罚），导致梯度震荡、最终泛化变差。</li>
+</ul>
+</li>
+<li>
+<p><strong>三种经过验证的工程解决方案</strong>：</p>
+<ul>
+<li><strong>方案一：渐进式助教 / 迭代剪枝蒸馏（TAKD / Minitron）</strong>：避免一步跨越过大的容量鸿沟，可引入中等规模的助教模型（Teacher Assistant）接力蒸馏，或在 LLM 上采用 Minitron 的<strong>迭代式剪枝 + 蒸馏</strong>（如 $15\text{B} \to 8\text{B} \to 4\text{B}$），每一步保持适中的容量落差，并辅以中间层特征对齐稳定优化；</li>
+<li><strong>方案二：在线互学习（Deep Mutual Learning, DML）</strong>：不锁定固定巨型教师，让小模型与同伴网络从零同步训练、相互学习；同伴模型在训练早期分布平滑、与学生处于相近优化轨迹，天然避免了过早的容量错配；</li>
+<li><strong>方案三：结合网络增强（NetAug + KD）</strong>：在训练期直接通过 NetAug 临时扩展学生网络宽度来填补容量欠拟合短板，先让基础子网 $W_{\mathrm{base}}$ 在高容量上下文中获得扎实表征，再叠加适度权重的 KD 损失（Slide 78 证实 NetAug + KD 稳定优于单一 KD）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec08/"><span class="pager-dir">← 上一节 (Lec 08)</span><span class="pager-title">L08 神经架构搜索（下）</span></a>
+        <a class="pager-card next" href="../lec10/"><span class="pager-dir">下一节 (Lec 10) →</span><span class="pager-title">L10 MCUNet 与微控制器 AI</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一知识蒸馏核心数学温度缩放-kl-梯度与-t2-补偿严格证明">一、知识蒸馏核心数学：温度缩放 KL 梯度与 $T^2$ 补偿严格证明</a></li><li class="toc-h3"><a href="#11-温度缩放-softmax-与-kl-蒸馏损失">1.1 温度缩放 Softmax 与 KL 蒸馏损失</a></li><li class="toc-h3"><a href="#12-逐行求导fracpartial-mathcallmathrmkltpartial-zk-与高温度极限下的-1t2-衰减">1.2 逐行求导：$\frac{\partial \mathcal{L}_{\mathrm{KL}}^{(T)}}{\partial z_k}$ 与高温度极限下的 $1/T^2$ 衰减</a></li><li class="toc-h3"><a href="#13-pytorch-工程实现与经典-bug-排查">1.3 PyTorch 工程实现与经典 Bug 排查</a></li><li class="toc-h2"><a href="#二中间层特征注意力激活边界与关系蒸馏的数学统一">二、中间层特征、注意力、激活边界与关系蒸馏的数学统一</a></li><li class="toc-h3"><a href="#21-fitnets中间表征与权重提示与-nstmmd-分布对齐">2.1 FitNets（中间表征与权重提示）与 NST（MMD 分布对齐）</a></li><li class="toc-h3"><a href="#22-attention-transfer梯度注意力与通道归约注意力图">2.2 Attention Transfer（梯度注意力与通道归约注意力图）</a></li><li class="toc-h3"><a href="#23-activation-boundariesrelu-稀疏激活模式的可微替代损失">2.3 Activation Boundaries（ReLU 稀疏激活模式的可微替代损失）</a></li><li class="toc-h3"><a href="#24-关系蒸馏层间-fsp-与样本间-rkd">2.4 关系蒸馏：层间 FSP 与样本间 RKD</a></li><li class="toc-h3"><a href="#25-六大蒸馏匹配维度对比总览">2.5 六大蒸馏匹配维度对比总览</a></li><li class="toc-h2"><a href="#三蒸馏训练范式演进与跨任务系统工程">三、蒸馏训练范式演进与跨任务系统工程</a></li><li class="toc-h3"><a href="#31-四大蒸馏拓扑架构对比offline-self-online-combined">3.1 四大蒸馏拓扑架构对比（Offline / Self / Online / Combined）</a></li><li class="toc-h3"><a href="#32-跨任务蒸馏视觉密集预测gan-与-llmvlm">3.2 跨任务蒸馏：视觉密集预测、GAN 与 LLM/VLM</a></li><li class="toc-h2"><a href="#四网络增强netaug破解微小模型欠拟合的逆向思维">四、网络增强（NetAug）：破解微小模型欠拟合的逆向思维</a></li><li class="toc-h3"><a href="#41-过拟合区-vs-欠拟合区为何-dropout-与数据增强会杀死小模型">4.1 过拟合区 vs 欠拟合区：为何 Dropout 与数据增强会“杀死”小模型？</a></li><li class="toc-h3"><a href="#42-netaug-权重共享梯度分解与训练代码骨架">4.2 NetAug 权重共享梯度分解与训练代码骨架</a></li><li class="toc-h2"><a href="#五高效神经网络核心构建模块macs参数量与峰值激活内存推导">五、高效神经网络核心构建模块：MACs、参数量与峰值激活内存推导</a></li><li class="toc-h3"><a href="#51-基准标准二维卷积standard-conv">5.1 基准：标准二维卷积（Standard Conv）</a></li><li class="toc-h3"><a href="#52-mobilenetv1深度可分离卷积depthwise-separable-convolution">5.2 MobileNetV1：深度可分离卷积（Depthwise Separable Convolution）</a></li><li class="toc-h3"><a href="#53-mobilenetv2倒残差块与线性瓶颈inverted-residual-amp-linear-bottleneck">5.3 MobileNetV2：倒残差块与线性瓶颈（Inverted Residual &amp;amp; Linear Bottleneck）</a></li><li class="toc-h3"><a href="#54-shufflenetv1-v2分组卷积通道混洗与访存代价-am-gm-证明">5.4 ShuffleNet（V1 / V2）：分组卷积、通道混洗与访存代价 AM-GM 证明</a></li><li class="toc-h3"><a href="#55-squeezenetfire-module-与小权重-vs-大激活权衡">5.5 SqueezeNet：Fire Module 与“小权重 vs 大激活”权衡</a></li><li class="toc-h3"><a href="#56-五大模块定量横向对比统一设定-hw56-cmathrmincmathrmout64-k3">5.6 五大模块定量横向对比（统一设定 $H=W=56, C_{\mathrm{in}}=C_{\mathrm{out}}=64, K=3$）</a></li><li class="toc-h2"><a href="#六深度推导与工程自测">六、深度推导与工程自测</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

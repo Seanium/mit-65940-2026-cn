@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 12：Transformer 与大语言模型（LLM）系统计算特征剖析 · 交互精学版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="Prefill 算力受限 vs Decode 带宽受限、KV Cache 增长与 LLM 量化异常值" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec12/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link active" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 12 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 12：Transformer 与大语言模型（LLM）系统计算特征剖析</h1>
+        <p class="chapter-subtitle">Prefill 算力受限 vs Decode 带宽受限、KV Cache 增长与 LLM 量化异常值</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec12/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本精学指南面向系统工程与硬件架构视角，在完整覆盖 MIT 6.5940 第 12 讲（Transformer 与 LLM）全部核心知识点的基础上，对讲义中高度浓缩的<strong>数学推导、硬件 Roofline 算术强度剖析、KV Cache 压缩架构演进（MHA $\to$ MQA $\to$ GQA $\to$ MLA）以及大模型激活异常值通道（Activation Outliers）</strong>进行全展开剖析，打通从算法公式到 GPU 显存带宽与量化加速（第 13–15 讲）的底层直觉。</p>
+<div class="callout"><p><strong>系统学习地图（Why Lecture 12 Matters）</strong>：在课程前半段（CNN 时代），效率瓶颈的核心是减少卷积 MAC/FLOPs；而进入 Transformer 与自回归大语言模型时代后，硬件瓶颈发生了根本性转移——<strong>Prefill 阶段是算力受限（Compute-Bound），Decode 阶段是极端显存带宽受限（Memory-Bandwidth-Bound），长上下文受限于 KV Cache 显存容量，而低比特量化受限于固定通道上的激活异常值（Outlier Channels）</strong>。理解本讲的每一处架构设计，本质上都是在理解如何对抗这四道硬件墙。</p>
+</div>
+<hr>
+<h2 id="一从前-transformer-到现代-transformer硬件并行性与数学机理">一、从前 Transformer 到现代 Transformer：硬件并行性与数学机理</h2>
+<figure class="book-figure"><img src="../../assets/images/lec12_s02.png" alt="Lecture 12 Slide 2：以 ChatGPT 为代表的大语言模型已经将 Transformer 推向通用计算底座" loading="lazy" /><figcaption>Lecture 12 Slide 2：以 ChatGPT 为代表的大语言模型已经将 Transformer 推向通用计算底座</figcaption></figure>
+<h3 id="11-序列建模的复杂度与并行度对比">1.1 序列建模的复杂度与并行度对比</h3>
+<p>在硬件执行层面，RNN、CNN 与 Self-Attention 的根本差异在于<strong>最长依赖路径长度（Path Length）</strong>与<strong>串行操作数（Sequential Operations）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">架构类型</th>
+<th style="text-align:center">每层计算复杂度</th>
+<th style="text-align:center">串行操作数（制约训练并行度）</th>
+<th style="text-align:center">任意两 Token 最大依赖路径</th>
+<th style="text-align:left">硬件执行特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>RNN / LSTM</strong></td>
+<td style="text-align:center">$O(N \cdot d^2)$</td>
+<td style="text-align:center">$O(N)$（严格串行）</td>
+<td style="text-align:center">$O(N)$（长程梯度衰减）</td>
+<td style="text-align:left">难以填满 GPU Tensor Cores，无法跨序列维并行</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>1D CNN（核宽 $k$）</strong></td>
+<td style="text-align:center">$O(k \cdot N \cdot d^2)$</td>
+<td style="text-align:center">$O(1)$（高度并行）</td>
+<td style="text-align:center">$O(\log_k N)$ 或 $O(N/k)$</td>
+<td style="text-align:left">并行性好，但缺乏全局长程语义路由能力</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Self-Attention</strong></td>
+<td style="text-align:center">$O(N^2 \cdot d)$</td>
+<td style="text-align:center">$O(1)$（训练/Prefill 全并行）</td>
+<td style="text-align:center">$O(1)$（任意两 token 一步直连）</td>
+<td style="text-align:left">训练与 Prefill 极度友好 Tensor Core GEMM；代价是 $O(N^2)$ 注意力矩阵与自回归 KV Cache</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="12-缩放点积注意力为什么必须除以-sqrtdk">1.2 缩放点积注意力：为什么必须除以 $\sqrt{d_k}$？</h3>
+<p>给定单头查询 $q \in \mathbb{R}^{d_k}$ 与键 $k \in \mathbb{R}^{d_k}$，假设其各分量独立同分布，满足零均值、单位方差：$\mathbb{E}[q_i] = \mathbb{E}[k_i] = 0$，$\text{Var}(q_i) = \text{Var}(k_i) = 1$。则点积内积 $z = q \cdot k = \sum_{i=1}^{d_k} q_i k_i$ 的均值与方差为：</p>
+<p>\[
+\mathbb{E}[z] = \sum_{i=1}^{d_k} \mathbb{E}[q_i]\mathbb{E}[k_i] = 0, \qquad \text{Var}(z) = \sum_{i=1}^{d_k} \text{Var}(q_i)\text{Var}(k_i) = d_k
+\]</p>
+<p>当头维度 $d_k = 128$ 时，点积标准差高达 $\sqrt{128} \approx 11.3$。若直接输入 Softmax，极大值与其余项的差值可达数十，导致 $\text{Softmax}(z)$ 坍缩为近似 <strong>One-Hot 分布</strong>。此时 Softmax 的雅可比矩阵：</p>
+<p>\[
+\frac{\partial p_i}{\partial z_j} = p_i(\delta_{ij} - p_j) \approx 0 \quad (\text{当 } p_i \to 1 \text{ 或 } 0)
+\]</p>
+<p>直接触发<strong>梯度消失</strong>。除以 $\sqrt{d_k}$ 后，$\text{Var}(z / \sqrt{d_k}) = 1$，使 Softmax 始终工作在梯度健康、非饱和的线性动态区间内。</p>
+<h3 id="13-注意力掩码与-pre-norm-梯度高速公路">1.3 注意力掩码与 Pre-Norm 梯度高速公路</h3>
+<figure class="book-figure"><img src="../../assets/images/lec12_s25.png" alt="Lecture 12 Slide 25：编码器全局双向掩码（Global）与解码器因果下三角掩码（Causal）" loading="lazy" /><figcaption>Lecture 12 Slide 25：编码器全局双向掩码（Global）与解码器因果下三角掩码（Causal）</figcaption></figure>
+<ul>
+<li><strong>硬件优化视角看因果掩码（Causal Mask）</strong>：在因果自注意力中，上三角一半元素恒被屏蔽（置为 $-\infty$）。现代算子如 <strong>FlashAttention</strong> 在 GPU SRAM 分块调度时直接跳过全掩码上三角 Block，使因果注意力在 Prefill 阶段的有效计算量直接减半（从 $4 B S^2 d$ 降至 $2 B S^2 d$ FLOPs）。</li>
+<li><strong>Pre-Norm 为何取代 Post-Norm</strong>：
+<ul>
+<li><strong>Post-Norm</strong>：$x_{l+1} = \text{LN}(x_l + F_l(x_l))$，反向传播经过 $L$ 层时，残差主干被连乘 $L$ 个 LayerNorm 雅可比矩阵，深层网络极易出现梯度爆炸/消失，必须依赖极精细的学习率 Warmup。</li>
+<li><strong>Pre-Norm</strong>：$x_{l+1} = x_l + F_l(\text{LN}(x_l))$，展开至第 $L$ 层得：</li>
+</ul>
+</li>
+</ul>
+<p>\[
+x_L = x_0 + \sum_{l=0}^{L-1} F_l(\text{LN}(x_l)) \implies \frac{\partial \mathcal{L}}{\partial x_0} = \frac{\partial \mathcal{L}}{\partial x_L}\left(I + \sum_{l=0}^{L-1}\frac{\partial F_l(\text{LN}(x_l))}{\partial x_0}\right)
+\]</p>
+<p>恒等项 $I$ 构成了贯通深层网络的<strong>无损梯度高速公路</strong>，因此 LLaMA、GPT-3 等深层模型一律采用 Pre-Norm（并进一步简化为去除均值中心化的 <strong>RMSNorm</strong> 以减少约 15%–30% 的归一化访存与归约开销）。</p>
+<hr>
+<h2 id="二现代-transformer-关键组件推导rope-与-swiglu">二、现代 Transformer 关键组件推导：RoPE 与 SwiGLU</h2>
+<h3 id="21-rope-旋转位置嵌入与上下文插值推导">2.1 RoPE 旋转位置嵌入与上下文插值推导</h3>
+<figure class="book-figure"><img src="../../assets/images/lec12_s45.png" alt="Lecture 12 Slide 45：RoPE 通过将特征拆分为二维旋转对，使 Q 与 K 内积自然仅依赖于相对位移 m-n" loading="lazy" /><figcaption>Lecture 12 Slide 45：RoPE 通过将特征拆分为二维旋转对，使 Q 与 K 内积自然仅依赖于相对位移 m-n</figcaption></figure>
+<p>对于维度为 $d$（偶数）的向量 $q_m, k_n \in \mathbb{R}^d$，RoPE 将其按相邻两维划分为 $d/2$ 个二维子平面。在第 $i$ 个子平面（基频 $\theta_i = b^{-2(i-1)/d}$，原始论文 $b = 10000$，Llama 3 增至 $b = 500000$）上，位置 $m$ 对应的 $2 \times 2$ 正交旋转矩阵为：</p>
+<p>\[
+R_{\theta_i, m} = \begin{pmatrix} \cos(m\theta_i) & -\sin(m\theta_i) \\ \sin(m\theta_i) & \cos(m\theta_i) \end{pmatrix}
+\]</p>
+<p>利用旋转矩阵的正交群性质 $R_{\theta_i, m}^T R_{\theta_i, n} = R_{\theta_i, n-m}$，位置 $m$ 的 Query 与位置 $n$ 的 Key 在旋转后的内积为：</p>
+<p>\[
+\left(R_{\Theta, m}^d q_m\right)^T \left(R_{\Theta, n}^d k_n\right) = q_m^T \left(R_{\Theta, m}^d\right)^T R_{\Theta, n}^d k_n = q_m^T R_{\Theta, n-m}^d k_n
+\]</p>
+<p><strong>工程实现细节</strong>：无需显式构造稀疏分块对角矩阵 $R_{\Theta, m}^d$（那样会带来 $O(d^2)$ 计算），只需用逐元素向量运算（$O(d)$ 复杂度）即可实现：</p>
+<pre><code class="hljs language-text">RoPE(x, m) = [x_1, x_2, ..., x_d] ⊙ [cos(mθ_1), cos(mθ_1), ..., cos(mθ_{d/2})]
+           + [-x_2, x_1, ..., x_{d-1}] ⊙ [sin(mθ_1), sin(mθ_1), ..., sin(mθ_{d/2})]
+</code></pre>
+<p><strong>为什么位置插值（Position Interpolation）有效？</strong>
+当模型仅在 $m \in [0, L_{\text{train}})$ 训练时，注意力网络只见过最大相对相角 $\Delta\phi_{\max} = L_{\text{train}} \theta_i$。直接外推到 $L' = s \cdot L_{\text{train}}$ 时，低频维度进入从未见过的分布外相角区导致注意力崩溃；而将频率缩放为 $\theta'_i = \theta_i / s$（等价于将位置映射为 $m' = m / s$），则所有相角均严格落在 $[0, L_{\text{train}}\theta_i]$ 的已训练插值区间内，仅需极少量长文本微调即可恢复高精度（后续如 NTK-aware / YaRN 则进一步按高频少缩放、低频多缩放保留局部高分辨率）。</p>
+<h3 id="22-swiglu-维度配比与算子融合">2.2 SwiGLU 维度配比与算子融合</h3>
+<figure class="book-figure"><img src="../../assets/images/lec12_s60.png" alt="Lecture 12 Slide 60：SwiGLU 与标准 FFN 对比、GeLU/Swish 曲线及困惑度基准测试结果" loading="lazy" /><figcaption>Lecture 12 Slide 60：SwiGLU 与标准 FFN 对比、GeLU/Swish 曲线及困惑度基准测试结果</figcaption></figure>
+<p>标准 FFN 含 2 个线性矩阵 $W_1 \in \mathbb{R}^{d \times 4d}$ 与 $W_2 \in \mathbb{R}^{4d \times d}$，总参数量为 $8d^2$。SwiGLU 含 3 个矩阵 $W_{\text{gate}}, W_{\text{up}} \in \mathbb{R}^{d \times d_{ff}}$ 与 $W_{\text{down}} \in \mathbb{R}^{d_{ff} \times d}$，为维持 $3 d \cdot d_{ff} = 8 d^2$ 的等参数预算，取：</p>
+<p>\[
+d_{ff} = \frac{8}{3} d \quad (\text{实际工程常向上对齐至 128 或 256 的整数倍以适配 Tensor Core Tile})
+\]</p>
+<p>例如 Llama-2-7B（$d=4096$）中 $\frac{8}{3} \times 4096 = 10922.7$，对齐 256 倍数后取 $d_{ff} = 11008$。在推理引擎（如 TensorRT-LLM、vLLM）中，通常将 $W_{\text{gate}}$ 和 $W_{\text{up}}$ 沿列拼接为一个融合权重矩阵 $W_{\text{gate\_up}} \in \mathbb{R}^{d \times 2d_{ff}}$，一次 GEMM 算完两路投影，再用单个融合 CUDA Kernel 完成 <code>SiLU(gate) * up</code>，显著减少全局显存读写次数。</p>
+<hr>
+<h2 id="三核心系统剖析prefill算力受限vs-decode访存受限">三、核心系统剖析：Prefill（算力受限）vs. Decode（访存受限）</h2>
+<p>这是理解一切 LLM 推理优化（批处理、量化、投机解码、KV 压缩、PD 分离）的<strong>第一性原理</strong>。</p>
+<h3 id="31-单层-transformer-的精确-flops-与访存量建模">3.1 单层 Transformer 的精确 FLOPs 与访存量建模</h3>
+<p>设模型隐藏维为 $d$，批大小为 $B$，当前步输入序列长度为 $S$（Prefill 时 $S = S_{\text{prompt}} \gg 1$；Decode 时 $S = 1$），历史上下文长度为 $S_{\text{ctx}}$，权重与激活精度为 FP16/BF16（每元素 $2\text{ Bytes}$），采用标准 MHA（$H \cdot d_h = d$）与 SwiGLU（$d_{ff} = \frac{8}{3}d$）：</p>
+<ol>
+<li><strong>线性投影层（Q, K, V, O + SwiGLU 三矩阵）</strong>：
+<ul>
+<li><strong>Q/K/V/O 权重参数</strong>：$4 d^2$，计算量 $8 B S d^2$ FLOPs；</li>
+<li><strong>SwiGLU 权重参数</strong>：$3 \cdot d \cdot \frac{8}{3}d = 8 d^2$，计算量 $16 B S d^2$ FLOPs；</li>
+<li><strong>单层线性投影总计</strong>：参数量 $P_{\text{layer}} = 12 d^2$，计算量 $\text{FLOPs}_{\text{linear}} = 24 B S d^2 = 2 B S P_{\text{layer}}$。</li>
+</ul>
+</li>
+<li><strong>自注意力核心（$QK^T$ 与 $PV$）</strong>：
+<ul>
+<li><strong>Prefill（因果掩码）</strong>：$\text{FLOPs}_{\text{attn, prefill}} = 2 \cdot 2 B S^2 d \times \frac{1}{2} = 2 B S^2 d$（全注意力为 $4 B S^2 d$）；</li>
+<li><strong>Decode（单 token 查询历史 $S_{\text{ctx}}$ 个 KV）</strong>：$\text{FLOPs}_{\text{attn, decode}} = 4 B S_{\text{ctx}} d$。</li>
+</ul>
+</li>
+</ol>
+<h3 id="32-roofline-算术强度arithmetic-intensity分水岭">3.2 Roofline 算术强度（Arithmetic Intensity）分水岭</h3>
+<p>硬件 <strong>Roofline 脊点（Ridge Point）</strong> 定义为峰值算力与 HBM 显存带宽之比：</p>
+<p>\[
+I^* = \frac{\text{Peak Compute (FLOPs/s)}}{\text{Memory Bandwidth (Bytes/s)}}
+\]</p>
+<p>以 <strong>NVIDIA H100 SXM5</strong> 为例：FP16 Tensor Core 稠密算力 $\approx 989\text{ TFLOPS}$，HBM3 带宽 $= 3.35\text{ TB/s}$，则脊点为：</p>
+<p>\[
+I^*_{\text{H100}} = \frac{989 \times 10^{12}}{3.35 \times 10^{12}} \approx \mathbf{295\text{ FLOPs/Byte}}
+\]</p>
+<p>任意算子若其算术强度 $I < 295\text{ FLOPs/Byte}$，就处于 <strong>Memory-Bandwidth-Bound（访存受限）</strong> 区间，算力单元大部分时间在空转等数据；若 $I \ge 295\text{ FLOPs/Byte}$，则进入 <strong>Compute-Bound（算力受限）</strong> 区间。</p>
+<h4>（1）线性层：Prefill GEMM vs. Decode GEMV</h4>
+<p>对于任一线性层 $Y = X W$（$X \in \mathbb{R}^{(BS) \times d_{\text{in}}}$，$W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}$，FP16 = 2 Bytes）：</p>
+<p>\[
+I_{\text{linear}} = \frac{\text{FLOPs}}{\text{Bytes}} = \frac{2 \cdot (B S) \cdot d_{\text{in}} \cdot d_{\text{out}}}{2 \cdot (d_{\text{in}} d_{\text{out}} + B S d_{\text{in}} + B S d_{\text{out}})} = \frac{1}{\frac{1}{BS} + \frac{1}{d_{\text{out}}} + \frac{1}{d_{\text{in}}}}
+\]</p>
+<ul>
+<li>
+<p><strong>Prefill 阶段（例如 $B = 1, S = 2048, d_{\text{in}} = d_{\text{out}} = 4096$）</strong>：</p>
+<ul>
+<li>$B S = 2048$ 与 $d$ 同量级，代入得：
+\[I_{\text{linear, prefill}} = \frac{1}{\frac{1}{2048} + \frac{1}{4096} + \frac{1}{4096}} \approx \mathbf{1024\text{ FLOPs/Byte}} \gg 295\]</li>
+<li><strong>结论</strong>：Prefill 阶段所有线性层均为大规模矩阵-矩阵乘（GEMM），权重从 HBM 读出一次被数千个 token 充分复用，处于<strong>强算力受限（Compute-Bound）</strong>，TTFT（首字延迟）由 GPU 峰值 TFLOPS 决定。</li>
+</ul>
+</li>
+<li>
+<p><strong>Decode 阶段（$S = 1$，单步只生成一个 token）</strong>：</p>
+<ul>
+<li>当 $B \ll d$ 时，$\frac{1}{d_{\text{in}}} + \frac{1}{d_{\text{out}}}$ 可忽略，于是得到极其简洁的黄金近似：
+\[I_{\text{linear, decode}} \approx \mathbf{B\text{ FLOPs/Byte}} \quad (\text{FP16 权重})\]</li>
+<li>当单并发 <strong>$B = 1$</strong> 时，算术强度仅 <strong>$1\text{ FLOP/Byte}$</strong>！H100 实际算力利用率不足 $\frac{1}{295} \approx \mathbf{0.34\%}$！每生成一个 token 都必须把全部模型权重（如 70B FP16 = 140 GB）从 HBM 搬运一遍，单步耗时下限 $\ge \frac{140\text{ GB}}{3.35\text{ TB/s}} \approx 41.8\text{ ms}$。</li>
+<li><strong>W4A16 权重量化为何能直接加速 Decode？</strong> 将权重压缩至 INT4（0.5 Byte/参数）后，搬运字节数降至 $1/4$，Decode 线性层算术强度直接提升 $4\times$（变为 $\approx 4 B$ FLOPs/Byte），单步显存读取延迟直接砍掉 75%！</li>
+</ul>
+</li>
+</ul>
+<h4>（2）自注意力层：为什么加大 Batch Size 拯救不了 MHA 的 Decode Attention？</h4>
+<p>这是最容易被忽视的关键陷阱！在 Decode 阶段（$S=1$），批内每个请求都有<strong>各自独立的历史上下文</strong>，它们的 KV Cache <strong>无法跨样本共享</strong>。对单层 MHA 注意力：</p>
+<ul>
+<li><strong>计算量</strong>：$\text{FLOPs}_{\text{attn}} = 4 B H S_{\text{ctx}} d_h$（$QK^T$ 占一半，$PV$ 占一半）；</li>
+<li><strong>访存量</strong>：必须从 HBM 读取该批次全部 $K, V$ 缓存（FP16）：$\text{Bytes}_{\text{attn}} \approx 2 \cdot (2 B H_{kv} S_{\text{ctx}} d_h) = 4 B H_{kv} S_{\text{ctx}} d_h$ Bytes。</li>
+</ul>
+<p>二者相除，分子分母中的 $B$ 与 $S_{\text{ctx}}$ <strong>全部消去</strong>：</p>
+<p>\[
+I_{\text{attn, decode}} = \frac{4 B H_q S_{\text{ctx}} d_h}{4 B H_{kv} S_{\text{ctx}} d_h} = \mathbf{\frac{H_q}{H_{kv}}\text{ FLOPs/Byte}} \quad (\text{FP16 KV Cache})
+\]</p>
+<div class="callout"><p><strong>核心架构洞察</strong>：</p>
+<ol>
+<li>在 <strong>MHA</strong>（$H_q = H_{kv}$）下，无论 Batch Size 增大到 64 还是 256，Decode 阶段的 Attention 算术强度永远锁死在 <strong>$1\text{ FLOP/Byte}$</strong>，绝对无法靠增大 Batch Size 走出 Memory-Bound！</li>
+<li><strong>GQA（$H_q / H_{kv} = r$）</strong> 让 $r$ 个不同的 Query 头复用同一个从 HBM 读入片上 SRAM 的 KV 头，使 Decode Attention 的算术强度直接提升 <strong>$r$ 倍</strong>（例如 GQA-8 从 $1$ 升至 $8\text{ FLOPs/Byte}$）——这不仅压缩了 $8\times$ 显存容量，更实打实削减了 $8\times$ 的 Attention 访存时间！</li>
+</ol>
+</div>
+<pre><code class="hljs language-text">  H100 SXM5 Roofline 模型 (FP16 Tensor Core = 989 TFLOPS, HBM3 = 3.35 TB/s)
+  性能 (TFLOPS)
+  1000 |                                   ____________________________  989 TFLOPS 算力天花板
+       |                                 /|            ● Prefill GEMM
+   300 |                               /  |              (I ≈ 1024, Compute-Bound)
+       |                             /    |
+   100 |                           /      |
+       |                         /   ● Decode Linear (B=64, I≈64)
+    30 |                       /          |
+       |                     /   ● GQA-8 Attn (I≈8)
+    10 |                   /              |
+       |                 /                |
+     3 |               ● Decode Linear (B=1, I≈1) &amp; MHA Attn (任意B, I≈1)
+       +---------------+------------------+-----------------------------&gt; 算术强度 I (FLOPs/Byte)
+       0.5             1                 295 (脊点 I*)                 2000
+</code></pre>
+<hr>
+<h2 id="四kv-cache-显存增长与压缩架构演进mha-to-mqa-to-gqa-to-mla">四、KV Cache 显存增长与压缩架构演进：MHA $\to$ MQA $\to$ GQA $\to$ MLA</h2>
+<h3 id="41-kv-cache-显存增长与权重反超临界点">4.1 KV Cache 显存增长与“权重反超临界点”</h3>
+<p>通用 KV Cache 显存公式（$b_{\text{KV}}$ 为每元素字节数，FP16 为 2，FP8/INT8 为 1，INT4 为 0.5）：</p>
+<p>\[
+\text{Mem}_{\text{KV}} = 2 \cdot B \cdot L \cdot H_{kv} \cdot d_h \cdot S \cdot b_{\text{KV}}
+\]</p>
+<p>何时 KV Cache 会超过 FP16 模型权重显存（$\text{Mem}_W \approx 2 \cdot 12 L d^2 = 24 L d^2$ Bytes，假设 MHA 时 $H_{kv} d_h = d$）？令 $\text{Mem}_{\text{KV}} = \text{Mem}_W$：</p>
+<p>\[
+4 B L d S = 24 L d^2 \implies (B \cdot S)^* = 6 d
+\]</p>
+<p>对 Llama-2-70B（$d = 8192$，若用 MHA），临界总 Token 数仅需 $(B \cdot S)^* = 6 \times 8192 \approx \mathbf{49{,}152\text{ tokens}}$（即 $BS = 24, S = 2048$ 或 $BS = 12, S = 4096$），KV Cache 就会超过整个 140 GB 的模型权重！</p>
+<p>下方交互计算器可以实时模拟上下文长度 $L$、KV 量化位宽与 GQA 头数对 70B 级模型 KV Cache 显存及 H100 单步读取延迟地板的影响：</p>
+<div data-widget="mit-kv-budget"></div>
+<h3 id="42-注意力-kv-压缩全景演进mha-to-mqa-to-gqa-to-mla">4.2 注意力 KV 压缩全景演进：MHA $\to$ MQA $\to$ GQA $\to$ MLA</h3>
+<p>除了讲义重点介绍的 <strong>MHA / MQA / GQA</strong>，现代超大规模开源模型（如 <strong>DeepSeek-V2 / DeepSeek-V3 / R1</strong>）进一步提出了 <strong>多头潜在注意力（Multi-Head Latent Attention, MLA）</strong>，实现了比 GQA 更高压缩率与更强表达能力的统一。</p>
+<pre><code class="hljs language-text">MHA (H个Q, H个K, H个V)     MQA (H个Q, 1个K, 1个V)     GQA (H个Q, G个K, G个V)     MLA (低秩联合潜在压缩)
+[Q1 Q2 ... QH]             [Q1 Q2 ... QH]             [Q1..Qr] ... [Q..QH]       h_t ──► W^DKV ──► c_t^KV (d_c 维)
+ │  │       │                \  |   /                  \  | /       \  | /            [仅缓存 c_t^KV + k_t^R!]
+[K1 K2 ... KH]                 [K1]                     [K1]   ...   [KG]        推理时矩阵吸收:
+[V1 V2 ... VH]                 [V1]                     [V1]   ...   [VG]        (q_t^C W^UK)^T · c_j^KV
+KV: 2·H·d_h                KV: 2·d_h                  KV: 2·G·d_h                KV: d_c + d_h^R  (远小于 2·G·d_h)
+</code></pre>
+<h4>MLA（Multi-Head Latent Attention）核心数学推导</h4>
+<ol>
+<li>
+<p><strong>低秩联合 KV 压缩</strong>：不再分别缓存庞大的 $K_t, V_t \in \mathbb{R}^{H d_h}$，而是将输入隐状态 $h_t \in \mathbb{R}^d$ 投影到一个极低维的共享潜在向量（Latent Vector）$c_t^{KV}$：
+\[c_t^{KV} = W^{DKV} h_t \in \mathbb{R}^{d_c} \qquad (d_c \ll H d_h, \text{ 例如 } d_c = 512)\]
+在训练或概念展开时，各头所需的 $K, V$ 通过上投影矩阵恢复：$k_t^C = W^{UK} c_t^{KV}$，$v_t^C = W^{UV} c_t^{KV}$。</p>
+</li>
+<li>
+<p><strong>推理期矩阵吸收技巧（Matrix Absorption）</strong>：如果推理时真把 $c_j^{KV}$ 还原成 $k_j^C$，访存并未省下。MLA 的精妙之处在于利用矩阵乘法结合律，将上投影矩阵 $W^{UK}$ <strong>直接吸收到 Query 侧</strong>：
+\[(q_t^C)^T k_j^C = (q_t^C)^T (W^{UK} c_j^{KV}) = \underbrace{\left((W^{UK})^T q_t^C\right)^T}_{\tilde{q}_t^C} c_j^{KV}\]
+同理，值上投影 $W^{UV}$ 可以直接与注意力输出矩阵 $W^O$ 相乘合并（$W^O W^{UV}$）。因此，<strong>Decode 阶段只需从 HBM 读取单一紧凑向量 $c_j^{KV}$，完全无需还原 K/V 矩阵！</strong></p>
+</li>
+<li>
+<p><strong>解耦 RoPE（Decoupled RoPE）解决位置编码冲突</strong>：
+如果在 $q_t^C, k_j^C$ 上直接施加位置依赖的旋转矩阵 $R_{\Theta, m}^d$，则 $(R_m q_t^C)^T (R_n W^{UK} c_j^{KV}) = (q_t^C)^T R_{n-m} W^{UK} c_j^{KV}$——中间夹着与位置相关的 $R_{n-m}$，导致 $W^{UK}$ <strong>无法跨位置吸收合并</strong>！MLA 的解决方案是将每个头的 Q/K 拆为<strong>无位置内容分量（$q^C, k^C$）</strong>与<strong>极小维度的共享 RoPE 分量（$q^R, k^R \in \mathbb{R}^{d_h^R}$，如 $d_h^R = 64$ 且所有头共享同一个 $k_t^R$）</strong>，最终注意力分数为两项之和：
+\[\text{Score}_{t, j} = \tilde{q}_t^C \cdot c_j^{KV} + \text{RoPE}(q_t^R, t)^T \text{RoPE}(k_j^R, j)\]</p>
+</li>
+</ol>
+<h4>四代注意力 KV Cache 架构综合对比（以 128 头、$d_h=128$ 为基准）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">架构</th>
+<th style="text-align:center">每层每 Token KV 缓存标量数</th>
+<th style="text-align:center">相对 MHA 压缩比</th>
+<th style="text-align:center">Decode Attention 算术强度（FP16）</th>
+<th style="text-align:left">表达能力与工程特点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>MHA</strong></td>
+<td style="text-align:center">$2 H d_h = 32{,}768$</td>
+<td style="text-align:center">$1\times$</td>
+<td style="text-align:center">$1$ FLOP/Byte</td>
+<td style="text-align:left">表达力强，但长上下文/大并发显存与带宽灾难</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GQA（$G=8$）</strong></td>
+<td style="text-align:center">$2 G d_h = 2{,}048$</td>
+<td style="text-align:center">$16\times$</td>
+<td style="text-align:center">$16$ FLOPs/Byte</td>
+<td style="text-align:left">Llama-2-70B / Llama-3 / Mistral 标配，实现简单、精度接近 MHA</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MQA（$G=1$）</strong></td>
+<td style="text-align:center">$2 d_h = 256$</td>
+<td style="text-align:center">$128\times$</td>
+<td style="text-align:center">$128$ FLOPs/Byte</td>
+<td style="text-align:left">极限省显存，但大模型训练稳定性与精度有损</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MLA（$d_c=512, d_h^R=64$）</strong></td>
+<td style="text-align:center">$d_c + d_h^R = \mathbf{576}$</td>
+<td style="text-align:center"><strong>$56.9\times$</strong></td>
+<td style="text-align:center">极高（所有头共享读取 $c_j^{KV}$）</td>
+<td style="text-align:left">通过低秩矩阵吸收兼具<strong>超低 KV 显存</strong>与 <strong>超过 MHA 的建模精度</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="五llm-激活异常值通道activation-outliers通往第-13-讲量化的桥梁">五、LLM 激活异常值通道（Activation Outliers）：通往第 13 讲量化的桥梁</h2>
+<p>当 Transformer 语言模型参数规模超过约 <strong>6.7B</strong> 时，系统工程师在尝试将其部署为高效 W8A8（INT8 权重 + INT8 激活）或 W4A4 推理时，会遭遇一个 CNN 时代从未出现过的严重硬件障碍——<strong>系统性涌现激活异常值（Systematic Emergent Activation Outliers）</strong>（Dettmers et al., <em>LLM.int8()</em>; Xiao et al., <em>SmoothQuant</em>; Lin et al., <em>AWQ</em>）。</p>
+<h3 id="51-硬件数据分布特征激活的摩天大楼-vs-权重的平原">5.1 硬件数据分布特征：激活的“摩天大楼” vs. 权重的“平原”</h3>
+<p>对典型大语言模型（如 OPT-13B、LLaMA-7B/70B）线性层输入激活 $X \in \mathbb{R}^{T \times C_{\text{in}}}$ 与权重 $W \in \mathbb{R}^{C_{\text{in}} \times C_{\text{out}}}$ 进行统计分析，会观察到高度不对称的几何分布：</p>
+<ul>
+<li><strong>权重矩阵 $W$ 极其平滑</strong>：绝大多数元素均匀分布在极窄区间内（如 $[-0.2, 0.2]$），极易量化。</li>
+<li><strong>激活矩阵 $X$ 存在极少数固定异常通道</strong>：仅占总通道数 <strong>$0.1\%\text{–}1\%$</strong> 的特定特征列（Channel），其幅值比其余 99% 正常通道高出 <strong>$20\times\text{–}100\times$</strong>（例如异常列幅值高达 $60\text{–}100$，正常列仅 $1\text{–}3$），且这些异常通道<strong>稳定地出现在序列中的几乎每一个 Token 上</strong>！</li>
+</ul>
+<pre><code class="hljs language-text">  激活矩阵 X [T tokens × C_in channels]                权重矩阵 W [C_in × C_out]
+  通道 j:   0  1  2  3  4  [5] 6  7  8  9             通道 i
+  tok 0:    1  2  1  1  2  [85] 1  2  1  1            row 0:  0.1 -0.2  0.1  0.2
+  tok 1:    2  1  1  2  1  [92] 2  1  2  1            row 1: -0.1  0.1  0.2 -0.1
+  tok 2:    1  1  2  1  1  [78] 1  1  1  2             ...
+  tok 3:    1  2  1  1  2  [89] 1  2  1  1            row 5:  0.2 -0.1  0.1 -0.2  &lt;-- 与 X 的异常列 j=5 相乘!
+                           ▲
+            固定异常通道 (Outlier Channel)
+            幅值比正常通道大 50×~100×，贯穿所有 Token！
+</code></pre>
+<h3 id="52-为什么传统-int8-量化会崩溃且-per-channel-激活量化无法直接上-tensor-core">5.2 为什么传统 INT8 量化会崩溃，且 Per-Channel 激活量化无法直接上 Tensor Core？</h3>
+<ol>
+<li><strong>Per-Tensor / Per-Token 激活量化的精度灾难</strong>：
+采用对称 INT8 量化时，量化步长由该行/张量最大值决定：$\Delta_X = \frac{\max |X|}{127}$。一旦第 5 列出现 $|X_{t,5}| = 92$，则 $\Delta_X \approx 0.72$；于是其余 99% 幅值在 $[-2, 2]$ 内的正常通道全部被粗暴舍入到 $\{-2, -1, 0, 1, 2\}$ 仅 <strong>2–3 个比特的有效动态范围</strong>，导致模型困惑度（PPL）彻底崩溃！</li>
+<li><strong>为什么不能直接给激活做 Per-Channel（按列）量化？</strong>
+考察矩阵乘法 $Y_{i, o} = \sum_{k=1}^{C_{\text{in}}} X_{i, k} W_{k, o}$。硬件 INT8 Tensor Core 要求先用整数乘加累加，最后再乘一个标量反量化系数。若对 $X$ 按列（$k$ 维）赋予不同缩放因子 $s_k^X$：
+\[Y_{i, o} = \sum_{k=1}^{C_{\text{in}}} \left(s_k^X \hat{X}_{i, k}\right)\left(s_o^W \hat{W}_{k, o}\right) = s_o^W \sum_{k=1}^{C_{\text{in}}} \mathbf{s_k^X} \cdot \hat{X}_{i, k} \hat{W}_{k, o}\]
+由于 $s_k^X$ 依赖于<strong>归约求和下标 $k$</strong>，它<strong>无法提取到求和号 $\sum_k$ 之外</strong>！这意味着每做一次乘加都必须切回浮点乘以 $s_k^X$，彻底丧失 INT8 Tensor Core 的吞吐优势！</li>
+</ol>
+<h3 id="53-数学等价迁移smoothquant-与-awq-的共同出发点">5.3 数学等价迁移：SmoothQuant 与 AWQ 的共同出发点</h3>
+<p>只要在 $X$ 和 $W$ 之间插入一对互逆的对角缩放矩阵 $\text{diag}(s)^{-1}\text{diag}(s) = I$，即可在<strong>不改变任何数学输出</strong>的前提下，把激活的列缩放 $s_k$ 离线吸收进权重矩阵 $W$（或前一层的 LayerNorm 参数 $\gamma$）：</p>
+<p>\[
+Y = X W = \underbrace{\left(X \cdot \text{diag}(s)^{-1}\right)}_{\hat{X}\ (\text{激活异常峰值被压平})} \cdot \underbrace{\left(\text{diag}(s) \cdot W\right)}_{\hat{W}\ (\text{权重平滑，足以吸收缩放})}
+\]</p>
+<ul>
+<li><strong>SmoothQuant（W8A8）</strong>：取 $s_j = \max(|X_{:,j}|)^\alpha / \max(|W_{j,:}|)^{1-\alpha}$（典型 $\alpha=0.5$），将量化难度从极难量化的激活平摊到极易量化的权重，使 $\hat{X}$ 可直接用 <strong>Per-Token INT8 Tensor Core</strong> 无损加速！</li>
+<li><strong>AWQ（W4A16）</strong>：发现在仅权重量化下，与激活异常通道对齐的那 <strong>1% 权重通道</strong> 决定了几乎全部量化误差；通过放大该 1% 显著权重通道 $s_j > 1$（同时等价缩小激活 $s_j^{-1}$）可大幅降低显著权重的相对舍入误差（详见第 13 讲精学指南）。</li>
+</ul>
+<hr>
+<h2 id="六缩放定律多模态-vlm-与-moe-系统权衡">六、缩放定律、多模态 VLM 与 MoE 系统权衡</h2>
+<h3 id="61-chinchilla-训练最优-vs-推理部署最优tco-视角">6.1 Chinchilla 训练最优 vs. 推理部署最优（TCO 视角）</h3>
+<p>在 Chinchilla 定律（Hoffmann et al., 2022）中，密集 Transformer 的训练计算量近似为 $C_{\text{train}} \approx 6 N D_{\text{train}}$（前向 $2 N$ + 反向对激活和权重求导 $4 N$），固定 $C_{\text{train}}$ 时精度最优的比例约为 $D_{\text{train}} \approx 20 N$（例如 7B 模型配 140B tokens）。</p>
+<p>但在真实生产环境中，一个模型训练一次会被在线推理数十亿甚至数万亿次。全生命周期总算力为：</p>
+<p>\[
+C_{\text{total}} = \underbrace{6 N D_{\text{train}}}_{\text{一次性训练成本}} + \underbrace{2 N D_{\text{infer}}}_{\text{长期推理服务成本}}
+\]</p>
+<p>当 $D_{\text{infer}} \gg D_{\text{train}}$ 时，第二项完全主导总拥有成本（TCO）。因此，<strong>缩小参数量 $N$、将训练数据 $D_{\text{train}}$ 推至 Chinchilla 最优点的 $10\times\text{–}100\times$</strong>（如 Llama-2-7B 训练 2T tokens、Llama-3-8B 训练 15.6T tokens），能以极小的单次推理延迟与显存换取媲美更大模型的精度。</p>
+<h3 id="62-多模态-vlm-的系统开销权衡flamingo-vs-palm-e-vila">6.2 多模态 VLM 的系统开销权衡（Flamingo vs. PaLM-E / VILA）</h3>
+<figure class="book-figure"><img src="../../assets/images/lec12_s82.png" alt="Lecture 12 Slide 82：VILA 视觉语言模型架构（冻结 ViT + 可训练投影器 + 视觉与文本 Token 拼接送入 LLM）与自动驾驶复杂场景推理" loading="lazy" /><figcaption>Lecture 12 Slide 82：VILA 视觉语言模型架构（冻结 ViT + 可训练投影器 + 视觉与文本 Token 拼接送入 LLM）与自动驾驶复杂场景推理</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">架构范式</th>
+<th style="text-align:left">代表模型</th>
+<th style="text-align:left">视觉融合机制</th>
+<th style="text-align:left">系统与推理效率特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>交叉注意力注入</strong></td>
+<td style="text-align:left"><strong>Flamingo</strong></td>
+<td style="text-align:left">冻结 LLM + Perceiver Resampler 将变长视觉图压缩为固定少数 tokens（如 27 $\to$ 5）+ 零初始化 $\tanh$ 门控交叉注意力</td>
+<td style="text-align:left"><strong>视觉 Token 数固定极短</strong>，不挤占文本上下文与自注意力 KV Cache；但新增交叉注意力层改变了标准 LLM 推理图结构</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>视觉 Token 直接输入</strong></td>
+<td style="text-align:left"><strong>PaLM-E / RT-2 / VILA</strong></td>
+<td style="text-align:left">ViT 提特征 $\to$ 投影器对齐到词嵌入维度 $\to$ 作为前缀 Token 与文本拼接送入统一 Decoder-only LLM</td>
+<td style="text-align:left"><strong>架构极其统一</strong>，直接复用所有现有 LLM 推理引擎、FlashAttention 与多模态图文交错能力；主要瓶颈在于高分辨率图像/多帧视频产生海量视觉 Token（例如单图 576+ tokens），急剧推高 Prefill 延迟与 KV Cache 占用，催生了 Token Pruning/Merging 优化</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="63-混合专家moe的系统双刃剑">6.3 混合专家（MoE）的系统双刃剑</h3>
+<ul>
+<li><strong>Prefill / 大吞吐优势</strong>：假设 8 选 2（Top-2）MoE，总参数量扩大 $4\times\text{–}8\times$，但每个 token 仅激活 2 个专家，单 token FLOPs 与稠密小模型持平，模型知识容量与困惑度显著提升。</li>
+<li><strong>容量因子 $C$ 的系统权衡</strong>：$\text{Capacity} = \frac{T}{E} \cdot C$。硬件执行偏好固定静态张量形状（避免动态内存分配）：$C$ 过小（如 $C=1.0$）会因路由负载不均引发 <strong>Token Dropping</strong> 损失精度；$C$ 过大（如 $C=1.5\text{–}2.0$）则导致大量空槽 <strong>Zero-Padding 浪费算力与显存</strong>。训练期通常需配合辅助负载均衡损失（Auxiliary Load-Balancing Loss）。</li>
+<li><strong>Decode 阶段的显存带宽悖论</strong>：在单并发（$B=1$）Decode 时，每个 token 只读 2 个专家的权重，确实比稠密大模型更快；但一旦并发度 $B$ 增大（例如 $B=32$），32 个 token 路由后几乎会<strong>击中全部 $E$ 个专家</strong>，导致系统必须从 HBM 读出所有专家权重，同时跨卡部署（Expert Parallelism）引入额外的 <strong>All-to-All 集合通信开销</strong>。</li>
+</ul>
+<hr>
+<h2 id="七深度推导与工程自测">七、深度推导与工程自测</h2>
+<details class="problem-details"><summary>深度自测 1：计算 Llama-3-70B（GQA）在 128K 长上下文下的 KV Cache 显存与 H100 推理瓶颈</summary><div class="details-body"><p><strong>题目</strong>：Llama-3-70B 采用 80 层（$L=80$）、64 个 Query 头（$H_q=64$）、8 个 KV 头（$H_{kv}=8$）、头维度 $d_h=128$。假设在单张 80 GB H100（HBM 带宽 $3.35\text{ TB/s}$）上尝试推理单条长度为 $S = 128\text{K} = 131{,}072$ 的 FP16 序列（$B=1$）：</p>
+<ol>
+<li>仅 KV Cache 本身占用多少 GB 显存？如果退回到标准 MHA（$H_{kv}=64$）会占用多少 GB？</li>
+<li>忽略模型权重读取时间，仅读取该 128K KV Cache 在 H100 上的单步 Decode 延迟地板是多少毫秒？</li>
+<li>如果将 KV Cache 量化为 INT4（每元素 0.5 Byte），显存占用与单步读取延迟分别变为多少？</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<ol>
+<li><strong>FP16 KV Cache 显存（GQA, $H_{kv}=8$）</strong>：
+<ul>
+<li>每 Token KV 大小：$2 \times 80 \times 8 \times 128 \times 2\text{ B} = 327{,}680\text{ B} = 320\text{ KB}$。</li>
+<li>128K 上下文总大小：$320\text{ KB} \times 131{,}072 = 41{,}943{,}040\text{ KB} = \mathbf{40.0\text{ GB}}$。</li>
+<li>若为 <strong>MHA（$H_{kv}=64$）</strong>：放大 $8\times$，高达 <strong>320.0 GB</strong>（仅 KV Cache 就需要 4 张 80 GB H100！）。</li>
+</ul>
+</li>
+<li><strong>H100 单步读取延迟地板（FP16 GQA）</strong>：
+\[t_{\text{KV, read}} = \frac{40.0\text{ GB}}{3.35\text{ TB/s}} \approx \mathbf{11.94\text{ ms/token}}\]
+注意这还不包含读取 70B 权重本身的耗时（W4A16 权重约 35 GB，读取另需 ~10.4 ms，合计单步 &gt;22 ms）。</li>
+<li><strong>INT4 KV Cache 量化收益</strong>：
+<ul>
+<li>显存降至 $40.0 / 4 = \mathbf{10.0\text{ GB}}$；</li>
+<li>单步 KV 读取延迟地板降至 $11.94 / 4 \approx \mathbf{2.99\text{ ms/token}}$。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>深度自测 2：为什么 Decode 阶段权重量化（W4A16）提速显著，而 Prefill 阶段 W4A16 反而可能变慢？</summary><div class="details-body"><p><strong>题目</strong>：在 NVIDIA H100 GPU 上运行 7B 模型推理，相比纯 FP16（W16A16），采用仅权重量化 <strong>W4A16</strong>（权重存 INT4，加载至寄存器后反量化为 FP16 与 FP16 激活做矩阵乘）：</p>
+<ol>
+<li>在 $B=1$ 的 <strong>Decode</strong> 阶段，理论加速比接近多少？为什么？</li>
+<li>在 $S=2048$ 的 <strong>Prefill</strong> 阶段，W4A16 为何往往没有加速，甚至略慢于 FP16？什么量化方案才能加速 Prefill？</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<ol>
+<li><strong>Decode 阶段（$B=1$）</strong>：线性层算术强度 $I_{\text{FP16}} \approx 1\text{ FLOP/Byte} \ll 295$，完全受限于 HBM 权重读取时间。W4A16 将权重字节数压缩为 $1/4$，只要反量化（INT4 $\to$ FP16）指令被掩藏在访存延迟之后，理论加速比接近 <strong>$3\times\text{–}4\times$</strong>（实际工程如 AWQ/Marlin 内核通常可达 $3.2\times\text{–}3.6\times$）。</li>
+<li><strong>Prefill 阶段（$S=2048$）</strong>：线性层算术强度 $I \approx 1024 \gg 295$，完全处于 <strong>Compute-Bound</strong>。W4A16 在计算核心上<strong>仍然使用 FP16 Tensor Core</strong>，不仅没有提升峰值算力，反而在寄存器内额外引入了 INT4 $\to$ FP16 的解包与反量化指令开销（占用 CUDA Core 发射周期），因此性能可能持平甚至略慢于原生 FP16。</li>
+<li><strong>如何加速 Prefill？</strong> 必须同时量化权重和激活（如 <strong>W8A8 INT8 / FP8</strong>，配合 SmoothQuant 解决激活异常值），从而切换到算力翻倍的 <strong>INT8 / FP8 Tensor Core</strong>（H100 FP8 稠密算力达 1979 TFLOPS，为 FP16 的 $2\times$）。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>深度自测 3：验证 MLA 矩阵吸收与解耦 RoPE 的必要性</summary><div class="details-body"><p><strong>题目</strong>：设 MLA 中单头维度 $d_h = 128$，头数 $H = 128$，低秩压缩维度 $d_c = 512$，解耦 RoPE 维度 $d_h^R = 64$。</p>
+<ol>
+<li>请从矩阵乘法结合律角度说明：若不使用解耦 RoPE，直接对上投影后的 $k_j = W^{UK} c_j^{KV}$ 施加 RoPE，为什么无法在 Decode 阶段消除 $k_j$ 的显式物化？</li>
+<li>对比该配置下 MLA 与 GQA-8（$H_{kv}=8$）的每层每 Token KV Cache 大小，并指出 MLA 矩阵吸收会略微增加哪一部分的计算量。</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<ol>
+<li><strong>RoPE 破坏结合律吸收的数学原因</strong>：
+若直接旋转，则第 $t$ 步 Query 与第 $j$ 步 Key 的内积为：
+\[(R_t q_t)^T (R_j W^{UK} c_j^{KV}) = q_t^T \left(R_t^T R_j\right) W^{UK} c_j^{KV} = q_t^T R_{j-t} W^{UK} c_j^{KV}\]
+矩阵 $R_{j-t}$ 依赖于<strong>每一个历史位置 $j$</strong>，且通常与投影矩阵 $W^{UK}$ <strong>不满足乘法交换律</strong>（$R_{j-t} W^{UK} \neq W^{UK} R_{j-t}$）。因此我们无法预先把 $W^{UK}$ 乘到 $q_t$ 侧生成统一的 $\tilde{q}_t$，必须针对每个历史位置 $j$ 重新恢复 $k_j$ 再做旋转，吸收失效。解耦 RoPE 将无位置语义通道与极窄的旋转位置通道分离，完美恢复了无位置分支的矩阵吸收能力。</li>
+<li><strong>显存对比与算力代偿</strong>：
+<ul>
+<li><strong>GQA-8</strong>：$2 \times 8 \times 128 = 2048$ 标量/token/层；</li>
+<li><strong>MLA</strong>：$d_c + d_h^R = 512 + 64 = \mathbf{576}$ 标量/token/层，比 GQA-8 还节省 <strong>$3.56\times$</strong>！</li>
+<li><strong>代偿点</strong>：在矩阵吸收模式下，每个头的有效查询向量维度从 $d_h = 128$ 变为 $d_c = 512$（与 $c_j^{KV} \in \mathbb{R}^{512}$ 做点积），单步 Attention 点积 FLOPs 比标准 MHA 增加了 $d_c / d_h = 4\times$；但由于 Decode 阶段极度 Memory-Bound，多出来的算力几乎全部被冗余的 Tensor Core 空闲算力吸收，端到端延迟反而大幅下降！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec11/"><span class="pager-dir">← 上一节 (Lec 11)</span><span class="pager-title">L11 TinyEngine 推理引擎</span></a>
+        <a class="pager-card next" href="../lec13/"><span class="pager-dir">下一节 (Lec 13) →</span><span class="pager-title">L13 LLM 高效推理部署</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一从前-transformer-到现代-transformer硬件并行性与数学机理">一、从前 Transformer 到现代 Transformer：硬件并行性与数学机理</a></li><li class="toc-h3"><a href="#11-序列建模的复杂度与并行度对比">1.1 序列建模的复杂度与并行度对比</a></li><li class="toc-h3"><a href="#12-缩放点积注意力为什么必须除以-sqrtdk">1.2 缩放点积注意力：为什么必须除以 $\sqrt{d_k}$？</a></li><li class="toc-h3"><a href="#13-注意力掩码与-pre-norm-梯度高速公路">1.3 注意力掩码与 Pre-Norm 梯度高速公路</a></li><li class="toc-h2"><a href="#二现代-transformer-关键组件推导rope-与-swiglu">二、现代 Transformer 关键组件推导：RoPE 与 SwiGLU</a></li><li class="toc-h3"><a href="#21-rope-旋转位置嵌入与上下文插值推导">2.1 RoPE 旋转位置嵌入与上下文插值推导</a></li><li class="toc-h3"><a href="#22-swiglu-维度配比与算子融合">2.2 SwiGLU 维度配比与算子融合</a></li><li class="toc-h2"><a href="#三核心系统剖析prefill算力受限vs-decode访存受限">三、核心系统剖析：Prefill（算力受限）vs. Decode（访存受限）</a></li><li class="toc-h3"><a href="#31-单层-transformer-的精确-flops-与访存量建模">3.1 单层 Transformer 的精确 FLOPs 与访存量建模</a></li><li class="toc-h3"><a href="#32-roofline-算术强度arithmetic-intensity分水岭">3.2 Roofline 算术强度（Arithmetic Intensity）分水岭</a></li><li class="toc-h2"><a href="#四kv-cache-显存增长与压缩架构演进mha-to-mqa-to-gqa-to-mla">四、KV Cache 显存增长与压缩架构演进：MHA $\to$ MQA $\to$ GQA $\to$ MLA</a></li><li class="toc-h3"><a href="#41-kv-cache-显存增长与权重反超临界点">4.1 KV Cache 显存增长与“权重反超临界点”</a></li><li class="toc-h3"><a href="#42-注意力-kv-压缩全景演进mha-to-mqa-to-gqa-to-mla">4.2 注意力 KV 压缩全景演进：MHA $\to$ MQA $\to$ GQA $\to$ MLA</a></li><li class="toc-h2"><a href="#五llm-激活异常值通道activation-outliers通往第-13-讲量化的桥梁">五、LLM 激活异常值通道（Activation Outliers）：通往第 13 讲量化的桥梁</a></li><li class="toc-h3"><a href="#51-硬件数据分布特征激活的摩天大楼-vs-权重的平原">5.1 硬件数据分布特征：激活的“摩天大楼” vs. 权重的“平原”</a></li><li class="toc-h3"><a href="#52-为什么传统-int8-量化会崩溃且-per-channel-激活量化无法直接上-tensor-core">5.2 为什么传统 INT8 量化会崩溃，且 Per-Channel 激活量化无法直接上 Tensor Core？</a></li><li class="toc-h3"><a href="#53-数学等价迁移smoothquant-与-awq-的共同出发点">5.3 数学等价迁移：SmoothQuant 与 AWQ 的共同出发点</a></li><li class="toc-h2"><a href="#六缩放定律多模态-vlm-与-moe-系统权衡">六、缩放定律、多模态 VLM 与 MoE 系统权衡</a></li><li class="toc-h3"><a href="#61-chinchilla-训练最优-vs-推理部署最优tco-视角">6.1 Chinchilla 训练最优 vs. 推理部署最优（TCO 视角）</a></li><li class="toc-h3"><a href="#62-多模态-vlm-的系统开销权衡flamingo-vs-palm-e-vila">6.2 多模态 VLM 的系统开销权衡（Flamingo vs. PaLM-E / VILA）</a></li><li class="toc-h3"><a href="#63-混合专家moe的系统双刃剑">6.3 混合专家（MoE）的系统双刃剑</a></li><li class="toc-h2"><a href="#七深度推导与工程自测">七、深度推导与工程自测</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

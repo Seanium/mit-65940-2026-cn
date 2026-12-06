@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 07：神经架构搜索（NAS）I——搜索空间、搜索策略与评估效率 · 交互精学版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="RL/进化/可微搜索（DARTS）、Weight Sharing 与硬件延迟查表代理模型" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec07/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link active" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 07 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 07：神经架构搜索（NAS）I——搜索空间、搜索策略与评估效率</h1>
+        <p class="chapter-subtitle">RL/进化/可微搜索（DARTS）、Weight Sharing 与硬件延迟查表代理模型</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec07/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>前序课程（剪枝与量化）解决的是<strong>“给定网络拓扑后，如何削减冗余参数与比特精度”</strong>的问题；而第 7 讲的<strong>神经架构搜索（Neural Architecture Search, NAS）</strong>将优化视角前移至设计源头——<strong>直接搜索面向目标硬件约束（延迟、能耗、峰值 SRAM）的最优网络拓扑本身</strong>。本精学指南按系统工程与数学推导双线展开，补齐讲义中高度浓缩的算子峰值内存账本、搜索空间组合计数、RL/进化/DARTS 双层优化完整推导、权重共享超网（Weight-Sharing Supernet）机理，以及硬件延迟查表（LUT）代理模型的工程实现细节。</p>
+<hr>
+<h2 id="1-全局定位与学习地图为什么需要硬件感知-nas">1. 全局定位与学习地图：为什么需要硬件感知 NAS</h2>
+<p>在 AI 系统效率优化全栈中，手工架构设计（如 ResNet、MobileNet、ShuffleNet）面临两个结构性瓶颈：</p>
+<ol>
+<li><strong>高维耦合爆炸</strong>：深度、宽度、卷积核尺寸、扩张倍率、输入分辨率与连接拓扑之间存在强非线性交互，人工枚举仅能覆盖设计空间的沧海一粟；</li>
+<li><strong>硬件异构鸿沟</strong>：同一网络在云端 GPU（H100/V100，高算力、大显存、高并行度）、移动端 SoC（iPhone/Pixel，受限带宽与功耗）与微控制器 MCU（STM32，256–512 KB SRAM 死线）上的延迟瓶颈截然不同，单一手工骨架无法同时处于多端帕累托最优。</li>
+</ol>
+<p>NAS 将架构设计形式化为一个带硬件约束的优化闭环：</p>
+<pre><code class="hljs language-text">+-------------------------------------------------------------------------+
+|                        NAS 自动化闭环系统框架                            |
++-------------------------------------------------------------------------+
+|                                                                         |
+|   [1. 搜索空间 Search Space A]                                           |
+|       |-- Cell-level (NASNet / DARTS 微观 DAG)                          |
+|       |-- Network-level (OFA / ProxylessNAS 宏观深度/宽度/核/分辨率)     |
+|       +-- TinyNAS 约束过滤空间 (SRAM/Flash 合法子网 FLOPs CDF 最大化)    |
+|                     |                                                   |
+|                     v  采样/松弛候选架构 alpha in A                      |
+|   [2. 搜索策略 Search Strategy] &lt;-------- 梯度 / 奖励 / 适应度反馈 ------+
+|       |-- Grid / Random (EfficientNet 复合缩放)                          |
+|       |-- RL Controller (REINFORCE 策略梯度)                             |
+|       |-- Differentiable (DARTS 双层优化 / ProxylessNAS 二值门)          |
+|       +-- Evolutionary (变异 + 交叉 + 老化锦标赛选择)                    |
+|                     |                                                   |
+|                     v  送入快速评估代理                                  |
+|   [3. 性能与硬件评估 Performance &amp; Hardware Estimation]                  |
+|       |-- 精度评估：独立重训 -&gt; 权重共享超网 (Supernet) -&gt; 精度预测器     |
+|       +-- 硬件评估：FLOPs(失真) -&gt; 实测延迟查表 (LUT) / 延迟回归器        |
+|                                                                         |
++-------------------------------------------------------------------------+
+</code></pre>
+<hr>
+<h2 id="2-算子复杂度与内存账本从原语到-inverted-bottleneck-的显存陷阱">2. 算子复杂度与内存账本：从原语到 Inverted Bottleneck 的“显存陷阱”</h2>
+<p>要理解 NAS 为什么在不同硬件上偏爱截然不同的算子组合，必须先从 <strong>MACs（算力）</strong>、<strong>Params（权重存储）</strong>、<strong>Arithmetic Intensity（计算强度，MACs/Byte）</strong> 与 <strong>Peak Activation（峰值激活内存）</strong> 四个维度审视经典算子。</p>
+<h3 id="21-原语算子的计算强度与硬件瓶颈对比">2.1 原语算子的计算强度与硬件瓶颈对比</h3>
+<p>取单样本 $n=1$、空间尺寸 $H \times W$、相同输入输出通道 $c_i = c_o = C$、核尺寸 $k \times k$（假设步长 $s=1$、FP16 每元素 2 Bytes）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">算子类型</th>
+<th style="text-align:left">MACs</th>
+<th style="text-align:left">Params</th>
+<th style="text-align:left">近似激活访存（读+写，元素数）</th>
+<th style="text-align:left">硬件特征与瓶颈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Linear</strong> ($C\to C$)</td>
+<td style="text-align:left">$C^2$</td>
+<td style="text-align:left">$C^2$</td>
+<td style="text-align:left">$2C$</td>
+<td style="text-align:left">批尺寸 $n=1$ 时权重主导，<strong>访存受限</strong>；大 batch 时转为算力受限</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2D Conv</strong> ($k\times k$)</td>
+<td style="text-align:left">$C^2 k^2 HW$</td>
+<td style="text-align:left">$C^2 k^2$</td>
+<td style="text-align:left">$2C HW$</td>
+<td style="text-align:left">高计算强度 $\propto \min(C, HW)$，GPU Tensor Core 利用率高</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Grouped Conv</strong> ($g$ 组)</td>
+<td style="text-align:left">$\frac{C^2 k^2 HW}{g}$</td>
+<td style="text-align:left">$\frac{C^2 k^2}{g}$</td>
+<td style="text-align:left">$2C HW$</td>
+<td style="text-align:left">算力降为 $1/g$，但激活读写量不变，计算强度降至 $1/g$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Depthwise Conv</strong> ($g=C$)</td>
+<td style="text-align:left">$C k^2 HW$</td>
+<td style="text-align:left">$C k^2$</td>
+<td style="text-align:left">$2C HW$</td>
+<td style="text-align:left">计算强度极低（$\approx k^2/4$ MACs/Byte），<strong>严重受限于访存带宽</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$1\times 1$ Pointwise Conv</strong></td>
+<td style="text-align:left">$C^2 HW$</td>
+<td style="text-align:left">$C^2$</td>
+<td style="text-align:left">$2C HW$</td>
+<td style="text-align:left">等价于 $(HW \times C) \cdot (C \times C)$ GEMM，极易铺满矩阵计算单元</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>工程直觉：为什么 Depthwise Conv 的“低 MACs”常常换不来“同比例低延迟”？</strong><br>
+以 $3\times 3$ 深度卷积为例，每个空间输出像素仅执行 $9$ 次 MAC，却至少需要读取输入特征并写回输出特征（共 2 个元素）。即便权重完全常驻片上寄存器，其理论算术强度上限也仅约 $9\text{ MACs} / (2 \times 2\text{ B}) = 2.25\text{ MACs/Byte}$。在现代 GPU（拐点 $>100\text{ FLOPs/Byte}$）上，深度卷积深陷 Roofline 左侧带宽斜坡，因此 <strong>GPU 架构搜索（如 ProxylessNAS-GPU）会倾向减少细碎的 DW-Conv、改用更大核或更少的层数以降低访存和 kernel launch 开销</strong>。</p>
+</div>
+<h3 id="22-bottleneck-vs-inverted-bottleneck定量推导与峰值激活爆炸">2.2 Bottleneck vs Inverted Bottleneck：定量推导与峰值激活爆炸</h3>
+<h4>（1）ResNet-50 Bottleneck（先压缩 $4\times$，后恢复）</h4>
+<p>设主干通道 $C_{\text{in}} = C_{\text{out}} = 2048$，中间瓶颈通道 $C_{\text{mid}} = 512$：</p>
+<ul>
+<li>瓶颈块总 MACs：
+\[\underbrace{2048 \cdot 512 \cdot HW}_{1\times 1\text{ 降维}} + \underbrace{512 \cdot 512 \cdot 9 \cdot HW}_{3\times 3\text{ 卷积}} + \underbrace{512 \cdot 2048 \cdot HW}_{1\times 1\text{ 升维}} = 512^2 \cdot HW \cdot (4 + 9 + 4) = 17 \cdot 512^2 \cdot HW\]</li>
+<li>直接 $3\times 3$ 卷积（$2048\to 2048$）MACs：
+\[2048^2 \cdot 9 \cdot HW = (4 \cdot 512)^2 \cdot 9 \cdot HW = 144 \cdot 512^2 \cdot HW\]</li>
+<li><strong>压缩比</strong>：MACs 与 Params 同时缩减 $144 / 17 \approx \mathbf{8.5\times}$，且中间层特征图通道缩小 $4\times$，<strong>对峰值激活极其友好</strong>。</li>
+</ul>
+<h4>（2）MobileNetV2 Inverted Bottleneck（先扩张 $6\times$，后压缩）</h4>
+<p>设入口通道 $N = 160$，扩张倍率 $t = 6 \implies 6N = 960$：</p>
+<ul>
+<li>倒瓶颈块总 MACs：
+\[\underbrace{160 \cdot 960 \cdot HW}_{1\times 1\text{ 扩张 }(48.6\%)} + \underbrace{960 \cdot 9 \cdot HW}_{3\times 3\text{ DW }(2.7\%)} + \underbrace{960 \cdot 160 \cdot HW}_{1\times 1\text{ 压缩 }(48.6\%)} = 960 \cdot HW \cdot 329\]</li>
+<li>注意到两个关键工程事实：
+<ol>
+<li><strong>算力高度集中于 $1\times 1$ 卷积</strong>：两层 $1\times 1$ 卷积占了 $320 / 329 = \mathbf{97.3\%}$ 的 MACs 与参数量，这直接催生了 <strong>ShuffleNet</strong>（将 $1\times 1$ 卷积改为分组卷积 + Channel Shuffle）；</li>
+<li><strong>峰值激活内存爆炸（Memory Bottleneck）</strong>：虽然参数量大幅下降（如 MobileNetV2-1.4× 较 ResNet-50 参数减少 $4.3\times$，MobileNetV2-0.75 较 ResNet-18 参数减少 $4.6\times$），但在推理执行 <code>3x3 DW-Conv</code> 这一瞬间，SRAM/DRAM 必须<strong>同时驻留输入激活（$6N\cdot H\cdot W$）、输出激活（$6N\cdot H\cdot W$）以及旁路残差分支（$N\cdot H\cdot W$）</strong>！</li>
+</ol>
+</li>
+</ul>
+<pre><code class="hljs language-text">MobileNetV2 Inverted Bottleneck 推理时片上内存瞬时占用（假设无算子融合）：
+
+输入张量 (N×H×W) ---------+------------------------------------------+--&gt; (+) 输出 (N×H×W)
+                          |  [残差分支需全程保活: N·H·W]              |
+                          v
+                   [1x1 Expand Conv]  --&gt; 张量 A: 6N·H·W
+                          |
+                          v
+                   [3x3 DW-Conv]      --&gt; 张量 B: 6N·H·W   &lt;== 峰值内存点！
+                          |                                    Peak = N + 6N + 6N = 13·N·H·W
+                          v                                    (远高于 ResNet Bottleneck!)
+                   [1x1 Project Conv] --&gt; 张量 C: N·H·W
+</code></pre>
+<p>因此，讲义 Slide 31 揭示了端侧部署中最容易踩坑的悖论：</p>
+<ul>
+<li><strong>训练态（FP32, BS=16）</strong>：MobileNetV2-1.4× 参数仅 24 MB（vs ResNet-50 102 MB），但激活显存高达 <strong>707 MB</strong>（反超 ResNet-50 的 626 MB，$1.1\times$）；</li>
+<li><strong>推理态（INT8, BS=1）</strong>：MobileNetV2-0.75 参数仅为 ResNet-18 的 $1/4.6$，但峰值激活内存却是其 <strong>$1.8\times$</strong>！这为后文 TinyML（MCUNet）把“内存约束”纳入搜索空间设计埋下核心伏笔。</li>
+</ul>
+<h3 id="23-transformer-多头自注意力mhsa的计算复杂度">2.3 Transformer 多头自注意力（MHSA）的计算复杂度</h3>
+<figure class="book-figure"><img src="../../assets/images/lec07_s35.png" alt="Lecture 7 Slide 35：Transformer 多头自注意力（MHSA）四步计算流程、单头投影公式与示例句注意力权重热力图" loading="lazy" /><figcaption>Lecture 7 Slide 35：Transformer 多头自注意力（MHSA）四步计算流程、单头投影公式与示例句注意力权重热力图</figcaption></figure>
+<p>对于序列长度 $L$、模型隐藏维度 $d$、注意力头数 $h$（每头维度 $d_k = d/h$）：</p>
+<ol>
+<li><strong>Q/K/V 线性投影与输出投影 $W^O$</strong>：共 4 次 $(L \times d) \cdot (d \times d)$ 矩阵乘，总计 $4 L d^2$ MACs；</li>
+<li><strong>多头缩放点积注意力</strong>：每个头计算 $Q_i K_i^T$（$L \times d_k \times L$）与 $\text{Attn}_i V_i$（$L \times L \times d_k$），汇总 $h$ 个头共计 $2 L^2 d$ MACs，且产生 $h \cdot L^2$ 的注意力分数矩阵峰值内存。</li>
+</ol>
+<p>总计算量 $\text{MACs}_{\text{MHSA}} = 4 L d^2 + 2 L^2 d$ 清楚地表明：短序列时由线性投影 $O(Ld^2)$ 主导，长序列（或高分辨率 ViT）时由二次注意力 $O(L^2 d)$ 主导，这也是后续 Transformer NAS（如 HAT、AutoFormer）重点搜索头数 $h$、嵌入维度 $d$ 与 QKV 维度的根本原因。</p>
+<hr>
+<h2 id="3-搜索空间工程cell-level-vs-network-level-与-tinyml-空间优化">3. 搜索空间工程：Cell-Level vs Network-Level 与 TinyML 空间优化</h2>
+<h3 id="31-cell-level-搜索空间组合规模推导与硬件碎片化问题">3.1 Cell-Level 搜索空间：组合规模推导与硬件碎片化问题</h3>
+<figure class="book-figure"><img src="../../assets/images/lec07_s44.png" alt="Lecture 7 Slide 44：NASNet 单元级搜索空间——宏观骨架与搜索得到的 Normal Cell 及 Reduction Cell 内部有向无环图结构" loading="lazy" /><figcaption>Lecture 7 Slide 44：NASNet 单元级搜索空间——宏观骨架与搜索得到的 Normal Cell 及 Reduction Cell 内部有向无环图结构</figcaption></figure>
+<p>在 NASNet 中，每个 Cell 由 $B$ 个隐节点块构成，每块选择 2 个输入隐状态、2 个变换算子（共 $M$ 种）和 1 种合并方式（共 $N$ 种）：</p>
+<ul>
+<li><strong>简化固定输入假设（讲义 Slide 47）</strong>：若每步均固定从 2 个候选输入（$h_{i-1}, h_i$）中可重复选取，则总架构数为：
+\[|\mathcal{A}_{\text{simplified}}| = (2 \times 2 \times M \times M \times N)^B = 4^B M^{2B} N^B\]
+代入 $M=5, N=2, B=5$ 即得 $200^5 = 3.2 \times 10^{11}$。</li>
+<li><strong>动态增长输入集（完整 NASNet 设定）</strong>：第 $b$ 步（$b = 1, \dots, B$）不仅可以从 $(h_{i-1}, h_i)$ 中选，还可以从前面已生成的 $b-1$ 个隐节点中选，共有 $(b+1)$ 个可选隐状态！此时无序去重前的空间规模暴增至：
+\[|\mathcal{A}_{\text{exact}}| = \prod_{b=1}^{B} \big((b+1)^2 M^2 N\big) = \big((B+1)!\big)^2 M^{2B} N^B\]
+当 $M=5, N=2, B=5$ 时，$(6!)^2 \times 5^{10} \times 2^5 \approx 1.6 \times 10^{14}$（即便对双输入无序性与同构图去重，规模依然远超 $10^{12}$）。</li>
+</ul>
+<div class="callout"><p><strong>硬件架构视角：为什么工业界后来从 Cell-level 普遍转向 Network-level 搜索空间？</strong><br>
+观察 Slide 44 右下角的 Normal / Reduction Cell 可见，Cell-level 搜出的网络通常具有<strong>高分支度、极度碎片化的有向无环图（Fragmented Multi-branch DAG）</strong>：</p>
+<ol>
+<li><strong>并行度与访存灾难</strong>：多条并行小算子路径无法充分占满 GPU/NPU 宽向量单元，且中间所有分支输出都必须在最终 <code>concat</code> 前常驻片上内存，极大推高 MCU 的峰值 SRAM；</li>
+<li><strong>跨层同构局限</strong>：强制整网所有阶段复用同一个 Cell 拓扑，无法满足“浅层高分辨率需轻算子保显存、深层低分辨率需大核/宽通道提语义”的异构硬件需求。</li>
+</ol>
+</div>
+<h3 id="32-network-level-搜索空间弹性维度解耦">3.2 Network-Level 搜索空间：弹性维度解耦</h3>
+<figure class="book-figure"><img src="../../assets/images/lec07_s50.png" alt="Lecture 7 Slide 50：Once-for-All 网络级搜索空间的宽度（通道数）维度示意图，展示各 Stage 弹性通道候选与不同宽度子网结构" loading="lazy" /><figcaption>Lecture 7 Slide 50：Once-for-All 网络级搜索空间的宽度（通道数）维度示意图，展示各 Stage 弹性通道候选与不同宽度子网结构</figcaption></figure>
+<p>Network-level 搜索空间（如 ProxylessNAS、MnasNet、FBNet、OFA、Auto-DeepLab）采用<strong>硬件友好的链式宏观骨架（Chain-structured Backbone）</strong>，在四个正交维度上开放逐层/逐阶段弹性配置：</p>
+<ul>
+<li><strong>深度（Depth）</strong>：通过跳过 Stage 末端的残差块实现弹性层数（如 OFA ResNet 四个 Stage 分别取 $[1,2,3], [2,3,4], [3,5,7,9], [1,2,3]$，深度组合数 $3\times 3\times 4\times 3 = 108$）；</li>
+<li><strong>宽度（Width）</strong>：按通道重要性排序后切片截取前 $C_s$ 个通道（Slide 50）；</li>
+<li><strong>卷积核尺寸（Kernel Size）</strong>：同一层内部通过权重共享中心子核（$7\times 7 \supset 5\times 5 \supset 3\times 3$）实现多尺度感受野切换；</li>
+<li><strong>输入分辨率（Resolution）</strong>：全卷积特征提取器天然支持多分辨率输入（$128^2 \sim 256^2$），只需调整最终 Global AvgPool；</li>
+<li><strong>宏观下采样拓扑（Auto-DeepLab）</strong>：面向密集预测（分割/检测），用二维层-步长格点统一建模 DeepLabv3、U-Net 与 Stacked Hourglass。</li>
+</ul>
+<h3 id="33-面向-tinyml-的自动化搜索空间优化mcunet-tinynas">3.3 面向 TinyML 的自动化搜索空间优化（MCUNet / TinyNAS）</h3>
+<figure class="book-figure"><img src="../../assets/images/lec07_s55.png" alt="Lecture 7 Slide 55：Mobile AI 与 TinyML 硬件约束对比——微控制器在延迟与能耗之外面临严苛的内存（SRAM/Flash）约束" loading="lazy" /><figcaption>Lecture 7 Slide 55：Mobile AI 与 TinyML 硬件约束对比——微控制器在延迟与能耗之外面临严苛的内存（SRAM/Flash）约束</figcaption></figure>
+<p>对比三级硬件平台的存储鸿沟：</p>
+<ul>
+<li><strong>云端 GPU（NVIDIA V100）</strong>：16–32 GB HBM2；</li>
+<li><strong>移动端手机（iPhone 11）</strong>：4 GB LPDDR4X；</li>
+<li><strong>物联网 MCU（STM32F746）</strong>：仅 <strong>320 KB SRAM（存激活）+ 1 MB Flash（存权重）</strong>——比云端小 <strong>5 个数量级</strong>！</li>
+</ul>
+<p>在如此严苛的硬边界下，候选网络 $\alpha$ 必须在整个前向图拓扑中严格满足双内存约束：</p>
+<p>\[\text{Flash}(\alpha) = \sum_{l=1}^{L} |W^{(l)}| \cdot b_w \le M_{\text{Flash}}, \qquad \text{PeakSRAM}(\alpha) = \max_{l=1,\dots,L} \Big(\text{Mem}_{\text{live}}^{(l)}(\alpha)\Big) \le M_{\text{SRAM}}\]</p>
+<p>其中 $\text{Mem}_{\text{live}}^{(l)}$ 为执行第 $l$ 层时所有存活张量（输入特征、输出特征与活跃残差张量）之和。</p>
+<p><strong>TinyNAS 的搜索空间自动优化机制</strong>：<br>
+搜索空间本身由宏观超参数（例如输入分辨率 $R \in \{48, 64, \dots, 224\}$ 与全局宽度倍率 $W \in \{0.2, 0.3, \dots, 1.0\}$）参数化为 $\mathcal{S}(R, W)$。如果 $R$ 过大，$W$ 就必须压得很小才能塞进 320 KB SRAM；如果 $R$ 过小，虽能塞进大宽度网络，空间细节却严重丢失。</p>
+<p>TinyNAS 的零训练成本评估协议如下：</p>
+<ol>
+<li>对每个候选空间 $\mathcal{S}_k = \mathcal{S}(R_k, W_k)$，随机采样 $N$（如 1000）个子网；</li>
+<li>依据目标 MCU 的 $(M_{\text{SRAM}}, M_{\text{Flash}})$ 过滤掉所有超限的非法子网，保留合法子集 $\mathcal{V}_k$；</li>
+<li>计算 $\mathcal{V}_k$ 中所有合法子网的 <strong>FLOPs 经验累积分布函数（CDF）</strong>；</li>
+<li><strong>选择准则</strong>：选择令合法子网 FLOPs 分布整体最靠右（高分位数 FLOPs 最大）的搜索空间 $\mathcal{S}^*$。物理直觉在于：<strong>在相同严苛内存天花板下，能塞进更高 FLOPs 的空间拥有更高的函数表达容量，因而更可能产出高精度子网</strong>。</li>
+</ol>
+<h4>深度对比：RegNet vs MCUNet（TinyNAS）搜索空间设计范式</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">RegNet [Radosavovic et al., CVPR 2020]</th>
+<th style="text-align:left">MCUNet / TinyNAS [Lin et al., NeurIPS 2020]</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>核心方法</strong></td>
+<td style="text-align:left">迭代缩减设计空间（AnyNetA $\to$ RegNet），每次从当前空间采样 ~500 个模型实际训练并绘制<strong>误差经验分布函数（Error EDF）</strong>，依据统计规律手工提炼量化线性宽度规则</td>
+<td style="text-align:left">固定基础弹性块，枚举 $(R, W)$ 候选空间；用<strong>内存硬约束过滤合法子网</strong>，直接比较合法子网的 <strong>FLOPs 分布</strong>（零训练）选出最优空间后再训超网</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>优化成本</strong></td>
+<td style="text-align:left"><strong>极高</strong>（需训练数千个低 epoch 代理模型以获得可靠 Error EDF）</td>
+<td style="text-align:left"><strong>极低</strong>（搜索空间筛选阶段几乎零 GPU 训练耗时，仅需内存与 FLOPs 解析计算）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>硬件适配性</strong></td>
+<td style="text-align:left">面向通用 FLOPs 预算设计，未直接针对极小 SRAM 峰值或特定 MCU 定制</td>
+<td style="text-align:left"><strong>高度硬件特化</strong>，针对每颗具体 MCU 的 SRAM/Flash 黄金配比自动定制空间</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>理论严谨性</strong></td>
+<td style="text-align:left">直接由真实验证集误差（Error）驱动，无代理指标偏差</td>
+<td style="text-align:left">依赖“同等内存下高 FLOPs $\approx$ 高精度”代理假设，在极端分辨率过低或算子失衡时需约束边界</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="4-搜索策略核心数学推导gridrandomrldarts-与进化搜索">4. 搜索策略核心数学推导：Grid/Random、RL、DARTS 与进化搜索</h2>
+<h3 id="41-网格搜索随机搜索与-efficientnet-复合缩放数学">4.1 网格搜索、随机搜索与 EfficientNet 复合缩放数学</h3>
+<h4>（1）为什么高维空间中 Random Search 严胜 Grid Search？</h4>
+<p>假设搜索空间有 $D$ 个超参数维度，但目标精度仅对其中 1 个关键维度敏感，且最优区间占该维度长度的比例为 $p \in (0, 1)$。在总评估预算固定为 $K$ 次的条件下：</p>
+<ul>
+<li><strong>网格搜索</strong>：每维仅分配 $K^{1/D}$ 个离散刻度，命中关键维度最优区间的概率为：
+\[P_{\text{grid}} = 1 - (1 - p)^{K^{1/D}}\]</li>
+<li><strong>随机搜索</strong>：$K$ 次独立采样在关键维度上的投影互不重合，命中概率为：
+\[P_{\text{random}} = 1 - (1 - p)^K\]</li>
+</ul>
+<p>当 $D=3, K=27, p=0.1$ 时，$P_{\text{grid}} = 1 - 0.9^3 = 27.1\%$，而 $P_{\text{random}} = 1 - 0.9^{27} = \mathbf{94.2\%}$！维度越高，网格搜索浪费在非敏感维度上的重复采样越严重。</p>
+<h4>（2）EfficientNet 复合缩放定律推导</h4>
+<p>对于标准卷积层，$\text{FLOPs} \propto \text{Depth} \times (\text{Width})^2 \times (\text{Resolution})^2$：</p>
+<ul>
+<li>深度变为 $d$ 倍 $\implies$ 层数线性乘以 $d$；</li>
+<li>宽度（输入与输出通道）同时变为 $w$ 倍 $\implies c_i \cdot c_o$ 变为 $w^2$ 倍；</li>
+<li>输入分辨率高与宽同时变为 $r$ 倍 $\implies h_o \cdot w_o$ 变为 $r^2$ 倍。</li>
+</ul>
+<p>令 $d = \alpha^\phi,\; w = \beta^\phi,\; r = \gamma^\phi$，则新网络相对基线网络的 FLOPs 倍率为：</p>
+<p>\[\frac{\text{FLOPs}(\phi)}{\text{FLOPs}(0)} \approx d \cdot w^2 \cdot r^2 = \big(\alpha \cdot \beta^2 \cdot \gamma^2\big)^\phi\]</p>
+<p>因此，只要在 $\phi=1$ 时通过小规模网格搜索找出最优的 $(\alpha, \beta, \gamma)$ 满足 $\alpha \cdot \beta^2 \cdot \gamma^2 \approx 2$（EfficientNet-B0 搜得 $\alpha=1.2, \beta=1.1, \gamma=1.15$），之后每令 $\phi$ 增加 1，模型计算量便精确翻倍（$\approx 2^\phi$ 倍），同时避免了单一拉深、拉宽或放大分辨率导致的精度早饱和。</p>
+<hr>
+<h3 id="42-强化学习搜索rl-based-nasreinforce-策略梯度推导">4.2 强化学习搜索（RL-based NAS）：REINFORCE 策略梯度推导</h3>
+<p>在 Zoph &amp; Le [ICLR 2017] 与 NASNet 中，RNN 控制器参数为 $\theta_c$，通过自回归采样动作序列 $a_{1:T}$ 描述一个候选架构，随后训练该子网得到验证集精度作为奖励 $R(a_{1:T})$。优化目标是最大化期望奖励：</p>
+<p>\[J(\theta_c) = \mathbb{E}_{a_{1:T} \sim \pi_{\theta_c}}\big[R(a_{1:T})\big]\]</p>
+<p>由于子网构建与验证精度 $R$ 对 $\theta_c$ 不可微，利用对数导数技巧（Log-Derivative Trick / REINFORCE）展开梯度：</p>
+<p>\[\nabla_{\theta_c} J(\theta_c) = \sum_{a_{1:T}} \nabla_{\theta_c} P(a_{1:T}; \theta_c)\, R(a_{1:T}) = \mathbb{E}_{a_{1:T}\sim \pi_{\theta_c}}\!\left[ \sum_{t=1}^{T} \nabla_{\theta_c} \log P(a_t \mid a_{1:t-1}; \theta_c)\, R(a_{1:T}) \right]\]</p>
+<p>为了降低蒙特卡洛采样估计的高方差（同时保持梯度无偏性），引入先前架构奖励的指数移动平均基线（Baseline）$b$，用 $m$ 个采样架构做小批量估计：</p>
+<p>\[\nabla_{\theta_c} J(\theta_c) \approx \frac{1}{m} \sum_{k=1}^{m} \sum_{t=1}^{T} \nabla_{\theta_c} \log P(a_t^{(k)} \mid a_{1:t-1}^{(k)}; \theta_c)\,\big(R_k - b\big)\]</p>
+<p><strong>瓶颈分析</strong>：原始 RL-NAS 每次获取一个 $R_k$ 都要从头训练一个子网，在 CIFAR-10/ImageNet 上往往需要评估上万个架构，消耗 <strong>2,000–20,000+ GPU-Days</strong>，这直接催生了后续的可微搜索（DARTS）与权重共享超网（ENAS / ProxylessNAS / OFA）。</p>
+<hr>
+<h3 id="43-可微架构搜索darts双层优化bi-level-optimization完整数学推导">4.3 可微架构搜索（DARTS）：双层优化（Bi-Level Optimization）完整数学推导</h3>
+<p>DARTS [Liu et al., ICLR 2019] 将离散拓扑选择松弛为连续架构参数 $\alpha$：</p>
+<p>\[\bar{o}^{(i,j)}(x) = \sum_{o \in \mathcal{O}} p_o^{(i,j)} \, o(x), \qquad p_o^{(i,j)} = \frac{\exp(\alpha_o^{(i,j)})}{\sum_{o' \in \mathcal{O}} \exp(\alpha_{o'}^{(i,j)})}\]</p>
+<p>其核心本质是一个典型的<strong>双层优化问题（Bi-Level Optimization）</strong>：外层在<strong>验证集</strong>上优化架构参数 $\alpha$（防止架构过拟合训练集），内层在<strong>训练集</strong>上优化该架构对应的最优权重 $w^*(\alpha)$：</p>
+<p>\[\min_{\alpha} \; \mathcal{L}_{\text{val}}\!\big(w^*(\alpha),\, \alpha\big) \qquad \text{s.t.} \qquad w^*(\alpha) = \arg\min_{w} \; \mathcal{L}_{\text{train}}(w, \alpha)\]</p>
+<h4>（1）一步展开近似（One-Step Unrolled Approximation）</h4>
+<p>如果每更新一步 $\alpha$ 都要把内层 $w^*(\alpha)$ 彻底训练收敛，开销依然难以承受。DARTS 用<strong>单步梯度下降</strong>近似 $w^*(\alpha)$：</p>
+<p>\[w^*(\alpha) \approx w'(\alpha) = w - \xi \nabla_w \mathcal{L}_{\text{train}}(w, \alpha)\]</p>
+<p>其中 $\xi$ 是内层虚拟优化步长。现在对 $\mathcal{L}_{\text{val}}(w'(\alpha), \alpha)$ 关于 $\alpha$ 应用全微分链式法则：</p>
+<p>\[\nabla_\alpha \mathcal{L}_{\text{val}}\big(w'(\alpha), \alpha\big) = \underbrace{\nabla_\alpha \mathcal{L}_{\text{val}}(w', \alpha)}_{\text{直接梯度项}} + \underbrace{\frac{\partial w'(\alpha)}{\partial \alpha} \nabla_{w'} \mathcal{L}_{\text{val}}(w', \alpha)}_{\text{隐式二阶耦合项}}\]</p>
+<p>将 $\frac{\partial w'(\alpha)}{\partial \alpha} = -\xi \nabla^2_{\alpha, w} \mathcal{L}_{\text{train}}(w, \alpha)$ 代入，即得著名的 <strong>DARTS 二阶近似架构梯度</strong>：</p>
+<p>\[\nabla_\alpha \mathcal{L}_{\text{val}}\big(w'(\alpha), \alpha\big) = \nabla_\alpha \mathcal{L}_{\text{val}}(w', \alpha) - \xi \nabla^2_{\alpha, w} \mathcal{L}_{\text{train}}(w, \alpha)\, \nabla_{w'} \mathcal{L}_{\text{val}}(w', \alpha)\]</p>
+<h4>（2）有限差分消除海森矩阵-向量积（HVP）</h4>
+<p>直接构造混合海森矩阵 $\nabla^2_{\alpha, w} \mathcal{L}_{\text{train}} \in \mathbb{R}^{|\alpha| \times |w|}$ 的显存与算力复杂度高达 $O(|\alpha||w|)$。DARTS 借用数值微分中的<strong>中心有限差分（Finite Difference）</strong>近似海森-向量积：
+令向量 $v = \nabla_{w'} \mathcal{L}_{\text{val}}(w', \alpha)$，并定义微小扰动权重：</p>
+<p>\[w^+ = w + \epsilon v, \qquad w^- = w - \epsilon v, \qquad \text{其中 } \epsilon = \frac{0.01}{\|v\|_2}\]</p>
+<p>则混合海森-向量积近似为：</p>
+<p>\[\nabla^2_{\alpha, w} \mathcal{L}_{\text{train}}(w, \alpha) \, v \approx \frac{\nabla_\alpha \mathcal{L}_{\text{train}}(w^+, \alpha) - \nabla_\alpha \mathcal{L}_{\text{train}}(w^-, \alpha)}{2\epsilon}\]</p>
+<p>由此将复杂度从 $O(|\alpha||w|)$ 降至 $O(|\alpha| + |w|)$（仅需在 $w^+$ 和 $w^-$ 处多做 2 次前向+反向传播）！</p>
+<ul>
+<li><strong>一阶近似（DARTS 1st-order）</strong>：直接令 $\xi = 0$，退化为交替在训练集更 $w$、在验证集更 $\alpha$，速度极快但可能略损失搜索精度；</li>
+<li><strong>二阶近似（DARTS 2nd-order）</strong>：保留上述 HVP 有限差分项，显式考虑“修改 $\alpha$ 如何改变下一步训练权重 $w'$”，能更好刻画架构对优化动态的影响。</li>
+</ul>
+<div class="callout"><p><strong>DARTS 的经典工程失效模式：性能坍塌（Skip-Connection Collapse）与离散化鸿沟</strong><br>
+在实践中，连续优化后的 DARTS 常出现<strong>跳跃连接（<code>skip_connect</code> / <code>identity</code>）权重主导全网</strong>导致测试精度断崖下跌的现象，根源有二：</p>
+<ol>
+<li><strong>优化捷径偏差</strong>：在超网训练早期，恒等映射无参数、梯度回传畅通无阻，使得验证损失下降最快，导致 $\alpha_{\text{skip}}$ 滚雪球式胜出，而需要更长训练周期的卷积算子尚未充分收敛就被淘汰；</li>
+<li><strong>离散化鸿沟（Discretization Gap）</strong>：搜索结束执行 $\arg\max_o \alpha_o^{(i,j)}$ 剪除其余分支时，原本靠 Softmax 权重平滑融合的特征分布发生剧烈突变，导致“连续超网表现好，离散导出子网性能差”。常见缓解手段包括早停（Early Stopping）、对 <code>skip_connect</code> 加 Dropout、采用 ProxylessNAS 的二值门或直接基于单路径采样训练超网。</li>
+</ol>
+</div>
+<hr>
+<h3 id="44-进化搜索evolutionary-search正则化进化与-ofa-遗传算子">4.4 进化搜索（Evolutionary Search）：正则化进化与 OFA 遗传算子</h3>
+<p>以 <strong>AmoebaNet（Regularized Evolution）</strong> [Real et al., AAAI 2019] 与 <strong>OFA / PVNAS</strong> 为代表，进化搜索天然擅长处理<strong>不可微的离散约束与多目标帕累托优化</strong>。</p>
+<ol>
+<li><strong>多目标适应度函数（Fitness Function）</strong>：
+面向硬件约束，常采用硬约束过滤或软乘性奖励（如 MnasNet / PVNAS）：
+\[F(\alpha) = \text{Acc}(\alpha) \times \left[\frac{\text{Lat}(\alpha)}{T_{\text{target}}}\right]^{w}, \qquad w = \begin{cases} 0 & \text{若 } \text{Lat}(\alpha) \le T_{\text{target}} \\ -0.07 & \text{若 } \text{Lat}(\alpha) > T_{\text{target}} \end{cases}\]
+或者在 OFA 中直接以硬延迟门槛 $T_{\text{target}}$ 过滤不合规子网（如 Slide 68 中 $t=12\text{ ms} > 10\text{ ms}$ 直接淘汰重采样），在合规池内最大化 $\text{Acc}(\alpha)$。</li>
+<li><strong>正则化进化（Aging / Tournament Selection）</strong>：每代随机抽取规模为 $S$ 的锦标赛子集选出最高适应度父代进行变异，并<strong>淘汰种群中年龄最老（最早加入）的个体</strong>而非适应度最低的个体，防止早期因噪声评估虚高的个体长期霸占种群引发早熟收敛。</li>
+<li><strong>OFA 遗传算子图解（对应 Slide 69–71）</strong>：</li>
+</ol>
+<pre><code class="hljs language-text">[父代 Parent 1]  Stage 1 (d=3): [MB6 3x3 | MB6 3x3 | MB6 3x3]  -&gt; Stage 2 (d=3): [MB6 3x3 | MB6 3x3 | MB6 3x3]
+[父代 Parent 2]  Stage 1 (d=3): [MB6 5x5 | MB6 5x5 | MB6 3x3]  -&gt; Stage 2 (d=3): [MB6 3x3 | MB6 7x7 | MB4 5x5]
+
+(1) 深度变异 (Mutation on Depth, 作用于 P1):
+                 Stage 1 (d=2): [MB6 3x3 | MB6 3x3 | (skip) ]  -&gt; Stage 2 (d=4): [MB6 3x3 | MB6 3x3 | MB6 3x3 | MB6 3x3]
+
+(2) 逐层均匀交叉 (Uniform Crossover, P1 + P2):
+    选源掩码:     [  P2   |   P1   |   P1   ]                      [   P1   |   P2   |   P1   ]
+    子代 Child:   [MB6 5x5 | MB6 3x3 | MB6 3x3]                 -&gt; [MB6 3x3 | MB6 7x7 | MB6 3x3]
+</code></pre>
+<h3 id="45-五大搜索策略全方位对比">4.5 五大搜索策略全方位对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">搜索策略</th>
+<th style="text-align:left">搜索成本</th>
+<th style="text-align:left">GPU 显存开销</th>
+<th style="text-align:left">离散硬约束支持</th>
+<th style="text-align:left">核心优势</th>
+<th style="text-align:left">核心局限</th>
+<th style="text-align:left">代表工作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Grid Search</strong></td>
+<td style="text-align:left">$O(\prod_d K_d)$ 极高</td>
+<td style="text-align:left">单网显存</td>
+<td style="text-align:left">强（直接过滤）</td>
+<td style="text-align:left">实现最简、确定性复现</td>
+<td style="text-align:left">维度灾难，高维不可扩展</td>
+<td style="text-align:left">EfficientNet 缩放基数搜索</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Random Search</strong></td>
+<td style="text-align:left">$O(K)$ 中高</td>
+<td style="text-align:left">单网显存</td>
+<td style="text-align:left">强（直接过滤）</td>
+<td style="text-align:left">高维覆盖率远超网格，强基线</td>
+<td style="text-align:left">无先验利用，探索无方向性</td>
+<td style="text-align:left">Li &amp; Talwalkar (UAI 2019)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>RL (REINFORCE)</strong></td>
+<td style="text-align:left">极高（独立训练）<br>低（配合权重共享）</td>
+<td style="text-align:left">单网显存</td>
+<td style="text-align:left">强（任意奖励项）</td>
+<td style="text-align:left">支持变长复杂拓扑与非可微目标</td>
+<td style="text-align:left">梯度方差大、样本效率低</td>
+<td style="text-align:left">NASNet, MnasNet, ENAS</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Gradient (DARTS / ProxylessNAS)</strong></td>
+<td style="text-align:left">极低（数小时~数天）</td>
+<td style="text-align:left">DARTS: $O(\|\mathcal{O}\|)$ 高<br>Proxyless: $O(1)$ 低</td>
+<td style="text-align:left">需可微代理（如期望 LUT）</td>
+<td style="text-align:left">端到端梯度优化，收敛极快</td>
+<td style="text-align:left">DARTS 易发生 skip 坍塌与离散鸿沟</td>
+<td style="text-align:left">DARTS, ProxylessNAS, FBNet</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Evolutionary Search</strong></td>
+<td style="text-align:left">高（独立训练）<br>极低（OFA 超网内）</td>
+<td style="text-align:left">单网显存</td>
+<td style="text-align:left">极强（原生多目标硬约束）</td>
+<td style="text-align:left">易并行、支持动态异构硬件多端重搜</td>
+<td style="text-align:left">脱离超网时单次评估成本高</td>
+<td style="text-align:left">AmoebaNet, OFA, SPOS, PVNAS</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="5-超网权重共享weight-sharing-supernets与硬件延迟查表lut代理模型">5. 超网权重共享（Weight-Sharing Supernets）与硬件延迟查表（LUT）代理模型</h2>
+<h3 id="51-权重共享超网one-shot-nas从-oncdot-e-到-oe-的范式革命">5.1 权重共享超网（One-Shot NAS）：从 $O(N\cdot E)$ 到 $O(E)$ 的范式革命</h3>
+<p>传统 NAS 需要评估 $N$ 个候选子网、每个训练 $E$ 个 epoch，总成本 $O(N \cdot E)$。<strong>权重共享超网（Weight-Sharing Supernet）</strong> 将整个搜索空间封装为一个<strong>过参数化有向无环图（Supernet）</strong>，所有子网作为该超网的子图共享同一份权重张量 $W$，从而将训练成本压缩至 $O(E)$（一次超网训练即可评估任意子网）：</p>
+<ol>
+<li><strong>DARTS（全路径并行加权）</strong>：前向时激活每条边上的全部 $|\mathcal{O}|$ 个候选算子，激活显存随候选数线性膨胀为 $O(|\mathcal{O}|)$。受限于显存，DARTS 只能在 CIFAR-10 等小代理数据集上搜索再迁移至 ImageNet（存在 Proxy Gap）。</li>
+<li><strong>ProxylessNAS（二值门路径采样，Binary Gates）</strong>：将连续概率 $p_i$ 转化为二值门 $g \in \{0, 1\}^{|\mathcal{O}|}$（仅 1 条激活路径），每次前向传播只实例化 1 条活跃路径，反向更新架构参数时最多同时激活 2 条路径，将显存开销压回 <strong>$O(1)$（与单个普通网络同量级）</strong>，首次实现<strong>无需代理数据集、直接在 ImageNet 上端到端搜索</strong>！</li>
+<li><strong>SPOS（单路径一阶均匀采样）</strong> [Guo et al., ECCV 2020]：解耦“超网训练”与“架构搜索”两阶段——第一阶段每个 mini-batch 均匀随机采样一条单路径训练权重，彻底消除路径间的耦合偏置；第二阶段冻结超网权重，直接用进化搜索寻找最优子网。</li>
+<li><strong>OFA（Once-for-All 渐进式收缩超网）</strong> [Cai et al., ICLR 2020]：通过从最大网络逐步向弹性核、弹性深度、弹性宽度收缩（Progressive Shrinking），使超网内超过 $10^{19}$ 个子网共享权重且<strong>无需从头重训即可直接部署</strong>（第 8 讲详述）。</li>
+</ol>
+<div class="callout"><p><strong>超网工程痛点：权重协同适应（Co-adaptation）与排序相关性（Kendall's $\tau$）</strong><br>
+由于所有子网共享同一组卷积核，大子网与小子网的梯度方向往往相互冲突（Gradient Interference），导致超网直接评估出的精度排序与“各子网从头独立训练后的真实精度排序”之间出现偏差（衡量指标为 <strong>Kendall's $\tau$ 秩相关系数</strong>）。核心工程缓解手段包括：</p>
+<ul>
+<li><strong>BN 统计量重校准（BN Calibration / Recalibration）</strong>：评估任意子网前，用少量训练集（如 2,000 张图）前向刷新其专属的 BatchNorm 均值与方差，避免不同宽度/深度子网混用错误的 BN 统计量；</li>
+<li><strong>通道/核排序一致性</strong>：OFA 在宽度收缩前按权重 $L_1$ 范数对通道降序重排，确保小子网永远优先继承最重要的通道子集。</li>
+</ul>
+</div>
+<hr>
+<h3 id="52-硬件延迟查表lut代理模型与可微期望延迟梯度">5.2 硬件延迟查表（LUT）代理模型与可微期望延迟梯度</h3>
+<figure class="book-figure"><img src="../../assets/images/lec07_s66.png" alt="Lecture 7 Slide 66：ProxylessNAS 硬件感知梯度搜索——可学习模块多分支路径期望延迟建模与联合损失函数" loading="lazy" /><figcaption>Lecture 7 Slide 66：ProxylessNAS 硬件感知梯度搜索——可学习模块多分支路径期望延迟建模与联合损失函数</figcaption></figure>
+<h4>（1）为什么必须抛弃 FLOPs、构建真实硬件延迟模型？</h4>
+<p>FLOPs 仅统计乘加次数，完全忽略了硬件微架构中的四类决定性延迟来源：</p>
+<ol>
+<li><strong>算术强度与内存带宽受限</strong>（如 $3\times 3$ DW-Conv 在 GPU 上远慢于同 FLOPs 的 $1\times 1$ Conv）；</li>
+<li><strong>张量对齐与向量化利用率</strong>（通道数非 8/16/32 倍数时无法满载 Tensor Core 或 ARM NEON/SIMD 流水线）；</li>
+<li><strong>片上缓存（L1/L2/SRAM）溢出</strong>（特征图略超缓存容量即触发成倍延迟跳变）；</li>
+<li><strong>Kernel Launch 与框架调度开销</strong>（浅层多分支细碎算子受限于同步与启动延迟）。</li>
+</ol>
+<h4>（2）层粒度硬件延迟查表（Layer-wise Latency LUT）构建协议</h4>
+<p>在链式 Network-level 搜索空间中，整网延迟高度近似于各层实测延迟之和：</p>
+<p>\[\widehat{T}(\alpha) = \sum_{l=1}^{L} \text{LUT}\Big(l,\; \text{op}_l,\; C_{\text{in}}^{(l)},\; C_{\text{out}}^{(l)},\; H^{(l)},\; W^{(l)},\; k_l,\; s_l,\; t_l\Big)\]</p>
+<p>离线构建 LUT 的标准工程流程：</p>
+<ol>
+<li>枚举搜索空间中所有层位 $l$ 的有限候选配置（典型网络仅几百至数千个唯一算子配置，远小于 $10^{19}$ 的整网组合数！）；</li>
+<li>将每个单层算子编译到目标推理引擎（如 GPU 上的 TensorRT、手机上的 TFLite/CoreML、MCU 上的 CMSIS-NN/TinyEngine）；</li>
+<li>在真机上执行预热（Warmup，消除首次编译/缓存冷启动与频率爬坡），随后重复运行 $N=50\sim 100$ 次并取<strong>中位数延迟（Median Latency）</strong>写入查表字典（注意锁定设备频率以消除热降频抖动）。</li>
+</ol>
+<h4>（3）ProxylessNAS 期望延迟惩罚项的精确梯度推导</h4>
+<p>观察 Slide 66，设第 $i$ 个可学习块共有 $K$ 个候选算子，对应架构对数参数 $\theta_{i,1}, \dots, \theta_{i,K}$，经 Softmax 得到选择概率：</p>
+<p>\[p_{i,j} = \frac{\exp(\theta_{i,j})}{\sum_{m=1}^{K} \exp(\theta_{i,m})}, \qquad j \in \{1, \dots, K\}\]</p>
+<p>（Slide 66 中将概率简记为 $\alpha, \beta, \sigma, \dots, \zeta$）。则第 $i$ 块的期望延迟与整网联合损失为：</p>
+<p>\[\mathbb{E}[\text{latency}_i] = \sum_{j=1}^{K} p_{i,j}\, F(o_{i,j}), \qquad \mathcal{L} = \mathcal{L}_{\text{CE}} + \lambda_1 \|w\|_2^2 + \lambda_2 \sum_{i=1}^{L} \mathbb{E}[\text{latency}_i]\]</p>
+<p>由于查表值 $F(o_{i,j})$ 是与参数无关的常数，利用 Softmax 雅可比矩阵 $\frac{\partial p_{i,j}}{\partial \theta_{i,k}} = p_{i,j}(\delta_{jk} - p_{i,k})$，可直接解析求得延迟惩罚项对任意架构参数 $\theta_{i,k}$ 的精确梯度：</p>
+<p>\[\frac{\partial \big(\lambda_2 \mathbb{E}[\text{latency}_i]\big)}{\partial \theta_{i,k}} = \lambda_2 \sum_{j=1}^{K} F(o_{i,j})\, p_{i,j}(\delta_{jk} - p_{i,k}) = \lambda_2\, p_{i,k}\Big(F(o_{i,k}) - \mathbb{E}[\text{latency}_i]\Big)\]</p>
+<p><strong>极度直观的物理含义</strong>：</p>
+<ul>
+<li>若某候选算子 $o_{i,k}$ 的真实硬件延迟 <strong>高于</strong>当前块的平均期望延迟（$F(o_{i,k}) > \mathbb{E}[\text{latency}_i]$），则梯度为<strong>正</strong>，梯度下降会<strong>压低</strong> $\theta_{i,k}$；</li>
+<li>若其延迟 <strong>低于</strong>平均期望延迟（$F(o_{i,k}) < \mathbb{E}[\text{latency}_i]$），则梯度为<strong>负</strong>，梯度下降会<strong>抬高</strong> $\theta_{i,k}$！</li>
+</ul>
+<p>下面给出一个简洁可运行的 PyTorch 风格参考实现，直观展示如何将硬件 LUT 无缝嵌入可微架构搜索块：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.nn <span class="hljs-keyword">as</span> nn
+<span class="hljs-keyword">import</span> torch.nn.functional <span class="hljs-keyword">as</span> F
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">LUTAwareMixedBlock</span>(nn.Module):
+    <span class="hljs-string">&quot;&quot;&quot;ProxylessNAS / FBNet 风格的硬件延迟感知可微混合算子块&quot;&quot;&quot;</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, ops: <span class="hljs-built_in">list</span>[nn.Module], lut_latencies_ms: <span class="hljs-built_in">list</span>[<span class="hljs-built_in">float</span>]</span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-keyword">assert</span> <span class="hljs-built_in">len</span>(ops) == <span class="hljs-built_in">len</span>(lut_latencies_ms)
+        <span class="hljs-variable language_">self</span>.ops = nn.ModuleList(ops)
+        <span class="hljs-comment"># 架构参数 theta（初始化为 0 对应均匀选择概率）</span>
+        <span class="hljs-variable language_">self</span>.arch_logits = nn.Parameter(torch.zeros(<span class="hljs-built_in">len</span>(ops)))
+        <span class="hljs-comment"># 实测硬件延迟查表常数（不参与权重更新，仅用于反传架构梯度）</span>
+        <span class="hljs-variable language_">self</span>.register_buffer(<span class="hljs-string">&quot;lat_table&quot;</span>, torch.tensor(lut_latencies_ms, dtype=torch.float32))
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">expected_latency</span>(<span class="hljs-params">self</span>) -&gt; torch.Tensor:
+        probs = F.softmax(<span class="hljs-variable language_">self</span>.arch_logits, dim=<span class="hljs-number">0</span>)
+        <span class="hljs-keyword">return</span> torch.<span class="hljs-built_in">sum</span>(probs * <span class="hljs-variable language_">self</span>.lat_table)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: torch.Tensor</span>) -&gt; torch.Tensor:
+        probs = F.softmax(<span class="hljs-variable language_">self</span>.arch_logits, dim=<span class="hljs-number">0</span>)
+        <span class="hljs-comment"># DARTS 全路径混合前向；若需 O(1) 显存可替换为 ProxylessNAS Binary Gates / Gumbel-Softmax 硬采样</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-built_in">sum</span>(p * op(x) <span class="hljs-keyword">for</span> p, op <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(probs, <span class="hljs-variable language_">self</span>.ops))
+
+<span class="hljs-comment"># 总损失示例：Loss = Loss_CE + lambda1 * ||w||_2^2 + lambda2 * sum_i E[latency_i]</span>
+<span class="hljs-comment"># total_expected_lat = sum(block.expected_latency() for block in searchable_blocks)</span>
+<span class="hljs-comment"># loss = F.cross_entropy(logits, targets) + lambda2 * total_expected_lat</span>
+</code></pre>
+<h4>（4）累加型 LUT 的边界与进阶替代方案</h4>
+<p>尽管层累加 LUT 在移动 CPU、DSP 与单核 MCU（顺序逐层执行）上的预测误差通常可控制在 <strong>$< 3\% \sim 5\%$</strong>，但在以下场景中会产生系统性偏差：</p>
+<ul>
+<li><strong>跨层算子融合（Operator Fusion）</strong>：编译器常将 <code>Conv + BN + ReLU</code> 或相邻 <code>1x1 Conv + DW-Conv</code> 融合进单个 Kernel 以省去中间显存写回，单层独立测时相加会高估总延迟；</li>
+<li><strong>片上缓存热效应与多分支并行</strong>：在 GPU / NPU 上，多分支结构（如 Cell-level DAG）可能并发调度于不同 SM，且前一层输出若保留在 L2 Cache 中会加速后一层读取。</li>
+</ul>
+<p>因此，在复杂图拓扑或高度融合的 GPU/NPU 编译器上，工程实践通常将“单层 LUT”升级为<strong>基于架构编码的 MLP / GNN 端到端延迟回归预测器</strong>（只需在目标设备上实测几千个随机采样完整网络的端到端延迟即可训练出 $R^2 > 0.99$ 的代理模型）。</p>
+<hr>
+<h2 id="6-深度推导与工程自测">6. 深度推导与工程自测</h2>
+<details class="problem-details"><summary>自测推导 1：Inverted Bottleneck 的峰值激活内存与 $1\times 1$ 卷积算力占比</summary><div class="details-body"><p><strong>题目</strong>：设一个 MobileNetV2 倒瓶颈模块的输入与输出张量形状均为 $(C, H, W) = (160, 14, 14)$，扩张倍率 $t = 6$，中间为步长 $s=1$、核尺寸 $3\times 3$ 的深度卷积，采用 INT8 量化部署（每元素 1 Byte）。</p>
+<ol>
+<li>计算该模块中 $1\times 1$ 卷积占总 MACs 的精确百分比；</li>
+<li>假设推理引擎按逐层顺序执行且无跨层算子融合（保留残差输入分支直至末端相加），计算该模块推理期间的<strong>峰值激活内存（Peak SRAM）</strong>，并与同输入尺寸、缩减倍率 $1/4$ 的 ResNet 标准瓶颈块对比。</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li><strong>MACs 占比计算</strong>：
+<ul>
+<li>扩张后通道数 $C_{\text{mid}} = 6 \times 160 = 960$；</li>
+<li>第一层 $1\times 1$ 扩张卷积：$\text{MACs}_1 = 160 \times 960 \times 14 \times 14 = 30{,}105{,}600$；</li>
+<li>中间 $3\times 3$ 深度卷积：$\text{MACs}_2 = 960 \times 9 \times 14 \times 14 = 1{,}693{,}440$；</li>
+<li>最后一层 $1\times 1$ 投影卷积：$\text{MACs}_3 = 960 \times 160 \times 14 \times 14 = 30{,}105{,}600$；</li>
+<li>$1\times 1$ 卷积占比：
+\[\frac{\text{MACs}_1 + \text{MACs}_3}{\text{MACs}_1 + \text{MACs}_2 + \text{MACs}_3} = \frac{160 + 160}{160 + 9 + 160} = \frac{320}{329} \approx \mathbf{97.26\%}\]</li>
+</ul>
+</li>
+<li><strong>峰值激活内存（INT8）对比</strong>：
+<ul>
+<li><strong>MobileNetV2 倒瓶颈</strong>：执行 <code>3x3 DW-Conv</code> 时，必须同时保存残差输入（$160 \times 14 \times 14$）、DW-Conv 输入（$960 \times 14 \times 14$）与 DW-Conv 输出（$960 \times 14 \times 14$）：
+\[\text{PeakSRAM}_{\text{MBV2}} = (160 + 960 + 960) \times 196 \text{ B} = 2080 \times 196 \text{ B} = \mathbf{407.68\text{ KB}}\]
+单这一层就已超过 STM32F746 的 320 KB 片上 SRAM 上限！</li>
+<li><strong>ResNet 标准瓶颈（$160 \to 40 \to 40 \to 160$）</strong>：峰值出现在第一个 $1\times 1$ 降维层（保存残差/输入 $160$ + 输出 $40$）或最后一个 $1\times 1$ 升维层（保存残差 $160$ + 输入 $40$ + 输出 $160$）：
+\[\text{PeakSRAM}_{\text{ResNet}} = (160 + 40 + 160) \times 196 \text{ B} = 360 \times 196 \text{ B} = \mathbf{70.56\text{ KB}}\]</li>
+<li><strong>结论</strong>：即便通道基数完全相同，倒瓶颈块的峰值激活内存仍是标准瓶颈块的 $407.68 / 70.56 \approx \mathbf{5.78\times}$。这也是第 10–11 讲 MCUNet / TinyEngine 必须引入 In-place Depthwise Conv 与 Patch-by-Patch 推理的根本原因。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测推导 2：DARTS 二阶近似有限差分证明与 ProxylessNAS 期望延迟梯度</summary><div class="details-body"><p><strong>题目</strong>：</p>
+<ol>
+<li>证明 DARTS 中为何中心有限差分 $\frac{\nabla_\alpha \mathcal{L}_{\text{train}}(w^+, \alpha) - \nabla_\alpha \mathcal{L}_{\text{train}}(w^-, \alpha)}{2\epsilon}$ 可以精确近似混合海森-向量积 $\nabla^2_{\alpha, w} \mathcal{L}_{\text{train}}(w, \alpha) v$（给出泰勒展开阶数）；</li>
+<li>在 ProxylessNAS 某一可学习块中，仅有 2 个候选算子：<code>MB3_3x3</code>（查表延迟 $2.0\text{ ms}$）与 <code>MB6_7x7</code>（查表延迟 $6.0\text{ ms}$）。若当前架构参数 $\theta = [0, 0]$，超参数 $\lambda_2 = 0.5$，计算延迟惩罚项对 $\theta_1, \theta_2$ 的精确梯度并判断下一步更新方向。</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li><strong>有限差分泰勒展开证明</strong>：<br>
+将向量值函数 $g(w) \triangleq \nabla_\alpha \mathcal{L}_{\text{train}}(w, \alpha)$ 在点 $w$ 处沿方向 $v$ 做泰勒展开（设 $w^\pm = w \pm \epsilon v$）：
+\[g(w + \epsilon v) = g(w) + \epsilon\, \frac{\partial g(w)}{\partial w} v + \frac{\epsilon^2}{2} \nabla^2_w g(w)[v, v] + O(\epsilon^3)\]
+\[g(w - \epsilon v) = g(w) - \epsilon\, \frac{\partial g(w)}{\partial w} v + \frac{\epsilon^2}{2} \nabla^2_w g(w)[v, v] + O(\epsilon^3)\]
+两式相减（偶次项完全抵消！）并除以 $2\epsilon$：
+\[\frac{g(w + \epsilon v) - g(w - \epsilon v)}{2\epsilon} = \frac{\partial g(w)}{\partial w} v + O(\epsilon^2) = \nabla^2_{\alpha, w} \mathcal{L}_{\text{train}}(w, \alpha)\, v + O(\epsilon^2)\]
+其截断误差高达二阶精度 $O(\epsilon^2)$，同时完全避免了显式构造 $|\alpha|\times |w|$ 维混合海森矩阵。</li>
+<li><strong>ProxylessNAS 延迟梯度数值计算</strong>：
+<ul>
+<li>$\theta = [0, 0] \implies p_1 = p_2 = 0.5$；</li>
+<li>当前块期望延迟：$\mathbb{E}[\text{lat}] = 0.5 \times 2.0 + 0.5 \times 6.0 = 4.0\text{ ms}$；</li>
+<li>由公式 $\frac{\partial (\lambda_2 \mathbb{E}[\text{lat}])}{\partial \theta_k} = \lambda_2 p_k (F_k - \mathbb{E}[\text{lat}])$：
+\[\frac{\partial \mathcal{L}_{\text{lat}}}{\partial \theta_1} = 0.5 \times 0.5 \times (2.0 - 4.0) = \mathbf{-0.5}\]
+\[\frac{\partial \mathcal{L}_{\text{lat}}}{\partial \theta_2} = 0.5 \times 0.5 \times (6.0 - 4.0) = \mathbf{+0.5}\]</li>
+<li>执行梯度下降 $\theta \leftarrow \theta - \eta \nabla_\theta \mathcal{L}_{\text{lat}}$ 后，$\theta_1$ 增大（偏向更快的 <code>MB3_3x3</code>），$\theta_2$ 减小（抑制更慢的 <code>MB6_7x7</code>），且两梯度之和恒为 $0$（源于 Softmax 平移不变性）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测思考 3：面向多端异构部署的 NAS 架构选型实战</summary><div class="details-body"><p><strong>题目</strong>：某团队需要把同一套视觉检测骨干网络分别部署到三种硬件目标：（A）NVIDIA H100 云端推理集群；（B）iPhone 移动 NPU；（C）256 KB SRAM / 1 MB Flash 的 STM32 MCU。请你结合本讲知识，分别说明在<strong>搜索空间、搜索策略与硬件延迟/资源代理模型</strong>上应如何做出差异化工程设计。</p>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li><strong>搜索空间选型</strong>：
+<ul>
+<li><strong>三端均优先采用 Network-level 链式搜索空间</strong>而非碎片化的 Cell-level（避免多分支同步与内存碎片）；</li>
+<li><strong>目标 A（H100）</strong>：偏向大通道宽度、较浅深度与常规卷积/大核（高算术强度以吃满 Tensor Core），避免低效细碎的 DW-Conv；</li>
+<li><strong>目标 B（移动端）</strong>：采用 MobileNetV2/V3 风格倒瓶颈弹性空间，重点搜索每层扩张倍率 $t \in \{3, 6\}$、卷积核 $\{3, 5, 7\}$ 与弹性深度；</li>
+<li><strong>目标 C（STM32 MCU）</strong>：必须先运行 <strong>TinyNAS 搜索空间优化</strong>，针对 256 KB SRAM / 1 MB Flash 联合扫描输入分辨率 $R$ 与宽度倍率 $W$，筛选出合法子网 FLOPs CDF 最优的紧凑空间（通常需要较低输入分辨率如 $128\sim 160$ 及早期层小扩张倍率以避开峰值激活陷阱）。</li>
+</ul>
+</li>
+<li><strong>搜索策略与超网复用</strong>：
+<ul>
+<li>若面向单一固定硬件，可采用 <strong>ProxylessNAS（二值门可微搜索）</strong> 在目标数据集上直接端到端搜索；</li>
+<li>若需同时覆盖 A、B、C 三端及未来多款衍生芯片，最佳方案是训练一个 <strong>Once-for-All（OFA）权重共享超网</strong>，之后在冻结的超网之上针对每端硬件约束分别运行<strong>进化搜索（Evolutionary Search）</strong>，单端特化耗时可降至分钟级且零重训成本。</li>
+</ul>
+</li>
+<li><strong>硬件代理模型选型</strong>：
+<ul>
+<li><strong>目标 C（MCU）</strong>：单核顺序执行，<strong>层粒度 LUT + 静态峰值 SRAM/Flash 解析计算器</strong>精准度极高；</li>
+<li><strong>目标 B（移动 NPU）</strong>：以算子级 LUT 为主，对融合块（如 <code>MBConv</code> 整块作为 LUT 基本项）整体测时以吸收内部 <code>Conv+BN+ReLU</code> 融合效应；</li>
+<li><strong>目标 A（H100 TensorRT）</strong>：跨层融合、图优化与并发流效应显著，建议采集数千个完整子网在 TensorRT 下的实测延迟，训练 <strong>MLP/GNN 端到端延迟预测器</strong>替代简单累加 LUT。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec06/"><span class="pager-dir">← 上一节 (Lec 06)</span><span class="pager-title">L06 模型量化（下）</span></a>
+        <a class="pager-card next" href="../lec08/"><span class="pager-dir">下一节 (Lec 08) →</span><span class="pager-title">L08 神经架构搜索（下）</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-全局定位与学习地图为什么需要硬件感知-nas">1. 全局定位与学习地图：为什么需要硬件感知 NAS</a></li><li class="toc-h2"><a href="#2-算子复杂度与内存账本从原语到-inverted-bottleneck-的显存陷阱">2. 算子复杂度与内存账本：从原语到 Inverted Bottleneck 的“显存陷阱”</a></li><li class="toc-h3"><a href="#21-原语算子的计算强度与硬件瓶颈对比">2.1 原语算子的计算强度与硬件瓶颈对比</a></li><li class="toc-h3"><a href="#22-bottleneck-vs-inverted-bottleneck定量推导与峰值激活爆炸">2.2 Bottleneck vs Inverted Bottleneck：定量推导与峰值激活爆炸</a></li><li class="toc-h3"><a href="#23-transformer-多头自注意力mhsa的计算复杂度">2.3 Transformer 多头自注意力（MHSA）的计算复杂度</a></li><li class="toc-h2"><a href="#3-搜索空间工程cell-level-vs-network-level-与-tinyml-空间优化">3. 搜索空间工程：Cell-Level vs Network-Level 与 TinyML 空间优化</a></li><li class="toc-h3"><a href="#31-cell-level-搜索空间组合规模推导与硬件碎片化问题">3.1 Cell-Level 搜索空间：组合规模推导与硬件碎片化问题</a></li><li class="toc-h3"><a href="#32-network-level-搜索空间弹性维度解耦">3.2 Network-Level 搜索空间：弹性维度解耦</a></li><li class="toc-h3"><a href="#33-面向-tinyml-的自动化搜索空间优化mcunet-tinynas">3.3 面向 TinyML 的自动化搜索空间优化（MCUNet / TinyNAS）</a></li><li class="toc-h2"><a href="#4-搜索策略核心数学推导gridrandomrldarts-与进化搜索">4. 搜索策略核心数学推导：Grid/Random、RL、DARTS 与进化搜索</a></li><li class="toc-h3"><a href="#41-网格搜索随机搜索与-efficientnet-复合缩放数学">4.1 网格搜索、随机搜索与 EfficientNet 复合缩放数学</a></li><li class="toc-h3"><a href="#42-强化学习搜索rl-based-nasreinforce-策略梯度推导">4.2 强化学习搜索（RL-based NAS）：REINFORCE 策略梯度推导</a></li><li class="toc-h3"><a href="#43-可微架构搜索darts双层优化bi-level-optimization完整数学推导">4.3 可微架构搜索（DARTS）：双层优化（Bi-Level Optimization）完整数学推导</a></li><li class="toc-h3"><a href="#44-进化搜索evolutionary-search正则化进化与-ofa-遗传算子">4.4 进化搜索（Evolutionary Search）：正则化进化与 OFA 遗传算子</a></li><li class="toc-h3"><a href="#45-五大搜索策略全方位对比">4.5 五大搜索策略全方位对比</a></li><li class="toc-h2"><a href="#5-超网权重共享weight-sharing-supernets与硬件延迟查表lut代理模型">5. 超网权重共享（Weight-Sharing Supernets）与硬件延迟查表（LUT）代理模型</a></li><li class="toc-h3"><a href="#51-权重共享超网one-shot-nas从-oncdot-e-到-oe-的范式革命">5.1 权重共享超网（One-Shot NAS）：从 $O(N\cdot E)$ 到 $O(E)$ 的范式革命</a></li><li class="toc-h3"><a href="#52-硬件延迟查表lut代理模型与可微期望延迟梯度">5.2 硬件延迟查表（LUT）代理模型与可微期望延迟梯度</a></li><li class="toc-h2"><a href="#6-深度推导与工程自测">6. 深度推导与工程自测</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

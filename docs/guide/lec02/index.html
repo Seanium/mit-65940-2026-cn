@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 02：神经网络基础——MACs、参数量、内存带宽与延迟分析 · 交互精学版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="卷积/线性/注意力算子复杂度、Roofline 与理论 FLOPs ≠ 实测延迟" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec02/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link active" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 02 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 02：神经网络基础——MACs、参数量、内存带宽与延迟分析</h1>
+        <p class="chapter-subtitle">卷积/线性/注意力算子复杂度、Roofline 与理论 FLOPs ≠ 实测延迟</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec02/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>第 02 讲表面上是在“复习神经网络基础”，实质上是在为整门 MIT 6.5940 建立<strong>硬件可量化的性能账本（Performance Accounting）</strong>。后续所有核心技术——剪枝、量化、NAS、MCUNet/TinyEngine、FlashAttention、AWQ/SmoothQuant 与分布式并行——本质上都是在优化本讲公式中的某一个具体分子或分母。本精学指南将讲义浓缩的公式完整展开，补充<strong>线性层、标准卷积、深度可分离卷积与多头自注意力（Prefill / Decode）</strong>的参数量、计算量、激活显存与算术强度推导，并基于 <strong>Roofline 模型</strong>彻底拆解“为何理论 FLOPs 减少 $\neq$ 实测延迟降低”。</p>
+<hr>
+<h2 id="1-知识地图为什么本讲是高效-ai-的底层坐标系">1. 知识地图：为什么本讲是高效 AI 的底层坐标系</h2>
+<p>在系统视角下，任何一个神经网络算子跑在硬件上，只有三个硬约束：<strong>算力上限（Compute Roof）</strong>、<strong>访存带宽与容量（Memory Bandwidth &amp; Capacity）</strong>以及<strong>数据搬运能耗（Data Movement Energy）</strong>。本讲的全部指标恰好精确对应这三大硬件墙，并直接索引到后续每一讲的优化武器库：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">效率维度</th>
+<th style="text-align:left">本讲核心指标</th>
+<th style="text-align:left">决定的硬件瓶颈</th>
+<th style="text-align:left">后续课程对应的核心解法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>静态存储</strong></td>
+<td style="text-align:left"><code>#Parameters</code>、Model Size</td>
+<td style="text-align:left">片外 Flash/HBM 容量、权重读取带宽</td>
+<td style="text-align:left">剪枝（L03–04）、权重量化 AWQ/INT4（L05–06, L13）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>动态显存</strong></td>
+<td style="text-align:left">Total / Peak <code>#Activations</code>、KV Cache</td>
+<td style="text-align:left">MCU SRAM 峰值上限（256 KB）、训练 OOM、长上下文 Decode 带宽</td>
+<td style="text-align:left">MCUNet Patch 推理（L10）、TinyEngine 内存规划（L11）、KV 压缩（L15）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>算术吞吐</strong></td>
+<td style="text-align:left">MACs、FLOPs / OPs</td>
+<td style="text-align:left">Tensor Core / MAC 阵列计算时间 $T_{\text{comp}}$</td>
+<td style="text-align:left">结构化剪枝（L04）、深度可分离卷积/NAS（L07–09）、线性注意力（L16, L18）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>端到端性能</strong></td>
+<td style="text-align:left">Latency、Throughput、Energy</td>
+<td style="text-align:left">$\max(T_{\text{comp}}, T_{\text{mem}})$ 与 DRAM 访存次数</td>
+<td style="text-align:left">算子融合（L11）、SmoothQuant/QServe（L13）、3D 并行通信重叠（L19–20）</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>核心工程认知</strong>：衡量模型“大不大”至少要看三把尺子——<strong>参数量（看静态权重体积）</strong>、<strong>激活量（看运行时峰值/训练缓存内存）</strong>、<strong>MACs/FLOPs（看算术工作量）</strong>。这三者在不同层上往往呈现极端反差：在 AlexNet 中，卷积层占了 <strong>91.9% 的计算量</strong>却只占 <strong>3.8% 的参数量</strong>；全连接层占了 <strong>96.2% 的参数量</strong>却只占 <strong>8.1% 的计算量</strong>。盲目压缩单一指标往往南辕北辙。</p>
+</div>
+<hr>
+<h2 id="2-空间几何与感受野递推步幅卷积的精确数学">2. 空间几何与感受野递推：步幅卷积的精确数学</h2>
+<p>讲义 Slides 30–33 给出了卷积输出尺寸与感受野的基础结论，但在设计多阶段视觉骨干网络（如 ResNet / MobileNet / ViT Patchify）时，我们需要掌握<strong>任意步幅组合下的通用感受野递推公式</strong>。</p>
+<h3 id="21-输出空间尺寸公式含下取整边界">2.1 输出空间尺寸公式（含下取整边界）</h3>
+<p>给定输入高 $h_i$、卷积核高 $k_h$、单侧填充 $p$、步幅 $s$（若含膨胀率 dilation $d$，等效核宽 $k_h^{\text{eff}} = d(k_h - 1) + 1$），输出高度精确为：</p>
+<p>\[h_o = \left\lfloor \frac{h_i + 2p - d(k_h - 1) - 1}{s} \right\rfloor + 1\]</p>
+<p>当无膨胀（$d = 1$）时退化为讲义给出的标准形式 $h_o = \left\lfloor \frac{h_i + 2p - k_h}{s} \right\rfloor + 1$。注意向下取整符号 $\lfloor \cdot \rfloor$ 在奇数分辨率下采样时至关重要（例如 AlexNet Conv1：$\lfloor(224 + 4 - 11)/4\rfloor + 1 = \lfloor 217/4 \rfloor + 1 = 54 + 1 = 55$）。</p>
+<h3 id="22-跨步幅多层感受野通用递推">2.2 跨步幅多层感受野通用递推</h3>
+<p>记第 $\ell$ 层（$\ell = 1, 2, \dots, L$）卷积核大小为 $k_\ell$、步幅为 $s_\ell$。定义第 $\ell$ 层输出特征图上<strong>相邻两个像素在原始输入图像上对应的中心间距（累计步幅 / Jump）</strong>为 $J_\ell$，初始输入层 $J_0 = 1$、$R_0 = 1$：</p>
+<p>\[J_\ell = J_{\ell-1} \cdot s_\ell = \prod_{i=1}^{\ell} s_i\]</p>
+<p>\[R_\ell = R_{\ell-1} + (k_\ell - 1) \cdot J_{\ell-1} = 1 + \sum_{\ell=1}^{L} (k_\ell - 1) \prod_{i=1}^{\ell-1} s_i\]</p>
+<p><strong>代入验证 Slide 33 的对比图</strong>：</p>
+<ul>
+<li><strong>情况 A（$s=1$，$k=3$）</strong>：每层 $J_{\ell-1} = 1$，故 $R_L = 1 + 2L$。$L=2 \implies R_2 = 5$；$L=3 \implies R_3 = 7$。</li>
+<li><strong>情况 B（$s=2$，$k=3$）</strong>：
+<ul>
+<li>第 1 层（$J_0 = 1$）：$R_1 = 1 + (3-1)\times 1 = 3$，$J_1 = 2$；</li>
+<li>第 2 层（$J_1 = 2$）：$R_2 = 3 + (3-1)\times 2 = 7$，$J_2 = 4$；</li>
+<li>第 3 层（$J_2 = 4$）：$R_3 = 7 + (3-1)\times 4 = 15$（呈指数级增长！）。</li>
+</ul>
+</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/images/lec02_s33.png" alt="讲义第 33 页：步幅卷积（Strided Convolution）对比示意——$s=2$ 仅需 $L=2$ 层即可获得与 $s=1$ 需 $L=3$ 层相同的 $7\times 7$ 感受野，同时将空间分辨率与后续层计算量成倍缩减" loading="lazy" /><figcaption>讲义第 33 页：步幅卷积（Strided Convolution）对比示意——$s=2$ 仅需 $L=2$ 层即可获得与 $s=1$ 需 $L=3$ 层相同的 $7\times 7$ 感受野，同时将空间分辨率与后续层计算量成倍缩减</figcaption></figure>
+<hr>
+<h2 id="3-四大核心算子复杂度与显存全推导">3. 四大核心算子复杂度与显存全推导</h2>
+<p>为统一后续 Roofline 分析，记：</p>
+<ul>
+<li>$b_w$：每个权重参数占用的字节数（FP32 $= 4$，FP16/BF16 $= 2$，INT8 $= 1$，INT4 $= 0.5$）；</li>
+<li>$b_a$：每个激活值占用的字节数；</li>
+<li>$1\text{ MAC} = 2\text{ FLOPs}$（一次乘法 + 一次加法，通常忽略占比极小的偏置加法）。</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/images/lec02_s58.png" alt="讲义第 58 页：参数量（#Parameters）公式对照与卷积权重张量维度结构" loading="lazy" /><figcaption>讲义第 58 页：参数量（#Parameters）公式对照与卷积权重张量维度结构</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/lec02_s74.png" alt="讲义第 74 页：乘加操作数（MACs，batch size $n=1$）公式对照与空间滑动计算示意" loading="lazy" /><figcaption>讲义第 74 页：乘加操作数（MACs，batch size $n=1$）公式对照与空间滑动计算示意</figcaption></figure>
+<h3 id="31-全连接层-线性层linear-layer">3.1 全连接层 / 线性层（Linear Layer）</h3>
+<p>给定输入 $X \in \mathbb{R}^{n \times c_i}$、权重 $W \in \mathbb{R}^{c_o \times c_i}$、偏置 $b \in \mathbb{R}^{c_o}$、输出 $Y = X W^T + b \in \mathbb{R}^{n \times c_o}$：</p>
+<ol>
+<li><strong>参数量（<code>#Params</code>）</strong>：
+\[P_{\text{Linear}} = c_o c_i \quad (\text{含偏置为 } c_o c_i + c_o)\]</li>
+<li><strong>计算量（<code>#MACs</code> 与 <code>#FLOPs</code>）</strong>：输出矩阵共有 $n \cdot c_o$ 个元素，每个元素由长度为 $c_i$ 的点积算出：
+\[\text{MACs}_{\text{Linear}} = n \cdot c_o \cdot c_i, \qquad \text{FLOPs}_{\text{Linear}} = 2 n c_o c_i\]</li>
+<li><strong>激活显存</strong>：
+<ul>
+<li>推理单层峰值激活（输入与输出同时驻留）：$M_{\text{act, inf}} = n (c_i + c_o) \cdot b_a$；</li>
+<li>训练反向传播缓存：计算 $\nabla_W L = (\nabla_Y L)^T X$ 必须保存前向输入 $X$，占 $n c_i \cdot b_a$ 字节。</li>
+</ul>
+</li>
+<li><strong>访存字节数与算术强度（Arithmetic Intensity, AI）</strong>：
+在理想缓存命中（权重只读一次、输入只读一次、输出只写一次）下，总搬运字节数为 $Q = c_o c_i b_w + n(c_i + c_o) b_a$，因此：
+\[\text{AI}_{\text{Linear}}(n) = \frac{2 n c_o c_i}{c_o c_i b_w + n(c_i + c_o) b_a} = \frac{2}{\dfrac{b_w}{n} + b_a\!\left(\dfrac{1}{c_i} + \dfrac{1}{c_o}\right)}\]</li>
+</ol>
+<div class="callout"><p><strong>关键洞察——Batch Size $n$ 决定 Linear 层的硬件属性</strong>：</p>
+<ul>
+<li>当 $n = 1$（<strong>GEMV</strong>，如自回归 LLM Decode 单请求推理或 AlexNet BS=1 全连接层）：权重毫无复用，$b_w / n$ 主导分母，故 $\text{AI} \approx \frac{2}{b_w}$。在 FP16（$b_w = 2$）下，<strong>$\text{AI} \approx 1\text{ FLOP/Byte}$</strong>，硬件算力利用率甚至不到 1%！这就是为何权重量化到 INT4（$b_w = 0.5$）能直接把 Decode 吞吐量拉高近 $4\times$。</li>
+<li>当 $n \gg 1$（<strong>GEMM</strong>，如大 Batch 训练或 LLM Prefill）：权重被 $n$ 个样本复用，$b_w/n \to 0$，$\text{AI} \to \frac{2 c_i c_o}{b_a(c_i + c_o)}$。例如 $c_i = c_o = 4096$、FP16 下，极限 $\text{AI}$ 可达 <strong>$2048\text{ FLOP/Byte}$</strong>，轻松跨入算力受限区！</li>
+</ul>
+</div>
+<h3 id="32-标准二维卷积standard-conv2d">3.2 标准二维卷积（Standard Conv2d）</h3>
+<p>输入 $X \in \mathbb{R}^{n \times c_i \times h_i \times w_i}$，权重 $W \in \mathbb{R}^{c_o \times c_i \times k_h \times k_w}$，输出 $Y \in \mathbb{R}^{n \times c_o \times h_o \times w_o}$：</p>
+<ol>
+<li><strong>参数量</strong>：$P_{\text{Conv}} = c_o c_i k_h k_w$（与空间分辨率 $h, w$ 无关，归功于权重共享）。</li>
+<li><strong>计算量</strong>：输出共有 $n c_o h_o w_o$ 个像素，每个像素需对 $(c_i, k_h, k_w)$ 感受野做内积：
+\[\text{MACs}_{\text{Conv}} = n \cdot c_o \cdot c_i \cdot k_h \cdot k_w \cdot h_o \cdot w_o, \qquad \text{FLOPs}_{\text{Conv}} = 2 n c_o c_i k_h k_w h_o w_o\]</li>
+<li><strong>激活显存</strong>：
+<ul>
+<li>推理单层峰值激活：$M_{\text{act, inf}} = n (c_i h_i w_i + c_o h_o w_o) \cdot b_a$；</li>
+<li><strong>工程隐藏开销（Im2col 缓冲区）</strong>：若底层采用传统的显式 <code>im2col + GEMM</code> 实现，会将输入展开为 $(n h_o w_o,\; c_i k_h k_w)$ 矩阵，额外消耗 $k_h k_w \times$ 的临时显存（$3\times 3$ 卷积即膨胀 <strong>$9\times$</strong>），这也是 TinyEngine（L11）与 cuDNN Implicit GEMM 极力消除显式 <code>im2col</code> 的直接原因。</li>
+</ul>
+</li>
+<li><strong>算术强度</strong>：
+\[\text{AI}_{\text{Conv}} = \frac{2 n c_o c_i k_h k_w h_o w_o}{b_w (c_o c_i k_h k_w) + b_a n (c_i h_i w_i + c_o h_o w_o)} = \frac{2}{\dfrac{b_w}{n h_o w_o} + b_a\!\left(\dfrac{h_i w_i}{c_o k_h k_w h_o w_o} + \dfrac{1}{c_i k_h k_w}\right)}\]
+对比 Linear 层可见：即便 $n = 1$，卷积核权重天然在空间上复用 <strong>$h_o w_o$ 次</strong>（等效于虚拟批大小 $n_{\text{eff}} = n h_o w_o$），因此卷积层的算术强度通常远高于 $n=1$ 的全连接层！</li>
+</ol>
+<h3 id="33-分组卷积与深度可分离卷积grouped-amp-depthwise-separable-conv">3.3 分组卷积与深度可分离卷积（Grouped &amp; Depthwise Separable Conv）</h3>
+<p>将标准卷积分解为两步（MobileNet / Xception 核心构件）：</p>
+<ol>
+<li><strong>深度卷积（Depthwise Conv，$g = c_i$）</strong>：仅做空间滤波，通道间不交互；</li>
+<li><strong>逐点卷积（Pointwise Conv，$1\times 1$ Conv）</strong>：仅做跨通道线性组合，无空间感受野扩展。</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">指标</th>
+<th style="text-align:left">标准卷积（$k_h\times k_w$）</th>
+<th style="text-align:left">分组卷积（$g$ 组）</th>
+<th style="text-align:left">深度卷积（DW-Conv）</th>
+<th style="text-align:left">深度可分离卷积（DW + $1\times 1$ PW）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>参数量</strong></td>
+<td style="text-align:left">$c_o c_i k_h k_w$</td>
+<td style="text-align:left">$\dfrac{c_o c_i k_h k_w}{g}$</td>
+<td style="text-align:left">$c_i k_h k_w$</td>
+<td style="text-align:left">$c_i k_h k_w + c_i c_o$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MACs（$n=1$）</strong></td>
+<td style="text-align:left">$c_o c_i k_h k_w h_o w_o$</td>
+<td style="text-align:left">$\dfrac{c_o c_i k_h k_w h_o w_o}{g}$</td>
+<td style="text-align:left">$c_i k_h k_w h_o w_o$</td>
+<td style="text-align:left">$c_i h_o w_o (k_h k_w + c_o)$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>相对标准卷积缩减比</strong></td>
+<td style="text-align:left">$1$</td>
+<td style="text-align:left">$\dfrac{1}{g}$</td>
+<td style="text-align:left">$\dfrac{1}{c_o}$</td>
+<td style="text-align:left">$\dfrac{1}{c_o} + \dfrac{1}{k_h k_w}$</td>
+</tr>
+</tbody>
+</table></div>
+<p>以常见的 $3\times 3$ 卷积且 $c_o \gg 9$ 为例，深度可分离卷积的理论参数量与 MACs 缩减比为：</p>
+<p>\[\frac{\text{MACs}_{\text{DSC}}}{\text{MACs}_{\text{Std}}} = \frac{1}{c_o} + \frac{1}{9} \approx \frac{1}{8} \sim \frac{1}{9}\]</p>
+<h4>深度可分离卷积的两大硬件陷阱</h4>
+<ol>
+<li><strong>陷阱一：DW-Conv 的算术强度天花板塌缩</strong>
+对单层 DW-Conv（$c_i = c_o = c$，步幅 $s=1$，$h_i w_i \approx h_o w_o$），其算术强度存在与通道数 $c$ 和批大小 $n$ 无关的<strong>硬上界</strong>：
+\[\text{AI}_{\text{DW}} = \frac{2 n c k_h k_w h_o w_o}{b_w (c k_h k_w) + b_a n c (h_i w_i + h_o w_o)} < \frac{2 k_h k_w}{b_a \cdot (1 + h_i w_i / h_o w_o)} \approx \frac{k_h k_w}{b_a}\]
+当 $k_h = k_w = 3$、FP16（$b_a = 2$）时，<strong>即使 $n \to \infty$、$c \to \infty$，DW-Conv 的算术强度也永远不超过 $4.5\text{ FLOP/Byte}$！</strong> 这远低于现代 GPU 数百 FLOP/Byte 的算力拐点，导致 DW-Conv 在 GPU 上极易成为纯带宽瓶颈。</li>
+<li><strong>陷阱二：倒残差块（Inverted Residual）的峰值激活爆炸</strong>
+MobileNetV2（Slide 44）为弥补 DW-Conv 表达能力，先用 $1\times 1$ 卷积将通道数膨胀 $t = 6\times$（$N \to 6N$），再做 $3\times 3$ DW-Conv。这导致早期高分辨率层（如 $112\times 112$ 或 $56\times 56$）的中间激活图暴涨 $6\times$：
+<ul>
+<li>举例：当输入 $112\times 112 \times 32$ 经首层或 $56\times 56 \times 24$ 经 $6\times$ 扩张为 $56\times 56 \times 144$ 时，单这一层 DW-Conv 的输入 + 输出激活就占 $2 \times 144 \times 56 \times 56 = 903\text{ KB}$（INT8）；在讲义 Slide 67 实测的完整 MobileNetV2 中，早期块峰值内存飙升至 <strong>$1372\text{ KB}$</strong>，超过典型 MCU <strong>256 KB SRAM</strong> 的 $5\times$ 以上！这也是 MCUNet（L10）提出 Patch-by-Patch 推理与 TinyEngine（L11）提出 In-place Depthwise Conv 的根本动因。</li>
+</ul>
+</li>
+</ol>
+<h3 id="34-多头自注意力multi-head-self-attention与-transformer-块">3.4 多头自注意力（Multi-Head Self-Attention）与 Transformer 块</h3>
+<p>讲义 Slide 39 展示了 Transformer 架构与缩放点积注意力公式 $\text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^T}{\sqrt{d_k}}\right)V$。在现代 LLM（如 Llama / GPT 系列）中，必须严格区分 <strong>Prefill（预填充，长度 $L$ 并行处理）</strong> 与 <strong>Decode（自回归解码，每步生成 1 个 token，历史上下文长度 $S$）</strong> 两个截然不同的计算形态。</p>
+<figure class="book-figure"><img src="../../assets/images/lec02_s39.png" alt="讲义第 39 页：Transformer 架构与多头缩放点积注意力数据流（Vaswani et al., NeurIPS 2017）" loading="lazy" /><figcaption>讲义第 39 页：Transformer 架构与多头缩放点积注意力数据流（Vaswani et al., NeurIPS 2017）</figcaption></figure>
+<p>设定模型维度 $d = h \cdot d_h$（$h$ 为 Query 头数，$d_h$ 为单头维度；若采用 GQA 则 KV 头数为 $h_{\text{kv}}$，令分组倍数 $r = h / h_{\text{kv}}$），批大小为 $B$，FFN 中间维度 $d_{\text{ff}}$（标准 MLP 取 $4d$，SwiGLU 三矩阵取 $\approx \frac{8}{3}d$，两者参数与计算量均为 $8 d^2$ 量级）。</p>
+<h4>单层 Transformer 参数量</h4>
+<ul>
+<li><strong>注意力线性投影</strong>（$W_Q, W_K, W_V, W_O$）：
+\[P_{\text{Attn}} = 2 d^2 + 2 d \cdot (h_{\text{kv}} d_h) = 2 d^2\!\left(1 + \frac{1}{r}\right) \xrightarrow{\text{MHA }(r=1)} 4 d^2\]</li>
+<li><strong>前馈网络（FFN）</strong>：$P_{\text{FFN}} = 2 d d_{\text{ff}}$（标准）或 $3 d d_{\text{ff}}$（SwiGLU），常规配置下 $P_{\text{FFN}} \approx 8 d^2$。</li>
+<li><strong>单层总参数量</strong>（MHA 标准配置）：$P_{\text{layer}} \approx 12 d^2$（这也是估算 LLM 总参数 $P_{\text{total}} \approx 12 N_{\text{layers}} d^2$ 的经典经验式）。</li>
+</ul>
+<h4>Prefill 阶段（并行处理长度 $L$ 的输入序列）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">子算子</th>
+<th style="text-align:left">矩阵乘法维度（按单样本展开）</th>
+<th style="text-align:left">MACs（批大小 $B$）</th>
+<th style="text-align:left">FLOPs（批大小 $B$）</th>
+<th style="text-align:left">复杂度主项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">$Q, K, V$ 线性投影（MHA）</td>
+<td style="text-align:left">$(L, d) \times (d, 3d)$</td>
+<td style="text-align:left">$3 B L d^2$</td>
+<td style="text-align:left">$6 B L d^2$</td>
+<td style="text-align:left">$O(B L d^2)$</td>
+</tr>
+<tr>
+<td style="text-align:left">相关性打分 $S = QK^T$</td>
+<td style="text-align:left">$h$ 头并行：$(L, d_h) \times (d_h, L)$</td>
+<td style="text-align:left">$B L^2 d$</td>
+<td style="text-align:left">$2 B L^2 d$</td>
+<td style="text-align:left">$O(B L^2 d)$</td>
+</tr>
+<tr>
+<td style="text-align:left">Softmax（逐行）</td>
+<td style="text-align:left">$(h, L, L)$</td>
+<td style="text-align:left">—（非线性）</td>
+<td style="text-align:left">$\approx 5 B h L^2$</td>
+<td style="text-align:left">$O(B h L^2)$</td>
+</tr>
+<tr>
+<td style="text-align:left">权重聚合 $O_{\text{attn}} = PV$</td>
+<td style="text-align:left">$h$ 头并行：$(L, L) \times (L, d_h)$</td>
+<td style="text-align:left">$B L^2 d$</td>
+<td style="text-align:left">$2 B L^2 d$</td>
+<td style="text-align:left">$O(B L^2 d)$</td>
+</tr>
+<tr>
+<td style="text-align:left">输出投影 $W_O$</td>
+<td style="text-align:left">$(L, d) \times (d, d)$</td>
+<td style="text-align:left">$B L d^2$</td>
+<td style="text-align:left">$2 B L d^2$</td>
+<td style="text-align:left">$O(B L d^2)$</td>
+</tr>
+<tr>
+<td style="text-align:left">FFN（$d_{\text{ff}}=4d$）</td>
+<td style="text-align:left">$(L, d)\times(d, 4d) + (L, 4d)\times(4d, d)$</td>
+<td style="text-align:left">$8 B L d^2$</td>
+<td style="text-align:left">$16 B L d^2$</td>
+<td style="text-align:left">$O(B L d^2)$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单层 Prefill 合计</strong></td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><strong>$12 B L d^2 + 2 B L^2 d$</strong></td>
+<td style="text-align:left"><strong>$24 B L d^2 + 4 B L^2 d$</strong></td>
+<td style="text-align:left"><strong>短序列线性、长序列二次</strong></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>交叉临界长度</strong>：令二次项 $4 B L^2 d$ 等于线性项 $24 B L d^2$，得 $L^* = 6d$。对 $d = 4096$ 的 8B 模型，当上下文长度超过 $L \approx 24\text{K}$ 时，注意力二次计算开始反超线性投影！</li>
+<li><strong>注意力激活显存爆炸（为何必须使用 FlashAttention）</strong>：标准实现需在 HBM 中显式物化 $S$ 和 $P$ 两个 $(B, h, L, L)$ 张量，单层仅 $P$ 矩阵在 $B=1, h=32, L=32768$、FP16 下就高达 $32 \times 32768^2 \times 2\text{ B} = 68.7\text{ GB}$！而 FlashAttention 通过片上 SRAM 分块计算，将注意力显存从 $O(B h L^2)$ 降至 $O(B L d)$。</li>
+</ul>
+<h4>Decode 阶段（生成 1 个新 Token，读取长度 $S$ 的 KV Cache）</h4>
+<ol>
+<li><strong>KV Cache 显存占用（全模型 $N_{\text{layers}}$ 层）</strong>：
+\[M_{\text{KV}} = 2 \cdot N_{\text{layers}} \cdot B \cdot S \cdot h_{\text{kv}} d_h \cdot b_{\text{kv}}\]</li>
+<li><strong>单步计算量</strong>：
+<ul>
+<li>全部线性层（$Q,K,V,O$ + FFN）：等价于 $n = B$ 的 GEMM，约 $24 B d^2$ FLOPs（MHA），权重搬运 $12 d^2 b_w$ 字节 $\implies \text{AI}_{\text{linear-decode}} \approx \frac{2B}{b_w}$。</li>
+<li>注意力核（$q K^T$ 与 $p V$）：总计算量 $4 B S d = 4 B S (h d_h)$ FLOPs，需从 HBM 读取整份 KV Cache 共 $2 B S (h_{\text{kv}} d_h) b_{\text{kv}}$ 字节，故：
+\[\text{AI}_{\text{attn-decode}} = \frac{4 B S (h d_h)}{2 B S (h_{\text{kv}} d_h) b_{\text{kv}}} = \frac{2}{b_{\text{kv}}} \cdot \frac{h}{h_{\text{kv}}} = \frac{2r}{b_{\text{kv}}}\]</li>
+</ul>
+</li>
+</ol>
+<div class="callout"><p><strong>极致洞察——为什么 Decode 注意力靠增大 Batch Size 也救不了</strong>：
+在线性层中，$\text{AI}_{\text{linear-decode}} \propto B$，增大 Batch Size 可以把线性层推向算力受限区；但在 Decode 注意力公式中，<strong>分子和分母的 $B$ 和 $S$ 完全约掉了！</strong> 因为不同并发请求拥有各自独立的 KV Cache，无法共享。对标准 MHA（$r=1$）+ FP16（$b_{\text{kv}}=2$），<strong>无论 Batch Size 多大，$\text{AI}_{\text{attn-decode}} \equiv 1\text{ FLOP/Byte}$</strong>！唯有通过 <strong>GQA/MQA 提高 $r$</strong>、<strong>KV 量化降低 $b_{\text{kv}}$</strong> 或 <strong>稀疏注意力减少有效 $S$</strong>（见 L12/L13/L15）才能突破这一带宽死结。</p>
+</div>
+<hr>
+<h2 id="4-roofline-模型为何理论-flops-更少-neq-实测延迟更低">4. Roofline 模型：为何“理论 FLOPs 更少 $\neq$ 实测延迟更低”</h2>
+<h3 id="41-从-slide-51-延迟分解到-roofline-方程">4.1 从 Slide 51 延迟分解到 Roofline 方程</h3>
+<p>讲义 Slide 51 给出了计算与数据搬运流水重叠下的一阶延迟模型：</p>
+<p>\[\text{Latency} \approx \max\!\left(T_{\text{comp}},\; T_{\text{mem}}\right) = \max\!\left(\frac{F}{P_{\text{peak}}},\; \frac{Q}{B_{\text{mem}}}\right)\]</p>
+<p>其中 $F$ 为算子总浮点运算数（FLOPs），$Q$ 为最小必须搬运的总字节数（权重 + 输入激活 + 输出激活），$P_{\text{peak}}$ 为处理器峰值算力（FLOP/s），$B_{\text{mem}}$ 为显存峰值带宽（Byte/s）。</p>
+<p>将算子可达到的实际算力定义为 $P_{\text{attain}} = \frac{F}{\text{Latency}}$，代入上式两边取倒数即可推导出著名的 <strong>Roofline 性能上限方程</strong>：</p>
+<p>\[P_{\text{attain}} = \frac{F}{\max\!\left(\frac{F}{P_{\text{peak}}},\; \frac{Q}{B_{\text{mem}}}\right)} = \min\!\left(P_{\text{peak}},\; \underbrace{\frac{F}{Q}}_{\text{AI}} \cdot B_{\text{mem}}\right)\]</p>
+<p>两条直线的交点称为该硬件平台的<strong>算力-带宽拐点（Ridge Point）</strong>：</p>
+<p>\[\text{AI}^* = \frac{P_{\text{peak}}}{B_{\text{mem}}} \quad [\text{FLOP / Byte}]\]</p>
+<ul>
+<li><strong>当 $\text{AI} < \text{AI}^*$（Memory-Bound，访存受限区）</strong>：实测延迟几乎完全由 $Q / B_{\text{mem}}$ 决定，<strong>减少 FLOPs 但不减少访存字节数几乎不会带来任何加速</strong>！</li>
+<li><strong>当 $\text{AI} \ge \text{AI}^*$（Compute-Bound，算力受限区）</strong>：实测延迟由 $F / P_{\text{peak}}$ 决定，减少 FLOPs 才能近线性转化为延迟下降。</li>
+</ul>
+<pre><code class="hljs language-text">可达算力 P_attain (log scale, TFLOPS)
+  ^
+  |                                      Compute-Bound (算力天花板)
+  |                         +----------------------------------------- P_peak
+  |                        /|   [Conv2d]  [Linear BS=256 / Prefill]
+  |                       / |
+  |   Memory-Bound       /  |
+  |   斜率 = B_mem      /   |
+  |                    /    |
+  |     [DW-Conv]     /     |
+  |        *         /      |
+  |  [Linear BS=1]  /       |
+  |  [Decode Attn] /        |
+  |     *         /         |
+  +--------------/----------+-----------------------------------------&gt; 算术强度 AI (log scale, FLOP/Byte)
+                0          AI* = P_peak / B_mem
+                          (H100 FP16 Tensor Core 约 295 FLOP/Byte)
+</code></pre>
+<h3 id="42-跨硬件平台的拐点对比与能耗耦合">4.2 跨硬件平台的拐点对比与能耗耦合</h3>
+<p>不同档次硬件的算力与带宽配比迥异，直接决定了同一算子在不同设备上的瓶颈归属：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">代表硬件平台</th>
+<th style="text-align:left">典型峰值算力 $P_{\text{peak}}$</th>
+<th style="text-align:left">峰值访存带宽 $B_{\text{mem}}$</th>
+<th style="text-align:right">拐点 $\text{AI}^* = P_{\text{peak}}/B_{\text{mem}}$</th>
+<th style="text-align:left">工程启示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>NVIDIA H100 SXM</strong>（FP16 Dense TC）</td>
+<td style="text-align:left">$989\text{ TFLOPS}$</td>
+<td style="text-align:left">$3.35\text{ TB/s}$（HBM3）</td>
+<td style="text-align:right"><strong>$\sim 295\text{ FLOP/B}$</strong></td>
+<td style="text-align:left">算力极强，所有低 AI 算子（GEMV、DW-Conv、Elementwise）皆严重受限于 HBM</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>NVIDIA Jetson AGX Orin</strong>（FP16）</td>
+<td style="text-align:left">$138\text{ TFLOPS}$</td>
+<td style="text-align:left">$204.8\text{ GB/s}$（LPDDR5）</td>
+<td style="text-align:right"><strong>$\sim 674\text{ FLOP/B}$</strong></td>
+<td style="text-align:left">边缘端算力/带宽比更悬殊，极度依赖算子融合与低比特访存压缩</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ARM Cortex-M7 MCU</strong>（INT8, 片上 SRAM）</td>
+<td style="text-align:left">$\sim 0.4\text{ GOPS}$</td>
+<td style="text-align:left">$\sim 1.6\text{ GB/s}$</td>
+<td style="text-align:right"><strong>$\sim 0.25\text{ OP/B}$</strong></td>
+<td style="text-align:left">只要激活放得进 256 KB SRAM，几乎处处算力受限；一旦溢出 SRAM 则彻底不可运行</td>
+</tr>
+</tbody>
+</table></div>
+<p>同时结合讲义 Slide 53 的 Horowitz 45nm 0.9V 能耗数据：<strong>1 次 32-bit DRAM 访存（$640\text{ pJ}$）$\approx 128\times$ 片上 SRAM 访问（$5\text{ pJ}$）$\approx 200\times$ 整数乘法（$3.1\text{ pJ}$）</strong>。因此，<strong>低算术强度（Memory-Bound）不仅拖慢延迟，更会造成灾难性的能效比崩塌</strong>。</p>
+<figure class="book-figure"><img src="../../assets/images/lec02_s53.png" alt="讲义第 53 页：45nm 0.9V 工艺下算术运算与存储访问的能耗悬殊对比（Horowitz, IEEE ISSCC 2014）——片外 DRAM 访问能耗高达整数乘法的 200 倍，是移动端与数据中心能效优化的头号目标" loading="lazy" /><figcaption>讲义第 53 页：45nm 0.9V 工艺下算术运算与存储访问的能耗悬殊对比（Horowitz, IEEE ISSCC 2014）——片外 DRAM 访问能耗高达整数乘法的 200 倍，是移动端与数据中心能效优化的头号目标</figcaption></figure>
+<h3 id="43-导致低-flops-却更慢的四大真实硬件成因">4.3 导致“低 FLOPs 却更慢”的四大真实硬件成因</h3>
+<p>在工程实测中（如 Slide 48 上 Jetson AGX Orin 的 SegFormer 638 ms vs EfficientViT 46 ms，或 MobileNetV2 在 GPU 上加速远不如 FLOPs 缩减幅度），FLOPs 与延迟脱钩主要由以下四类硬件机制引起：</p>
+<ol>
+<li><strong>算术强度落入访存受限区（Bandwidth Wall）</strong>：
+<ul>
+<li>将标准 $3\times 3$ 卷积替换为深度可分离卷积或引入大量 Reshapes、Skip-add、LayerNorm、Softmax 后，虽然 MACs 暴跌，但中间特征图的反复读写使总访存量居高不下；DW-Conv 的 $\text{AI} \le 4.5$ 导致 GPU SM 大量周期空转等待数据。</li>
+</ul>
+</li>
+<li><strong>碎片化核函数启动与非连续访存（Kernel Launch &amp; Memory Coalescing）</strong>：
+<ul>
+<li>多分支拓扑（如 Inception / ShuffleNet 通道混洗 / 未融合的 BN+Act+Add）产生大量细粒度 CUDA Kernel，每次启动开销（约 $5\text{–}15\;\mu\text{s}$）及跨步非合并访存（Uncoalesced Access）浪费大量显存事务带宽。</li>
+</ul>
+</li>
+<li><strong>硬件张量核心利用率不足（Tensor Core Under-Utilization）</strong>：
+<ul>
+<li>现代 GPU Tensor Core 要求矩阵分块维度（$M, N, K$）为 8/16/32 的整数倍才能打满 MMA 指令吞吐；分组数过大、通道数过窄或序列过短都会造成大量零填充与 Warp 闲置。</li>
+</ul>
+</li>
+<li><strong>片上缓存溢出至片外 DRAM（SRAM/L2 Spill）</strong>：
+<ul>
+<li>如 MobileNetV2 早期块 $6\times$ 扩张导致激活图超过 L2 Cache / SRAM 容量，触发严重的 Cache Miss 与 DRAM 往返搬运，延迟与能耗同步恶化。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="5-实战验证用-pytorch-量化复现flops-neq-延迟lab-0-延伸">5. 实战验证：用 PyTorch 量化复现“FLOPs $\neq$ 延迟”（Lab 0 延伸）</h2>
+<p>本讲末尾衔接 Lab 0（PyTorch 基础练习）。下面这段精简脚本可以直接在配备 CUDA GPU 的环境中运行，精确核算并实测三组经典对照：<strong>标准 $3\times 3$ 卷积 vs. 深度可分离卷积</strong>，以及 <strong>Linear ($n=1$) vs. Linear ($n=256$)</strong>，直观验证理论 FLOPs、算术强度 AI 与实测延迟的背离。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.nn <span class="hljs-keyword">as</span> nn
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">bench_layer</span>(<span class="hljs-params">name, layer, x, flops, bytes_moved, iters=<span class="hljs-number">200</span></span>):
+    layer = layer.cuda().half().<span class="hljs-built_in">eval</span>()
+    x = x.cuda().half()
+    <span class="hljs-keyword">with</span> torch.no_grad():
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">20</span>):  <span class="hljs-comment"># warmup</span>
+            _ = layer(x)
+        torch.cuda.synchronize()
+        start = torch.cuda.Event(enable_timing=<span class="hljs-literal">True</span>)
+        end = torch.cuda.Event(enable_timing=<span class="hljs-literal">True</span>)
+        start.record()
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(iters):
+            _ = layer(x)
+        end.record()
+        torch.cuda.synchronize()
+    ms = start.elapsed_time(end) / iters
+    ai = flops / bytes_moved
+    tflops = (flops / (ms * <span class="hljs-number">1e-3</span>)) / <span class="hljs-number">1e12</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">{name:28s}</span> | <span class="hljs-subst">{flops/<span class="hljs-number">1e9</span>:<span class="hljs-number">7.3</span>f}</span> GFLOPs | AI=<span class="hljs-subst">{ai:<span class="hljs-number">6.1</span>f}</span> F/B | <span class="hljs-subst">{ms:<span class="hljs-number">6.3</span>f}</span> ms | <span class="hljs-subst">{tflops:<span class="hljs-number">6.2</span>f}</span> TFLOPS&quot;</span>)
+
+<span class="hljs-comment"># 1. 标准 3x3 Conv vs 深度可分离卷积 (H=W=56, C=256, BS=16, FP16)</span>
+N, C, H, W = <span class="hljs-number">16</span>, <span class="hljs-number">256</span>, <span class="hljs-number">56</span>, <span class="hljs-number">56</span>
+x_img = torch.randn(N, C, H, W)
+std_conv = nn.Conv2d(C, C, <span class="hljs-number">3</span>, padding=<span class="hljs-number">1</span>, bias=<span class="hljs-literal">False</span>)
+dw_conv  = nn.Conv2d(C, C, <span class="hljs-number">3</span>, padding=<span class="hljs-number">1</span>, groups=C, bias=<span class="hljs-literal">False</span>)
+pw_conv  = nn.Conv2d(C, C, <span class="hljs-number">1</span>, bias=<span class="hljs-literal">False</span>)
+
+<span class="hljs-comment"># FP16: b_w = b_a = 2 bytes</span>
+b = <span class="hljs-number">2</span>
+bench_layer(<span class="hljs-string">&quot;Std Conv2d 3x3&quot;</span>, std_conv, x_img,
+            flops=<span class="hljs-number">2</span>*N*C*C*<span class="hljs-number">9</span>*H*W, bytes_moved=b*(C*C*<span class="hljs-number">9</span> + <span class="hljs-number">2</span>*N*C*H*W))
+bench_layer(<span class="hljs-string">&quot;DW-Conv 3x3 (alone)&quot;</span>, dw_conv, x_img,
+            flops=<span class="hljs-number">2</span>*N*C*<span class="hljs-number">9</span>*H*W,   bytes_moved=b*(C*<span class="hljs-number">9</span> + <span class="hljs-number">2</span>*N*C*H*W))
+bench_layer(<span class="hljs-string">&quot;PW-Conv 1x1 (alone)&quot;</span>, pw_conv, x_img,
+            flops=<span class="hljs-number">2</span>*N*C*C*H*W,   bytes_moved=b*(C*C + <span class="hljs-number">2</span>*N*C*H*W))
+
+<span class="hljs-comment"># 2. Linear 层 BS=1 (GEMV, 访存受限) vs BS=256 (GEMM, 算力受限)</span>
+D = <span class="hljs-number">4096</span>
+lin = nn.Linear(D, D, bias=<span class="hljs-literal">False</span>)
+<span class="hljs-keyword">for</span> bs <span class="hljs-keyword">in</span> (<span class="hljs-number">1</span>, <span class="hljs-number">256</span>):
+    x_vec = torch.randn(bs, D)
+    bench_layer(<span class="hljs-string">f&quot;Linear 4096-&gt;4096 (BS=<span class="hljs-subst">{bs}</span>)&quot;</span>, lin, x_vec,
+                flops=<span class="hljs-number">2</span>*bs*D*D, bytes_moved=b*(D*D + <span class="hljs-number">2</span>*bs*D))
+</code></pre>
+<p><strong>预期实测现象</strong>：</p>
+<ol>
+<li><code>DW-Conv 3x3</code> 的 FLOPs 比 <code>Std Conv2d 3x3</code> 少了 <strong>$256\times$</strong>，但因为其 $\text{AI} \approx 4.5\text{ FLOP/B}$，实测耗时往往只快了 $5\text{–}15\times$，有效算力利用率极低。</li>
+<li><code>Linear (BS=256)</code> 的 FLOPs 是 <code>Linear (BS=1)</code> 的 <strong>$256\times$</strong>，但因为两者权重读取量相同，实测耗时往往仅增加 <strong>$1.5\text{–}3\times$</strong>，这正是讲义 Slide 50“批处理提升吞吐量而延迟几乎不按比例恶化”的硬件物理根源。</li>
+</ol>
+<hr>
+<h2 id="6-深度推导与工程自测">6. 深度推导与工程自测</h2>
+<details class="problem-details"><summary>自测题 1：AlexNet 的“参数-计算倒挂”与算术强度反演</summary><div class="details-body"><p><strong>题目</strong>：利用讲义 Slides 61、70、77 的 AlexNet 数据（Batch Size $n=1$，FP32，$b_w = b_a = 4\text{ B}$）：</p>
+<ol>
+<li>精确核对 Conv1 参数量与全网 FP32 模型大小（排查讲义中的两处印刷笔误）；</li>
+<li>计算全部卷积层 vs. 全连接层各自占全网 <code>#Parameters</code> 与 <code>#MACs</code> 的百分比；</li>
+<li>比较 Conv2（$96\to 256, 5\times 5, g=2$，输出 $27\times 27$）与 FC1（$9216 \to 4096$）的算术强度 $\text{AI}$。</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li><strong>精确核对</strong>：
+<ul>
+<li>Conv1 参数量：$96 \times 3 \times 11 \times 11 = \mathbf{34,848}$（讲义 Slide 61 误印为 <code>24,848</code>）。</li>
+<li>全网精确参数量：$34,848 + 307,200 + 884,736 + 663,552 + 442,368 + 37,748,736 + 16,777,216 + 4,096,000 = \mathbf{60,954,656} \approx 61.0\text{M}$。</li>
+<li>FP32 模型大小：$60,954,656 \times 4\text{ B} = 243,818,624\text{ B} \approx \mathbf{244\text{ MB}}$（按十进制 MB；按二进制 MiB 为 $232.5\text{ MiB}$；讲义 Slide 63 误印为 <code>224 MB</code>）。</li>
+</ul>
+</li>
+<li><strong>参数与计算倒挂比例</strong>：
+<ul>
+<li><strong>卷积层合计</strong>：参数 $2.33\text{M}$（占 <strong>$3.83\%$</strong>），MACs $665.78\text{M}$（占 <strong>$91.91\%$</strong>）；</li>
+<li><strong>全连接层合计</strong>：参数 $58.62\text{M}$（占 <strong>$96.17\%$</strong>），MACs $58.62\text{M}$（占 <strong>$8.09\%$</strong>）。</li>
+</ul>
+</li>
+<li><strong>算术强度对比（FP32，$b_w=b_a=4\text{ B}$）</strong>：
+<ul>
+<li><strong>Conv2</strong>：$\text{FLOPs} = 2 \times 223,948,800 = 447.90\text{M}$；访存字节 $Q = 4 \times (307,200 + 69,984 + 186,624) = 2.255\text{ MB}$；
+\[\text{AI}_{\text{Conv2}} = \frac{447.90\times 10^6}{2.255\times 10^6} \approx \mathbf{198.6\text{ FLOP/Byte}}\]</li>
+<li><strong>FC1</strong>：$\text{FLOPs} = 2 \times 37,748,736 = 75.50\text{M}$；访存字节 $Q = 4 \times (37,748,736 + 9,216 + 4,096) = 151.05\text{ MB}$；
+\[\text{AI}_{\text{FC1}} = \frac{75.50\times 10^6}{151.05\times 10^6} \approx \mathbf{0.50\text{ FLOP/Byte}}\]</li>
+<li><strong>结论</strong>：Conv2 的算术强度是 FC1 的近 <strong>$400\times$</strong>！因此在 $n=1$ 推理时，FC1 仅用 5.2% 的 FLOPs 却往往消耗巨大的访存时间与 DRAM 能耗——这也是 ResNet 引入 Global Average Pooling 直接砍掉大 FC 层的深层原因。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 2：MobileNetV2 倒残差块的峰值激活计算与 MCU SRAM 约束</summary><div class="details-body"><p><strong>题目</strong>：考察 MobileNetV2 中一个典型的早期倒残差块（输入张量 $X$ 尺寸为 $56 \times 56 \times 24$，通道扩张倍数 $t=6$，步幅 $s=1$，INT8 量化即 $b_a = 1\text{ Byte}$）：</p>
+<ol>
+<li>列出块内三层（Expand $1\times 1$ $\to$ DW $3\times 3$ $\to$ Project $1\times 1$）各自所需的推理期峰值激活内存（考虑残差分支需同时保留输入 $X$ 直到最后相加）；</li>
+<li>若 MCU 仅有 $256\text{ KB}$ SRAM，为何普通逐层执行必然 OOM？至少需要缩减多少倍才能放进片上 SRAM？</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>块内各张量元素数（INT8 下 $1\text{ element} = 1\text{ Byte}$）：
+<ul>
+<li>输入残差张量 $X$：$24 \times 56 \times 56 = 75,264\text{ B} \approx 73.5\text{ KB}$（全程存活直至末端 <code>+</code> 运算）；</li>
+<li>Expand $1\times 1$ 输出 $H_1$（$24\times 6 = 144$ 通道）：$144 \times 56 \times 56 = 451,584\text{ B} \approx 441.0\text{ KB}$；</li>
+<li>DW $3\times 3$ 输出 $H_2$（$144$ 通道）：$144 \times 56 \times 56 = 451,584\text{ B} \approx 441.0\text{ KB}$；</li>
+<li>Project $1\times 1$ 输出 $Y$：$24 \times 56 \times 56 = 75,264\text{ B} \approx 73.5\text{ KB}$。</li>
+<li><strong>逐层执行的活跃内存峰值</strong>发生在 <strong>DW $3\times 3$ 执行瞬间</strong>：内存中必须同时保存 $X$（残差）、$H_1$（DW 输入）与 $H_2$（DW 输出），总计：
+\[M_{\text{peak}} = 75,264 + 451,584 + 451,584 = 978,432\text{ B} \approx \mathbf{955.5\text{ KB}}\]</li>
+<li>（在更靠前的 $112\times 112$ 块中，峰值进一步达到讲义 Slide 67 报告的 <strong>$1372\text{ KB}$</strong>。）</li>
+</ul>
+</li>
+<li><strong>超出 $256\text{ KB}$ 预算约 $3.7\times \sim 5.4\times$</strong>。即使把权重全压缩到 0 字节，常规逐层推理也无法在 MCU 上启动！解决思路正是后续 L10–L11 的核心：
+<ul>
+<li><strong>In-place Depthwise Conv（TinyEngine）</strong>：逐通道原地覆盖 $H_1 \to H_2$，立刻省去整份 $441\text{ KB}$ 缓冲；</li>
+<li><strong>Patch-by-Patch 融合执行（MCUNet）</strong>：将空间切分为小 Patch 穿过前几层再拼接，把峰值激活按空间面积平方级压进 $256\text{ KB}$ SRAM。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 3：Llama-3-8B 在 H100 上 Prefill vs. Decode 的 Roofline 延迟界推导</summary><div class="details-body"><p><strong>题目</strong>：某 8B 规模 Transformer 模型参数为 $N_{\text{layers}}=32,\; d=4096,\; h=32,\; h_{\text{kv}}=8$（GQA $r=4$），$d_{\text{ff}}=14336$（SwiGLU 三矩阵），全 FP16 权重与 KV Cache（$b_w = b_{\text{kv}} = 2\text{ B}$）。部署于单卡 NVIDIA H100 SXM（$P_{\text{peak}} = 989\text{ TFLOPS}$，$B_{\text{mem}} = 3.35\text{ TB/s}$，$\text{AI}^* \approx 295\text{ FLOP/B}$）。请基于 Roofline 估算：</p>
+<ol>
+<li>单并发（$B=1$）<strong>Prefill $L=2048$ tokens</strong> 的算术强度与理论延迟下界；</li>
+<li>单并发（$B=1$）在上下文 $S=2048$ 处 <strong>Decode 1 个 token</strong> 的理论延迟下界（区分权重读取与 KV 读取），并说明为何此时优化 FLOPs 毫无意义。</li>
+</ol>
+<p><strong>完整解答</strong>：
+首先核算单层与全模型主体参数量（不含词表嵌入）：</p>
+<ul>
+<li>注意力：$P_{\text{Attn}} = 2 d^2 + 2 d (h_{\text{kv}} d_h) = 2(4096)^2 + 2(4096)(1024) = 41.94\text{M}$；</li>
+<li>FFN（SwiGLU）：$P_{\text{FFN}} = 3 d d_{\text{ff}} = 3 \times 4096 \times 14336 = 176.16\text{M}$；</li>
+<li>32 层主体参数：$P_{\text{body}} = 32 \times (41.94 + 176.16)\text{M} \approx 6.98\text{B}$，FP16 权重体积 $M_W \approx \mathbf{13.96\text{ GB}}$。</li>
+</ul>
+<ol>
+<li>
+<p><strong>Prefill（$B=1, L=2048$）</strong>：</p>
+<ul>
+<li>线性投影与 FFN 总计算量：$2 L P_{\text{body}} = 2 \times 2048 \times 6.98\times 10^9 \approx 28.59\text{ TFLOPs}$；</li>
+<li>32 层注意力核心 $QK^T + PV$：$32 \times 4 L^2 d = 128 \times 2048^2 \times 4096 \approx 2.20\text{ TFLOPs}$；</li>
+<li>总计 $F_{\text{prefill}} \approx \mathbf{30.79\text{ TFLOPs}}$；最小搬运字节以权重为主（激活读写远小于 $14\text{ GB}$），$Q \approx 14.5\text{ GB}$；</li>
+<li>$\text{AI}_{\text{prefill}} \approx \frac{30.79\times 10^{12}}{14.5\times 10^9} \approx \mathbf{2123\text{ FLOP/B}} \gg \text{AI}^*(295)$ $\implies$ <strong>强算力受限（Compute-Bound）</strong>！</li>
+<li>理论延迟下界：$T_{\text{prefill}} \approx \frac{30.79\text{ TFLOPs}}{989\text{ TFLOPS}} \approx \mathbf{31.1\text{ ms}}$。</li>
+</ul>
+</li>
+<li>
+<p><strong>Decode（$B=1, S=2048$，生成 1 token）</strong>：</p>
+<ul>
+<li>线性计算量：$2 P_{\text{body}} \approx 13.96\text{ GFLOPs}$；注意力计算量：$32 \times 4 S d \approx 1.07\text{ GFLOPs}$；总计 $F_{\text{decode}} \approx \mathbf{15.03\text{ GFLOPs}}$。</li>
+<li>KV Cache 体积：$M_{\text{KV}} = 2 \times 32 \times 2048 \times 1024 \times 2\text{ B} = \mathbf{268.4\text{ MB}}$；</li>
+<li>总访存字节：$Q_{\text{decode}} = M_W + M_{\text{KV}} \approx 13.96 + 0.27 = \mathbf{14.23\text{ GB}}$；</li>
+<li>$\text{AI}_{\text{decode}} \approx \frac{15.03\text{ G}}{14.23\text{ G}} \approx \mathbf{1.06\text{ FLOP/B}} \ll 295$ $\implies$ <strong>极端访存受限（Memory-Bound）</strong>！</li>
+<li>算力时间 $T_{\text{comp}} = 15.03\text{ G} / 989\text{ T} \approx 0.015\text{ ms}$，而访存时间 $T_{\text{mem}} = 14.23\text{ GB} / 3.35\text{ TB/s} \approx \mathbf{4.25\text{ ms/token}}$（访存耗时是计算耗时的 <strong>$280\times$</strong>！）。因此单步 Decode 阶段把权重从 FP16 量化到 INT4（$M_W$ 缩减 $4\times$），理论上可将延迟直接压低近 $4\times$，而单纯减少 FLOPs 几乎毫无帮助。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec01/"><span class="pager-dir">← 上一节 (Lec 01)</span><span class="pager-title">L01 导论与高效计算全景</span></a>
+        <a class="pager-card next" href="../lec03/"><span class="pager-dir">下一节 (Lec 03) →</span><span class="pager-title">L03 剪枝与稀疏化（上）</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-知识地图为什么本讲是高效-ai-的底层坐标系">1. 知识地图：为什么本讲是高效 AI 的底层坐标系</a></li><li class="toc-h2"><a href="#2-空间几何与感受野递推步幅卷积的精确数学">2. 空间几何与感受野递推：步幅卷积的精确数学</a></li><li class="toc-h3"><a href="#21-输出空间尺寸公式含下取整边界">2.1 输出空间尺寸公式（含下取整边界）</a></li><li class="toc-h3"><a href="#22-跨步幅多层感受野通用递推">2.2 跨步幅多层感受野通用递推</a></li><li class="toc-h2"><a href="#3-四大核心算子复杂度与显存全推导">3. 四大核心算子复杂度与显存全推导</a></li><li class="toc-h3"><a href="#31-全连接层-线性层linear-layer">3.1 全连接层 / 线性层（Linear Layer）</a></li><li class="toc-h3"><a href="#32-标准二维卷积standard-conv2d">3.2 标准二维卷积（Standard Conv2d）</a></li><li class="toc-h3"><a href="#33-分组卷积与深度可分离卷积grouped-amp-depthwise-separable-conv">3.3 分组卷积与深度可分离卷积（Grouped &amp;amp; Depthwise Separable Conv）</a></li><li class="toc-h3"><a href="#34-多头自注意力multi-head-self-attention与-transformer-块">3.4 多头自注意力（Multi-Head Self-Attention）与 Transformer 块</a></li><li class="toc-h2"><a href="#4-roofline-模型为何理论-flops-更少-neq-实测延迟更低">4. Roofline 模型：为何“理论 FLOPs 更少 $\neq$ 实测延迟更低”</a></li><li class="toc-h3"><a href="#41-从-slide-51-延迟分解到-roofline-方程">4.1 从 Slide 51 延迟分解到 Roofline 方程</a></li><li class="toc-h3"><a href="#42-跨硬件平台的拐点对比与能耗耦合">4.2 跨硬件平台的拐点对比与能耗耦合</a></li><li class="toc-h3"><a href="#43-导致低-flops-却更慢的四大真实硬件成因">4.3 导致“低 FLOPs 却更慢”的四大真实硬件成因</a></li><li class="toc-h2"><a href="#5-实战验证用-pytorch-量化复现flops-neq-延迟lab-0-延伸">5. 实战验证：用 PyTorch 量化复现“FLOPs $\neq$ 延迟”（Lab 0 延伸）</a></li><li class="toc-h2"><a href="#6-深度推导与工程自测">6. 深度推导与工程自测</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

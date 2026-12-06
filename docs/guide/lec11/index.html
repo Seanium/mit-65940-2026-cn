@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 11：TinyEngine——内存感知编译、代码生成与端侧算子融合 · 交互精学版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="编译期内存规划替代解释器开销、In-place Depthwise Conv 与 SIMD 展开" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec11/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link active" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 11 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 11：TinyEngine——内存感知编译、代码生成与端侧算子融合</h1>
+        <p class="chapter-subtitle">编译期内存规划替代解释器开销、In-place Depthwise Conv 与 SIMD 展开</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec11/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本精学指南针对 MIT 6.5940（Fall 2026）第 11 讲 <strong>TinyEngine and Parallel Processing</strong>，打通“<strong>算法压缩（L03–L10）→ 编译与代码生成（TinyEngine）→ 硬件并行微架构（CPU / MCU / GPU）</strong>”的最后一公里。本讲将逐层拆解 <strong>TinyEngine 编译期内存规划与 TFLite Micro 解释器的架构本质差异</strong>、<strong>原地深度卷积的缓冲区覆写安全数学</strong>、<strong>ARM Cortex-M <code>__SMLAD</code> 硬件 SIMD 循环展开与寄存器分配</strong>，以及 <strong>x86 SSE / ARM NEON / CUDA Shared Memory / Tensor Core MMA / Winograd 代数推导</strong>。</p>
+<hr>
+<h2 id="学习地图为什么仅有算法压缩还远远不够">学习地图：为什么仅有算法压缩还远远不够？</h2>
+<p>在前十讲中，我们通过剪枝、量化与 TinyNAS 将神经网络的理论 MACs 与参数量压缩了数个数量级。但在将模型真正烧录到只有 <strong>320 KB SRAM、1 MB Flash、无操作系统</strong>的微控制器（MCU）上时，通用推理框架（如 TensorFlow Lite Micro）往往会吃掉高达 <strong>50%–70%</strong> 的宝贵内存与算力预算。</p>
+<figure class="book-figure"><img src="../../assets/images/lec11_s05.png" alt="Slide 5：从 Cloud AI（NVIDIA H100）到 Mobile AI（M2 Ultra / S8Gen2）再到 Tiny AI（STM32F746NG）的内存、存储与算力断崖对比" loading="lazy" /><figcaption>Slide 5：从 Cloud AI（NVIDIA H100）到 Mobile AI（M2 Ultra / S8Gen2）再到 Tiny AI（STM32F746NG）的内存、存储与算力断崖对比</figcaption></figure>
+<div class="callout"><p><strong>核心系统洞察（System Bottleneck）</strong>
+在 STM32F746 MCU（216 MHz Cortex-M7、8 KB L1 Cache、320 KB SRAM、1 MB Flash）与 MacBook Pro M1 Ultra（64 GB 内存、8 TB 存储）之间，存在 <strong>210,000× 内存差距</strong>与 <strong>8,400,000× 存储差距</strong>。要跨越这一鸿沟，必须同时解决三大底层矛盾：</p>
+<ol>
+<li><strong>运行时开销矛盾</strong>：用<strong>编译期静态代码生成（AOT Codegen）</strong>彻底消灭解释器的图解析、算子派发与动态元数据开销；</li>
+<li><strong>激活峰值内存矛盾</strong>：用<strong>编译期生命周期调度 + 原地深度卷积（In-place Depthwise Conv）</strong>把倒残差模块的峰值 SRAM 压低近 $2\times$；</li>
+<li><strong>计算吞吐与访存局部性矛盾</strong>：通过<strong>循环重排/分块/展开 + 算子定制数据排布（NHWC/NCHW） + 硬件级 SIMD（Cortex-M <code>__SMLAD</code> / SSE / NEON / Tensor Core MMA）</strong>逼近硬件 Roofline 上界。</li>
+</ol>
+</div>
+<hr>
+<h2 id="一tinyengine-编译期内存规划-vs-tflite-micro-解释器开销">一、TinyEngine 编译期内存规划 vs. TFLite Micro 解释器开销</h2>
+<p>在端侧推理引擎架构设计中，存在<strong>解释执行（Interpreter-based，代表：TFLite Micro / CMSIS-NN）</strong>与<strong>编译代码生成（Compilation-based，代表：TinyEngine）</strong>两条截然不同的路线。</p>
+<h3 id="11-为什么解释器在-320-kb-sram-上极其昂贵">1.1 为什么解释器在 320 KB SRAM 上极其昂贵？</h3>
+<p>TFLite Micro 为了追求“<strong>一份 C++ 固件二进制支持任意动态传入的 <code>.tflite</code> FlatBuffer 模型</strong>”，不得不在运行期（Runtime）付出四重沉重代价：</p>
+<ol>
+<li><strong>FlatBuffer 模型图与张量元数据常驻开销</strong>：运行时必须维护 <code>TfLiteTensor</code>、<code>TfLiteNode</code> 结构体数组及图拓扑指针，仅元数据即可占据数十 KB SRAM；</li>
+<li><strong>运行期动态算子派发与通用分支判断</strong>：每一层执行时，通用内核必须从结构体读取 <code>stride_h, stride_w, pad_top, dilation, activation_min/max</code> 等参数，导致大量不可预测的条件分支与额外的寄存器占用；</li>
+<li><strong>算子库全量链接（Dead Code Bloat）</strong>：解释器为了保持通用性，往往将所有可能用到的算子实现打包进固件，浪费大量宝贵的 1 MB Flash 空间；</li>
+<li><strong>粗粒度内存分配</strong>：解释器难以跨层执行细粒度算子融合（如将深度卷积的逐通道计算与排布转换融合），只能为每层的完整输入/输出张量分配独立块。</li>
+</ol>
+<h3 id="12-tinyengine-编译期静态调度与代码生成架构">1.2 TinyEngine 编译期静态调度与代码生成架构</h3>
+<p>TinyEngine 的核心哲学是<strong>把一切能在编译期确定的工作全部前移到离线（Offline / Compile-Time）</strong>——针对给定模型，直接生成一份高度特化、零解释器的裸机 C/C++ 代码：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">TFLite Micro（解释器模式）</th>
+<th style="text-align:left">TinyEngine（编译期代码生成模式）</th>
+<th style="text-align:left">硬件收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>模型图表示</strong></td>
+<td style="text-align:left">FlatBuffer 存于 Flash，运行时解析</td>
+<td style="text-align:left">编译期展开为顺序 C 函数调用流</td>
+<td style="text-align:left"><strong>消除图解析与节点结构体 SRAM 开销</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>内存分配方式</strong></td>
+<td style="text-align:left">运行时 Arena 指针管理，保留冗余元数据</td>
+<td style="text-align:left"><strong>编译期静态生命周期分析 + 固定偏移量</strong></td>
+<td style="text-align:left"><strong>SRAM 占用降低 2–3×，零碎片</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>算子代码体积</strong></td>
+<td style="text-align:left">链接全套通用算子（含未用算子与分支）</td>
+<td style="text-align:left"><strong>模型自适应裁剪（Model-Adaptive Binary）</strong></td>
+<td style="text-align:left"><strong>Flash 二进制体积缩小 2–4×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>循环边界与超参</strong></td>
+<td style="text-align:left">运行时从结构体加载（占寄存器 + 分支）</td>
+<td style="text-align:left"><strong>编译期常量折叠为立即数（Immediates）</strong></td>
+<td style="text-align:left">释放通用寄存器，支持极致循环展开</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>算子融合与排布</strong></td>
+<td style="text-align:left">固定 NHWC 通用接口</td>
+<td style="text-align:left"><strong>点卷积 NHWC + 原地深度卷积 NCHW 融合</strong></td>
+<td style="text-align:left">峰值激活内存近减半，缓存命中率骤升</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="13-编译期-sram-静态生命周期调度static-liveness-amp-offset-packing">1.3 编译期 SRAM 静态生命周期调度（Static Liveness &amp; Offset Packing）</h3>
+<p>在编译期，TinyEngine 对计算图的全部中间张量执行<strong>生命周期分析（Liveness Analysis）</strong>：每个张量 $T_i$ 仅在 <code>[birth_layer, last_use_layer]</code> 区间内存活。编译器在一段固定的全局静态缓冲区 <code>static signed char buffer[PEAK_SRAM]</code> 上求解<strong>二维区间装箱（2D Strip Packing）</strong>，为每个张量硬编码编译期常量偏移 <code>offset_i</code>：</p>
+<pre><code class="hljs language-text">SRAM 静态 Arena 地址布局（编译期固定偏移，零运行时 malloc/free）：
+Offset
+  0 KB  ┌─────────────────────────┐                 ┌────────────────────────┐
+        │   Residual Skip (X_0)   │                 │  Block Output (X_out)  │
+        │   [存活: L1 ~ L4 Add]   │                 │  [L4 Add 写回并释放X_0] │
+ 24 KB  ├─────────────────────────┴─────────────────┴────────────────────────┤
+        │   L1 1x1 Expand 输出 / L2 In-Place DWConv 原地覆写区 (t*C*H*W)       │
+        │   [存活: L1 ~ L3 Project，L2 期间就地更新，不翻倍！]                  │
+168 KB  ├───────────────────────────────────────────┬────────────────────────┤
+        │   L2 单通道 Temp Buffer (1*H*W, 仅 ~4 KB) │  L3 输出 (复用空闲高位) │
+172 KB  └───────────────────────────────────────────┴────────────────────────┘
+        时间轴 ──►   L1(1x1 Exp)      L2(In-Place DW)      L3(1x1 Proj)  L4(Add)
+</code></pre>
+<p>可以看到，若没有原地深度卷积与静态偏移复用，L2 层的输入与输出需要同时占 $2 \times 144\text{ KB} = 288\text{ KB}$，加上残差分支 $24\text{ KB}$ 与系统栈直接击穿 STM32F746 的 320 KB 红线；而 TinyEngine 将总峰值压缩至约 <strong>172 KB</strong>，从“无法运行（OOM）”变为“游刃有余”。</p>
+<hr>
+<h2 id="二并行计算技术深度剖析缓存数学simd-与-cuda">二、并行计算技术深度剖析：缓存数学、SIMD 与 CUDA</h2>
+<h3 id="21-存储层次与循环优化reordering-tiling-unrolling">2.1 存储层次与循环优化（Reordering / Tiling / Unrolling）</h3>
+<p>回忆 Slide 7 的存储延迟金字塔（L1 <code>0.5 ns</code> → L2 <code>7 ns</code> → DRAM <code>100 ns</code> → Storage <code>~1 ms</code>）。在行主序存储的 $N\times N$ 矩阵乘法 $C = A \times B$ 中，单次缓存行载入通常为 $64\text{ Bytes}$（16 个 FP32）。</p>
+<h4>1. 循环重排的缓存行利用率推导</h4>
+<ul>
+<li><strong>朴素 <code>(i, j, k)</code></strong>：内层随 <code>k</code> 步进时，<code>B[k][j]</code> 的字节跨步为 $4N\text{ Bytes}$。当 $4N > 64$（即 $N > 16$）且 $4N^2 > C_{\text{L1}}$ 时，每次读取 <code>B[k][j]</code> 仅使用 64 字节缓存行中的 <strong>4 字节</strong>（空间利用率仅 <strong>6.25%</strong>），随即在后续迭代中被逐出，触发近乎 $N^3$ 次 Cache Miss。</li>
+<li><strong>重排 <code>(i, k, j)</code></strong>：内层随 <code>j</code> 步进，<code>A[i][k]</code> 提至标量寄存器复用 $N$ 次，<code>B[k][j]</code> 与 <code>C[i][j]</code> 均为步长 1 连续访存，每个缓存行 16 个元素 100% 用尽，Cache Miss 骤降约 $16\times$——这正是 Slide 12 在 Intel Xeon 4114 上仅调换两行代码即获 <strong>12× 加速</strong>的硬件根源。</li>
+</ul>
+<h4>2. 循环分块的缓存容量方程与算术强度推导</h4>
+<p>当单行 $4N$ 远超缓存或整个 $B$ 矩阵 $4N^2 > C_{\text{L1}}$ 时，需对 $(i, k, j)$ 三维实施分块（块尺寸 $T \times T$）：</p>
+<ul>
+<li><strong>L1 缓存驻留条件</strong>：最内层块需同时驻留 $A$ 块、$B$ 块与 $C$ 块（各 $T^2$ 个 FP32 元素）：
+\[3 \cdot T^2 \cdot 4\text{ Bytes} \le C_{\text{L1}} \implies T \le \sqrt{\frac{C_{\text{L1}}}{12}}\]
+<ul>
+<li>对 Intel Xeon（$C_{\text{L1d}} = 32\text{ KB}$）：$T \le \sqrt{32768 / 12} \approx 52$，取 2 的幂次 <strong><code>BLK_SIZE = 32</code></strong>（与 Slide 20 代码完全吻合！），此时 3 个块共占 $3 \times 32^2 \times 4 = 12\text{ KB}$，为硬件预取与关联冲突留足余量，实现 <strong>19× 加速</strong>。</li>
+<li>对 STM32F746（$C_{\text{L1d}} = 8\text{ KB}$，INT8/INT16 运算）：工作集须缩减至 $T \approx 16$ 甚至直接针对寄存器分块。</li>
+</ul>
+</li>
+<li><strong>算术强度（Arithmetic Intensity）提升</strong>：每个 $T \times T$ 子块内完成 $2T^3$ 次浮点运算（$T^3$ 次乘加），仅需从下级存储加载 $A, B$ 子块并读写 $C$ 子块（总访存量 $O(T^2)$ 字节），使算术强度与块边长 $T$ 成正比：
+\[\text{AI}_{\text{tiled}} = \frac{2T^3}{4 \cdot (2T^2 + 2T^2)} \propto T \text{ FLOPs/Byte}\]
+配合 <strong>多级分块（Slide 19）</strong> 分别匹配 L1（<code>TILE_SIZE</code>）与 L2（<code>TILE2_SIZE</code>）容量，可最大化整机内存带宽利用率。</li>
+</ul>
+<hr>
+<h3 id="22-isax86-sse-arm-neon-与-arm-cortex-m-smlad-代码生成深度展开">2.2 ISA、x86 SSE / ARM NEON 与 ARM Cortex-M <code>__SMLAD</code> 代码生成深度展开</h3>
+<figure class="book-figure"><img src="../../assets/images/lec11_s26.png" alt="Slide 26：指令集架构（ISA）作为软硬件契约接口及主流 CISC/RISC 处理器代表" loading="lazy" /><figcaption>Slide 26：指令集架构（ISA）作为软硬件契约接口及主流 CISC/RISC 处理器代表</figcaption></figure>
+<h4>1. 桌面/移动端 128-bit SIMD（SSE / NEON）核心要点</h4>
+<p>在 Slide 30 的 SSE/NEON 矩阵乘法中，有一个极易忽略的关键细节：<code>preprocessing()</code> 预先将 $B$ 转置为 <code>transpose_tmp</code>。原因在于向量加载指令 <code>_mm_load_ps</code> / <code>vld1q_f32</code> 要求 4 个 FP32 元素在内存中<strong>地址连续</strong>。未转置时 $B[k\text{:}k+4][j]$ 沿列分布、间隔 $4N$ 字节，无法用单条向量指令载入；转置后变为 <code>transpose_tmp[j][k:k+4]</code>，即可单指令载入 4 个元素并完成 4 路并行乘加，最后在循环外执行 1 次水平规约（<code>acc[0]+acc[1]+acc[2]+acc[3]</code>），将算术指令数压缩为 $N^3/4$。</p>
+<h4>2. 深度拓展：ARM Cortex-M4/M7 的 <code>__SMLAD</code> 硬件 SIMD 与 TinyEngine 循环展开代码生成</h4>
+<p>微控制器（如 STM32F746 所用的 <strong>ARM Cortex-M7</strong>）<strong>没有</strong> 128-bit 的 ARM NEON 向量单元！它只有 16 个 32-bit 通用寄存器（<code>R0–R12</code> 可用，外加 <code>SP/LR/PC</code>）。那么 TinyEngine 是如何在 MCU 上榨干 SIMD 算力的？答案是 <strong>ARMv7E-M DSP 扩展指令集</strong>中的 <strong><code>__SMLAD</code></strong>（Signed Dual Multiply Accumulate）：</p>
+<pre><code class="hljs language-text">ARM Cortex-M7 单周期双路 16-bit SIMD 乘加指令：acc = __SMLAD(op1, op2, acc)
+
+32-bit 寄存器 op1（打包 2 个 int16 激活）:   [  a1 (16-bit)  |  a0 (16-bit)  ]
+                                                   ×                 ×
+32-bit 寄存器 op2（打包 2 个 int16 权重）:   [  w1 (16-bit)  |  w0 (16-bit)  ]
+                                                   │                 │
+                                                   └────► ( + ) ◄────┘
+                                                            │
+32-bit 累加器 acc（int32）:              acc_new = acc + (a0 * w0) + (a1 * w1)
+                                         ⏱ 仅需 1 个时钟周期（2 MACs / cycle）！
+</code></pre>
+<p><strong>为什么 TinyEngine 的代码生成器必须与 <code>__SMLAD</code> 和循环展开深度耦合？</strong></p>
+<ol>
+<li><strong>INT8 到 INT16×2 的打包与偏移吸收</strong>：
+量化后的激活与权重以 <code>int8_t</code> 存储在 SRAM/Flash 中。ARMv7E-M 提供单周期符号扩展指令 <code>__SXTB16</code>，可将 32-bit 字中打包的 4 个 <code>int8</code> 高效解包为两对 <code>int16x2</code> 寄存器（并在载入 Im2col 缓冲时顺带加上非对称量化的 <code>input_offset</code>）。</li>
+<li><strong>2×2 寄存器分块微内核（Register-Tiled Microkernel）</strong>：
+在计算 $1\times 1$ 点卷积或 Im2col 后的 GEMM 时，TinyEngine 每次同时计算 <strong>2 个输出通道 × 2 个空间像素</strong>（共 4 个 <code>int32_t</code> 累加器 <code>sum00, sum01, sum10, sum11</code>）：
+<ul>
+<li>每加载 1 个 <code>int16x2</code> 激活寄存器 <code>a_col0</code>（像素 0 的 2 个通道）和 <code>a_col1</code>（像素 1 的 2 个通道），以及 2 个 <code>int16x2</code> 权重寄存器 <code>w_ch0</code>、<code>w_ch1</code>（仅 <strong>4 次 LDR 加载</strong>）；</li>
+<li>即可连续发射 <strong>4 条 <code>__SMLAD</code> 指令</strong>，完成 $4 \times 2 = 8$ 次 MAC！加载/计算比从朴素的 2:1 暴降至 <strong>1:2</strong>（数据复用率提升 4×）。</li>
+</ul>
+</li>
+<li><strong>编译期完全展开（Full Unrolling）与寄存器溢出红线</strong>：
+<ul>
+<li>对于 $3\times 3$ 深度卷积（每个输出像素固定 9 个抽头），TinyEngine 直接由代码生成器将 9 次乘加<strong>完全展开为无循环的直线代码（Straight-line Code）</strong>，将所有索引偏移折叠为编译期立即数，彻底消灭内层 <code>for (kr=0; kr&lt;3; kr++) for (kc=0; kc&lt;3; kc++)</code> 的分支跳转与地址乘法开销；</li>
+<li><strong>寄存器压力约束（Register Pressure Trap）</strong>：Cortex-M7 仅有 <strong>13 个可用通用寄存器（R0–R12）</strong>。上述 $2\times 2$ 微内核需占用：4 个累加器 + 4 个操作数寄存器 + 4 个基址指针（<code>pA0, pA1, pW0, pW1</code>）+ 1 个循环计数器 = <strong>13 个寄存器，恰好打满不溢出（Zero Register Spilling）</strong>！如果盲目按 Slide 24 那样在 MCU 上将 <code>j</code> 展开 8 路，累加器就会溢出到 SRAM 栈中，每次迭代多出大量 <code>LDR/STR</code>，性能不升反降！</li>
+</ul>
+</li>
+</ol>
+<pre><code class="hljs language-c"><span class="hljs-comment">// TinyEngine 生成的 ARM Cortex-M7 特化 2×2 微内核示意（编译期已知 K 为偶数）</span>
+<span class="hljs-type">static</span> <span class="hljs-keyword">inline</span> <span class="hljs-type">void</span> <span class="hljs-title function_">matmul_2x2_smlad_codegen</span><span class="hljs-params">(
+    <span class="hljs-type">const</span> <span class="hljs-type">int16_t</span> *pA0, <span class="hljs-type">const</span> <span class="hljs-type">int16_t</span> *pA1, <span class="hljs-comment">// 2 个空间像素的 int16 激活向量</span>
+    <span class="hljs-type">const</span> <span class="hljs-type">int16_t</span> *pW0, <span class="hljs-type">const</span> <span class="hljs-type">int16_t</span> *pW1, <span class="hljs-comment">// 2 个输出通道的 int16 权重向量</span>
+    <span class="hljs-type">int32_t</span> *out00, <span class="hljs-type">int32_t</span> *out01, <span class="hljs-type">int32_t</span> *out10, <span class="hljs-type">int32_t</span> *out11,
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> K_pairs <span class="hljs-comment">// 编译期常量：K / 2（若 K 较小则由代码生成器完全展开）</span>
+)</span> {
+    <span class="hljs-type">int32_t</span> sum00 = <span class="hljs-number">0</span>, sum01 = <span class="hljs-number">0</span>, sum10 = <span class="hljs-number">0</span>, sum11 = <span class="hljs-number">0</span>; <span class="hljs-comment">// 4 个累加寄存器</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; K_pairs; k++) {
+        <span class="hljs-type">uint32_t</span> a0 = *__SIMD32(pA0)++; <span class="hljs-comment">// 单周期加载 2 个 int16 激活 (pixel 0)</span>
+        <span class="hljs-type">uint32_t</span> a1 = *__SIMD32(pA1)++; <span class="hljs-comment">// 单周期加载 2 个 int16 激活 (pixel 1)</span>
+        <span class="hljs-type">uint32_t</span> w0 = *__SIMD32(pW0)++; <span class="hljs-comment">// 单周期加载 2 个 int16 权重 (ch 0)</span>
+        <span class="hljs-type">uint32_t</span> w1 = *__SIMD32(pW1)++; <span class="hljs-comment">// 单周期加载 2 个 int16 权重 (ch 1)</span>
+        sum00 = __SMLAD(a0, w0, sum00); <span class="hljs-comment">// 1 cycle -&gt; 2 MACs</span>
+        sum01 = __SMLAD(a1, w0, sum01); <span class="hljs-comment">// 1 cycle -&gt; 2 MACs</span>
+        sum10 = __SMLAD(a0, w1, sum10); <span class="hljs-comment">// 1 cycle -&gt; 2 MACs</span>
+        sum11 = __SMLAD(a1, w1, sum11); <span class="hljs-comment">// 1 cycle -&gt; 2 MACs</span>
+    }
+    *out00 = sum00; *out01 = sum01; *out10 = sum10; *out11 = sum11;
+}
+</code></pre>
+<hr>
+<h3 id="23-多线程共享内存pthreads-openmp与隐藏性能陷阱">2.3 多线程共享内存（Pthreads / OpenMP）与隐藏性能陷阱</h3>
+<figure class="book-figure"><img src="../../assets/images/lec11_s34.png" alt="Slide 34：共享内存多线程编程接口——Pthreads 与 OpenMP" loading="lazy" /><figcaption>Slide 34：共享内存多线程编程接口——Pthreads 与 OpenMP</figcaption></figure>
+<ul>
+<li><strong>Pthreads vs. OpenMP 工程取舍</strong>：Pthreads 需手工编写 <code>ThreadData</code> 参数结构体、行划分边界、<code>pthread_create</code> 与 <code>pthread_join</code>；OpenMP 仅需一行 <code>#pragma omp parallel for</code> 即可由编译器自动生成线程池与调度代码，极易集成进已有推理引擎（如 TinyChatEngine / llama.cpp）。</li>
+<li><strong>为何 Slide 35 中 4 线程能跑出 4.1× 超线性加速？</strong> 当 4 个物理核心并行计算矩阵的不同行区段时，程序可用的<strong>聚合私有 L1/L2 Cache 总容量扩大为单核的 4×</strong>，降低了容量缺失（Capacity Miss），叠加测量波动可出现略高于 $4.0\times$ 的加速比。</li>
+<li><strong>工程避坑——伪共享（False Sharing）</strong>：按行划分矩阵 $C$ 时（每线程写连续整行），不同线程写入的地址位于不同的 64-byte 缓存行；若错误地按列细粒度交错分配给相邻线程，多个核反复争抢同一缓存行的 MESI 写权限，会导致缓存一致性风暴、性能雪崩。</li>
+</ul>
+<hr>
+<h3 id="24-cuda-共享内存分块与-tensor-core-mma-数学拆解">2.4 CUDA 共享内存分块与 Tensor Core MMA 数学拆解</h3>
+<h4>1. Shared Memory Tiling 的全局显存带宽缩减与双屏障必然性</h4>
+<p>在 Slide 44 的 <code>matrixMultiplyShared</code> 核函数中，每个线程块负责计算 $C$ 中一个 $T \times T$ 子块（$T = \text{TILE\_SIZE}$）：</p>
+<ul>
+<li><strong>全局显存读量对比</strong>：无共享内存时，计算 $N \times N$ 矩阵乘需读取 $2N^3$ 个浮点数；使用 $T \times T$ 共享内存分块后，每个子块由线程块从全局显存<strong>仅加载一次</strong>并在片上复用 $T$ 次，总全局显存读量骤降为 $\frac{2N^3}{T}$（当 $T=32$ 时，HBM 带宽压力直降 <strong>32×</strong>！）。</li>
+<li><strong>为什么循环内必须有两次 <code>__syncthreads()</code>？</strong>
+<ol>
+<li><strong>第一次 <code>__syncthreads()</code>（加载后、计算前）</strong>：消除 <strong>RAW（Read-After-Write）数据冒险</strong>——确保块内全部线程都已将 <code>As</code> 和 <code>Bs</code> 写满后，任何线程才开始读取它们做内积；</li>
+<li><strong>第二次 <code>__syncthreads()</code>（计算后、下一轮加载前）</strong>：消除 <strong>WAR（Write-After-Read）数据冒险</strong>——防止跑得快的 Warp 提前进入下一轮 <code>i+1</code> 覆写 <code>As/Bs</code>，破坏跑得慢的 Warp 仍在读取的当前瓦片数据。</li>
+</ol>
+</li>
+</ul>
+<h4>2. Tensor Core $16\times 16\times 32$ MMA 瓦片分块代数（Slides 47–52）</h4>
+<p>NVIDIA H100 的 Tensor Core 吞吐量可达 FP32 CUDA Core 的 <strong>60×</strong>（3,958 vs. 67 TFLOPS）。在硬件指令级，大矩阵乘通过分块映射到固定尺寸的 MMA 内建指令（如 $16\times 8\times 16$）。将 $A \in \mathbb{R}^{16\times 32}$ 沿 $K$ 维拆成左右两块 $A = [A_0 \;\; A_1]$（各 $16\times 16$），将 $B \in \mathbb{R}^{32\times 16}$ 拆成 $2\times 2$ 四块（各 $16\times 8$），则分块矩阵乘精确等价于 4 条独立的 <code>mma.m16n8k16</code> 指令：</p>
+<p>\[C_{16\times 16} = \begin{bmatrix} C_0 & C_1 \end{bmatrix} = \begin{bmatrix} A_0 & A_1 \end{bmatrix} \begin{bmatrix} B_0 & B_1 \\ B_2 & B_3 \end{bmatrix} = \Big[\;\underbrace{A_0 B_0}_{\text{Step 2}} + \underbrace{A_1 B_2}_{\text{Step 3}} \;\;\Big|\;\; \underbrace{A_0 B_1}_{\text{Step 4}} + \underbrace{A_1 B_3}_{\text{Step 5}}\;\Big]\]</p>
+<pre><code class="hljs language-text">      A (16×32)               B (32×16)                  C (16×16)
+┌─────────┬─────────┐     ┌───────┬───────┐          ┌───────┬───────┐
+│  Tile 0 │  Tile 1 │  ×  │ B_T0  │ B_T1  │    =     │ C_T0  │ C_T1  │
+│ (16×16) │ (16×16) │     │(16×8) │(16×8) │          │(16×8) │(16×8) │
+└─────────┴─────────┘     ├───────┼───────┤          └───────┴───────┘
+                          │ B_T2  │ B_T3  │   C_T0 = mma(A_T0, B_T0) + mma(A_T1, B_T2)
+                          │(16×8) │(16×8) │   C_T1 = mma(A_T0, B_T1) + mma(A_T1, B_T3)
+                          └───────┴───────┘
+</code></pre>
+<p>由于 4 条 MMA 指令写入不同输出瓦片或满足加法交换律，编译器与 GPU 调度器可自由重排其发射顺序，充分掩盖指令流水线与共享内存读取延迟。</p>
+<hr>
+<h2 id="三推理算子与内存优化深度推导tinyengine-核心引擎">三、推理算子与内存优化深度推导（TinyEngine 核心引擎）</h2>
+<h3 id="31-im2col-内存膨胀定量分析与隐式-局部-im2col">3.1 Im2col 内存膨胀定量分析与隐式 / 局部 Im2col</h3>
+<figure class="book-figure"><img src="../../assets/images/lec11_s56.png" alt="Slide 56：Im2col 卷积将三维滑窗映射为 (HW)×(K²C) 与 (K²C)×N 的标准矩阵乘（GEMM）" loading="lazy" /><figcaption>Slide 56：Im2col 卷积将三维滑窗映射为 (HW)×(K²C) 与 (K²C)×N 的标准矩阵乘（GEMM）</figcaption></figure>
+<p>对于输入 $H \times W \times C$、卷积核 $K \times K$、步长 $s=1$（padding 保持空间尺寸不变）的标准卷积：</p>
+<ul>
+<li>原始输入张量大小：$M_{\text{in}} = H W C$；</li>
+<li>完整物化的 Im2col 矩阵大小：$M_{\text{im2col}} = (H W) \cdot (K^2 C) = K^2 \cdot M_{\text{in}}$。</li>
+</ul>
+<p>当 $K=3$ 时，完整 Im2col 会产生 <strong>9× 的激活内存膨胀</strong>，在 320 KB SRAM 的 MCU 上瞬间 OOM！工程上有两种破局方案：</p>
+<ol>
+<li><strong>隐式 GEMM（Implicit GEMM，GPU/CUTLASS 主流）</strong>：不分配任何 Im2col 缓冲区，线程在从全局内存加载分块到 Shared Memory 时实时计算 <code>(h_in, w_in)</code> 坐标；</li>
+<li><strong>局部 2 列 Im2col 缓冲（Partial Im2col，TinyEngine / CMSIS-NN 主流）</strong>：配合前述的 <code>2×2</code> <code>__SMLAD</code> 微内核，每次仅展开 <strong>2 个输出像素</strong>所需的输入列（容量仅 $2 \times K^2 C \times 2\text{ Bytes}$，例如 $C=64, K=3$ 时仅占 <strong>2.3 KB</strong>），算完即复用，兼具 GEMM 吞吐与几乎为零的额外 SRAM 开销。</li>
+</ol>
+<hr>
+<h3 id="32-深度拓展原地深度卷积in-place-depthwise-conv缓冲区覆写安全数学">3.2 深度拓展：原地深度卷积（In-Place Depthwise Conv）缓冲区覆写安全数学</h3>
+<p>MobileNetV2 倒残差块（Inverted Residual Block）的通道变化轨迹为：$C_{\text{in}} \xrightarrow{1\times 1\text{ Expand}} t C_{\text{in}} \xrightarrow{3\times 3\text{ DWConv}} t C_{\text{in}} \xrightarrow{1\times 1\text{ Project}} C_{\text{out}}$，其中扩张倍率 $t \in [3, 6]$。这导致中间 $3\times 3$ 深度卷积层的激活张量瞬间放大 <strong>6×</strong>。</p>
+<h4>1. 为什么不能“零缓冲”直接原地逐像素覆写？</h4>
+<p>考虑在单通道 $H\times W$ 特征图上执行步长 $s=1$、卷积核 $3\times 3$ 的深度卷积：</p>
+<ul>
+<li>计算输出像素 $Y[h, w]$ 时，需要读取输入邻域 $X[h-1 \text{..} h+1,\; w-1 \text{..} w+1]$；</li>
+<li>当我们按光栅扫描顺序（先 $h$ 后 $w$）算出 $Y[h, w]$ 并<strong>立即覆盖</strong> $X[h, w]$ 后，紧接着计算同行右侧像素 $Y[h, w+1]$ 以及下一行像素 $Y[h+1, w-1], Y[h+1, w], Y[h+1, w+1]$ 时，它们全部依赖<strong>原始的</strong> $X[h, w]$！直接覆写会立即破坏后续 4 个输出像素的感受野数据，导致计算错误。</li>
+</ul>
+<p>更一般地，对于尺寸为 $K \times K$（$K = 2r + 1$，半径 $r = \lfloor K/2 \rfloor$）、步长 $s=1$ 的卷积核，输入像素 $X[h, w]$ 的<strong>最后一次被读取时刻（Last-Use Coordinate）</strong>是计算输出像素 $Y[h + r, w + r]$ 之时。在光栅顺序下，从 $Y[h, w]$ 产生到 $X[h, w]$ 彻底死亡之间，跨过了：
+\[\Delta_{\text{safe}} = r \cdot W + r \text{ 个输出像素}\]
+因此，<strong>安全覆写不变式（Safe Overwrite Invariant）</strong>要求：任何临时暂存缓冲区必须至少延迟写回 $\Delta_{\text{safe}} + 1$ 个元素（即至少保存 $r + 1$ 行的环形行缓冲，对 $3\times 3$ 卷积至少 $2W$ 或 $W+2$ 个元素）。</p>
+<h4>2. 峰值 SRAM 公式对比与 TinyEngine 单通道 Temp Buffer 的精妙协同</h4>
+<p>比较三种深度卷积内存策略（记通道数 $C = t C_{\text{in}}$，单通道平面面积 $P = H \times W$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">深度卷积策略</th>
+<th style="text-align:left">所需额外缓冲区</th>
+<th style="text-align:left">总激活峰值内存</th>
+<th style="text-align:left">相对常规方案的压缩比（$C=96$）</th>
+<th style="text-align:left">排布兼容性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>常规双缓冲（Out-of-place）</strong></td>
+<td style="text-align:left">完整输出 $C \cdot P$</td>
+<td style="text-align:left">$2 C H W$</td>
+<td style="text-align:left">$100\%$（基线）</td>
+<td style="text-align:left">任意</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TinyEngine 原地单通道缓冲</strong></td>
+<td style="text-align:left">单通道缓冲 $1 \cdot P$</td>
+<td style="text-align:left">$(C + 1) H W$</td>
+<td style="text-align:left">$\frac{C+1}{2C} = \mathbf{50.5\%}$（节省近 2×）</td>
+<td style="text-align:left"><strong>原生融合 NHWC↔NCHW</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>理论最小行环形缓冲（$3\times 3$）</strong></td>
+<td style="text-align:left">$r+1=2$ 行缓冲 $2W$</td>
+<td style="text-align:left">$C H W + 2W$</td>
+<td style="text-align:left">$\approx 50.0\%$（$H$ 较小时差异微弱）</td>
+<td style="text-align:left">需处理复杂边界回卷与散射写回</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键工程洞见</strong>：为什么 TinyEngine 选择分配 <strong>$1 \times H \times W$ 的单通道 Temp Buffer</strong>（外加 1 圈 padding 成为 $(H+2)\times(W+2)$），而不是更极端的 $2W$ 行环形缓冲？</p>
+<p>观察倒残差块的完整链路：<code>1×1 Pointwise (NHWC)</code> → <code>3×3 Depthwise (NCHW)</code> → <code>1×1 Pointwise (NHWC)</code>：</p>
+<pre><code class="hljs language-text">共享主缓冲区 Main Buffer（始终保持 NHWC 排布，大小 C × H × W）：
+  像素(0,0): [ c0, c1, c2, ..., c_{C-1} ]
+  像素(0,1): [ c0, c1, c2, ..., c_{C-1} ]
+       ...
+  步骤 ① Gather (对通道 c)：从 Main Buffer 按步长 C 抽取通道 c，并顺带填零 Padding
+          └─► 写入单通道 Temp Buffer（纯 NCHW 连续内存，大小 (H+2)×(W+2)）
+  步骤 ② Compute (纯 NCHW 顺序计算)：在 Temp Buffer 上跑完全展开的 3×3 卷积
+          └─► 无任何边界 if-else 分支（因为 padding 已预先填好），缓存 100% 顺序命中！
+  步骤 ③ Scatter Write-Back：将通道 c 的输出直接覆写回 Main Buffer 对应通道 c 槽位！
+          └─► 全部 C 个通道扫完后，Main Buffer 依然是规整的 NHWC，无缝衔接下一层 1×1 点卷积！
+</code></pre>
+<p>这一设计的天才之处在于<strong>一石三鸟</strong>：</p>
+<ol>
+<li>激活峰值内存从 $2CHW$ 降至 $(C+1)HW$（接近 2× 节省）；</li>
+<li><strong>零全局转置开销</strong>：主张量始终保持 NHWC 服务上下游 $1\times 1$ 点卷积，而深度卷积内部借由 $1\times H\times W$ 缓冲区瞬间享受 NCHW 的连续空间局部性；</li>
+<li><strong>消除内层 Padding 分支</strong>：在 Gather 阶段一次性填好外圈 <code>input_offset</code> 零值，使得 $3\times 3$ 主循环内部无需任何 <code>if (h &lt; 0 || h &gt;= H)</code> 判断，可直接完全展开！</li>
+</ol>
+<hr>
+<h3 id="33-数据排布选择定量分析nhwc-vs-nchwslides-6669">3.3 数据排布选择定量分析：NHWC vs. NCHW（Slides 66–69）</h3>
+<p>设激活张量形状为 $(H, W, C)$，元素大小 1 Byte（INT8），ARM Cortex-M7 L1 缓存行长度 $L = 32\text{ Bytes}$：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">卷积类型</th>
+<th style="text-align:left">内层规约/滑动维度</th>
+<th style="text-align:left">选用 <strong>NHWC</strong> 时的内层访存步长</th>
+<th style="text-align:left">选用 <strong>NCHW</strong> 时的内层访存步长</th>
+<th style="text-align:left">最优排布及原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Point-wise ($1\times 1$)</strong></td>
+<td style="text-align:left">沿通道维 $c \in [0, C)$</td>
+<td style="text-align:left"><strong>Stride = 1 Byte</strong>（100% 缓存行有效）</td>
+<td style="text-align:left">Stride = $H \cdot W$ Bytes（严重跳读）</td>
+<td style="text-align:left"><strong>NHWC</strong>：同一像素的全通道连续，且可直接打包送入 <code>__SMLAD</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Depth-wise ($3\times 3$)</strong></td>
+<td style="text-align:left">沿空间维 $(h, w)$</td>
+<td style="text-align:left">Stride = $C$ Bytes（如 $C=96 > 32$，每读 1 像素触发 1 次 Miss）</td>
+<td style="text-align:left"><strong>Stride = 1 Byte</strong>（相邻列紧邻）</td>
+<td style="text-align:left"><strong>NCHW</strong>：单通道 $H\times W$ 连续，且天然支持逐通道原地覆写</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="34-winograd-f2times-2-3times-3-完整代数推导与工程边界">3.4 Winograd $F(2\times 2, 3\times 3)$ 完整代数推导与工程边界</h3>
+<h4>1. 先从 1D Winograd $F(2, 3)$ 看清本质</h4>
+<p>给定 3 抽头滤波器 $g = [g_0, g_1, g_2]^T$ 与 4 元素输入 $d = [d_0, d_1, d_2, d_3]^T$，计算 2 个输出 $y_0, y_1$：</p>
+<ul>
+<li><strong>直接卷积</strong>（$2 \times 3 = 6$ 次乘法）：
+\[y_0 = d_0 g_0 + d_1 g_1 + d_2 g_2, \qquad y_1 = d_1 g_0 + d_2 g_1 + d_3 g_2\]</li>
+<li><strong>Winograd $F(2, 3)$</strong>（仅 <strong>4 次乘法</strong> $m_1, m_2, m_3, m_4$）：
+\[m_1 = (d_0 - d_2)\, g_0, \qquad m_2 = (d_1 + d_2)\, \frac{g_0 + g_1 + g_2}{2}\]
+\[m_3 = (d_2 - d_1)\, \frac{g_0 - g_1 + g_2}{2}, \qquad m_4 = (d_1 - d_3)\, g_2\]
+代入验证线性组合：
+\[y_0 = m_1 + m_2 + m_3 = d_0 g_0 - d_2 g_0 + \frac{d_1 + d_2}{2}(g_0+g_1+g_2) + \frac{d_2 - d_1}{2}(g_0-g_1+g_2) = d_0 g_0 + d_1 g_1 + d_2 g_2\]
+\[y_1 = m_2 - m_3 - m_4 = \frac{d_1 + d_2}{2}(g_0+g_1+g_2) - \frac{d_2 - d_1}{2}(g_0-g_1+g_2) - (d_1 - d_3)g_2 = d_1 g_0 + d_2 g_1 + d_3 g_2\]
+完全精确相等！把系数写成矩阵形式，正是 Slide 76 中的 $B^T$、$G$、$A^T$：
+\[y = A^T \big[ (G g) \odot (B^T d) \big]\]
+乘法次数从 $6$ 降至 $4$（缩减 <strong>$1.5\times$</strong>）。</li>
+</ul>
+<h4>2. 推广至 2D Winograd $F(2\times 2, 3\times 3)$</h4>
+<p>将 1D 变换分别作用于行与列（二维张量积），即得 Slide 76 公式：
+\[Y = A^T \Big[ (G g G^T) \odot (B^T d B) \Big] A\]</p>
+<ul>
+<li>乘法次数从直接卷积的 $(2\times 2) \times (3\times 3) \times C = 36C$ 降至 $(2+3-1)^2 \times C = 16C$，计算加速理论倍率：
+\[\frac{36C}{16C} = 1.5^2 = \mathbf{2.25\times}\]</li>
+<li><strong>通道累加融合（关键技巧）</strong>：由于输出逆变换 $A^T[\cdot]A$ 是线性算子，实际执行时<strong>先在 Winograd 域沿全部输入通道 $C$ 求和</strong> $\sum_{c=1}^C (G g_c G^T) \odot (B^T d_c B)$，最后仅对每个输出通道执行 <strong>1 次</strong> $A^T[\cdot]A$！这使得在线数据/输出变换的加法开销在通道数 $C$ 和 $N$ 较大时被完全摊薄。</li>
+</ul>
+<h4>3. 工程权衡：什么时候不能盲目上更大瓦片的 Winograd？</h4>
+<p>虽然更大的瓦片（如 $F(4\times 4, 3\times 3)$，$6\times 6$ 变换）能把理论乘法缩减推高到 $\frac{16\times 9}{36} = 4\times$，但存在三大工程代价：</p>
+<ol>
+<li><strong>数值稳定性急剧恶化</strong>：变换矩阵的条件数（Condition Number）随瓦片尺寸指数增长，FP16 或 INT8 量化下极易出现严重精度崩塌；</li>
+<li><strong>变换后权重内存膨胀</strong>：$3\times 3$ 滤波器离线变换为 $4\times 4$（膨胀 $1.78\times$）或 $6\times 6$（膨胀 $4\times$），在 1 MB Flash 的 MCU 上会消耗过多只读存储；</li>
+<li><strong>不适用于深度卷积（Depthwise Conv）</strong>：深度卷积没有跨通道 $C$ 的累加摊薄（每个通道独立变换、仅做 16 次乘法即逆变换），输入/输出变换的大量加减法开销反而会抵消乘法节省！因此 <strong>Winograd 最适合高通道数的标准 $3\times 3$ 稠密卷积</strong>。</li>
+</ol>
+<hr>
+<h2 id="四本讲实战全景与深度自测slides-7779">四、本讲实战全景与深度自测（Slides 77–79）</h2>
+<figure class="book-figure"><img src="../../assets/images/lec11_s79.png" alt="Slide 79：第 11 讲知识总结——微控制器架构特征、边缘部署瓶颈、全栈优化技术以及 Visual Wake Word 与 Local Chatbot 两大落地场景" loading="lazy" /><figcaption>Slide 79：第 11 讲知识总结——微控制器架构特征、边缘部署瓶颈、全栈优化技术以及 Visual Wake Word 与 Local Chatbot 两大落地场景</figcaption></figure>
+<p>本讲的全部技术直接串联起 MIT 6.5940 的两大系统工程支柱：</p>
+<ul>
+<li><strong>极小端侧视觉（MCU / Visual Wake Word）</strong>：TinyEngine 编译期内存调度 + 原地深度卷积 + 混合 NHWC/NCHW + ARM Cortex-M <code>__SMLAD</code> 代码生成；</li>
+<li><strong>端侧大语言模型（Laptop / Local Chatbot，Lab 4/5）</strong>：AWQ 4-bit 量化 + TinyChatEngine / TinyLLMEngine 中的循环重排、循环展开、SSE/NEON SIMD 向量化与 OpenMP 多线程并行。</li>
+</ul>
+<hr>
+<details class="problem-details"><summary>自测题 1：STM32F746 320 KB SRAM 上倒残差块的峰值内存与原地深度卷积定量验算</summary><div class="details-body"><p><strong>题目</strong>：某 MobileNetV2 倒残差块运行在 STM32F746（总 SRAM 320 KB）上，采用 INT8 量化（每元素 1 Byte）。该块输入特征图尺寸为 $H=56, W=56, C_{\text{in}}=24$，倒残差扩张倍率 $t=6$，步长 $s=1$，带一条恒等残差连接（Residual Skip Connection）。</p>
+<ol>
+<li>计算采用<strong>常规双缓冲深度卷积</strong>时，执行 $3\times 3$ 深度卷积阶段的激活峰值 SRAM 占用（需计入存活的残差连接张量）。它能否装入 320 KB SRAM？</li>
+<li>计算改用 <strong>TinyEngine 原地深度卷积（单通道带 1 圈 padding 的 Temp Buffer）</strong>后的激活峰值 SRAM 占用，以及峰值内存缩减比例。</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<ol>
+<li>
+<p><strong>常规双缓冲深度卷积</strong>：</p>
+<ul>
+<li>残差分支（输入张量 $X_{\text{in}}$，必须一直存活到块末尾的 <code>Add</code> 算子）：
+\[M_{\text{skip}} = 56 \times 56 \times 24 = 75{,}264\text{ Bytes} \approx 73.5\text{ KB}\]</li>
+<li>扩张后通道数 $C_{\text{exp}} = t \cdot C_{\text{in}} = 6 \times 24 = 144$。单份扩张张量大小：
+\[M_{\text{exp}} = 56 \times 56 \times 144 = 451{,}584\text{ Bytes} = 441.0\text{ KB}\]</li>
+<li>常规深度卷积同时需要输入和输出两份扩张张量，加上存活的残差张量：
+\[M_{\text{peak, general}} = M_{\text{skip}} + 2 M_{\text{exp}} = 73.5 + 882.0 = \mathbf{955.5\text{ KB}}\]</li>
+<li>远超 320 KB SRAM（超出近 3 倍，彻底 OOM）！</li>
+</ul>
+</li>
+<li>
+<p><strong>TinyEngine 原地深度卷积</strong>：</p>
+<ul>
+<li>仅保留 1 份扩张主缓冲区（$441.0\text{ KB}$），额外增加 1 个带 1 圈 padding 的单通道 Temp Buffer：
+\[M_{\text{temp}} = (56 + 2) \times (56 + 2) \times 1 = 3{,}364\text{ Bytes} \approx 3.29\text{ KB}\]</li>
+<li>深度卷积阶段激活总峰值：
+\[M_{\text{peak, in-place}} = M_{\text{skip}} + M_{\text{exp}} + M_{\text{temp}} = 73.5 + 441.0 + 3.29 = \mathbf{517.8\text{ KB}}\]</li>
+<li><strong>缩减比例</strong>：单看深度卷积自身从 $882.0\text{ KB} \to 444.3\text{ KB}$（<strong>缩减 49.6%，近 2×</strong>）；计入残差连接后从 $955.5\text{ KB} \to 517.8\text{ KB}$（<strong>缩减 45.8%</strong>）。</li>
+<li><strong>延伸思考（衔接 Lec 10 MCUNetV2）</strong>：注意即便用了原地深度卷积，517.8 KB 仍超过 320 KB SRAM——这正是我们在 Lecture 10 中引入 <strong>Patch-by-Patch（感受野分块推理）</strong> 与 <strong>TinyNAS 缩小早层分辨率/通道数</strong> 的根本动机！将早期高分辨率层按空间切成 $4\times 4$ 个 Patch 并叠加原地深度卷积，才能最终将峰值压进 256 KB 以内。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 2：ARM Cortex-M7 <code>__SMLAD</code> 寄存器预算与吞吐量分析</summary><div class="details-body"><p><strong>题目</strong>：在 ARM Cortex-M7（13 个可用 32-bit 通用寄存器 <code>R0–R12</code>，单周期执行 1 条 <code>__SMLAD</code> 完成 2 次 MAC，单周期 1 条 <code>LDR</code>）上执行 INT8→INT16 打包的 $1\times 1$ 点卷积（视为 $M \times K$ 与 $K \times N$ 的矩阵乘）。</p>
+<ol>
+<li>对比 <strong>1×1 朴素微内核</strong> 与 <strong>2×2 微内核</strong> 的每轮循环（处理 2 个 $K$ 通道）的 <code>LDR</code> 加载次数、<code>__SMLAD</code> 次数、MAC/Load 算术负载比，以及所需通用寄存器数量。</li>
+<li>如果试图将微内核进一步扩大到 <strong>4×4</strong>（同时计算 4 像素 × 4 输出通道），在 Cortex-M7 上会发生什么硬件现象？</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<ol>
+<li>
+<p><strong>1×1 vs. 2×2 微内核定量对比（每处理 $k \to k+2$）</strong>：</p>
+<ul>
+<li><strong>1×1 微内核</strong>（1 像素 × 1 输出通道）：
+<ul>
+<li>加载 <code>a0</code>（1 LDR）+ <code>w0</code>（1 LDR）= <strong>2 次 LDR</strong>；</li>
+<li>发射 <strong>1 条 <code>__SMLAD</code></strong>（2 MACs）；</li>
+<li>算术/加载比：<strong>1 MAC / LDR</strong>；</li>
+<li>寄存器需求：1 累加器 + 2 操作数 + 2 指针 + 1 计数器 = <strong>6 个寄存器</strong>。</li>
+</ul>
+</li>
+<li><strong>2×2 微内核</strong>（2 像素 × 2 输出通道）：
+<ul>
+<li>加载 <code>a0, a1</code>（2 LDR）+ <code>w0, w1</code>（2 LDR）= <strong>4 次 LDR</strong>；</li>
+<li>发射 <strong>4 条 <code>__SMLAD</code></strong>（8 MACs）；</li>
+<li>算术/加载比：<strong>2 MACs / LDR</strong>（访存压力直接减半，且指令级流水线中加载延迟更易被 4 条连续乘加掩盖）；</li>
+<li>寄存器需求：4 累加器 + 4 操作数 + 4 指针 + 1 计数器 = <strong>13 个寄存器</strong>（恰好填满 <code>R0–R12</code>，零栈溢出）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>扩大到 4×4 微内核的后果（Register Spilling）</strong>：</p>
+<ul>
+<li>仅 4×4 的输出累加器就需要 <strong>16 个 32-bit 寄存器</strong>，外加指针与操作数共需约 <strong>28–30 个寄存器</strong>，远超 Cortex-M7 的 13 个通用寄存器上限！</li>
+<li>编译器被迫将大量累加器溢出（Spill）到 SRAM 栈内存中，每次内层循环都要额外插入 <code>LDR</code> 读回累加器与 <code>STR</code> 写回栈内存，导致总访存次数暴增、流水线严重停顿，实测延迟反而显著劣于 2×2 微内核。因此<strong>循环展开与微内核尺寸必须严格受目标 ISA 物理寄存器文件大小约束</strong>。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 3：CUDA 共享内存同步冒险 &amp; Winograd 何时反而更慢？</summary><div class="details-body"><p><strong>题目</strong>：</p>
+<ol>
+<li>在 Slide 44 的 <code>matrixMultiplyShared</code> 核函数中，如果程序员删掉内层 <code>for (int k = 0; k &lt; TILE_SIZE; k++)</code> 之后的<strong>第二个 <code>__syncthreads()</code></strong>，程序一定会在每次运行都出错吗？其根因是什么数据冒险？</li>
+<li>某卷积层输入通道 $C_{\text{in}} = 3$，输出通道 $C_{\text{out}} = 16$，卷积核 $3\times 3$（典型网络的第一层 RGB 输入层）。使用 Winograd $F(2\times 2, 3\times 3)$ 是否一定比 Im2col / 直接卷积更快？请从算术变换开销角度解释。</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<ol>
+<li>
+<p><strong>删掉第二个 <code>__syncthreads()</code> 的非确定性竞争（WAR 冒险）</strong>：</p>
+<ul>
+<li><strong>不一定每次都出错，但存在致命的非确定性数据竞争（Race Condition）</strong>！</li>
+<li>当线程块大小大于 1 个 Warp（例如 <code>16×16 = 256</code> 线程 = 8 个 Warp）时，不同 Warp 在 SM 上异步独立调度。若 Warp 0 先完成了第 <code>i</code> 轮的 <code>for (k)</code> 乘加，没有第二个屏障阻挡，它就会立刻进入第 <code>i+1</code> 轮并将新的 <code>A/B</code> 瓦片覆盖写入 <code>As[][]</code> 与 <code>Bs[][]</code>；此时仍在执行第 <code>i</code> 轮 <code>for (k)</code> 的 Warp 7 读到的就是被污染的第 <code>i+1</code> 轮数据——典型的 <strong>WAR（Write-After-Read）冒险</strong>。</li>
+<li>若线程块恰好 $\le 32$ 线程（单 Warp 锁步执行，早期架构），或者碰巧所有 Warp 进度一致，Bug 会被暂时掩盖，但在换卡或不同负载下随机输出错误数值。</li>
+</ul>
+</li>
+<li>
+<p><strong>为何 $C_{\text{in}}=3$ 的网络第一层往往不适合 Winograd？</strong></p>
+<ul>
+<li>Winograd $F(2\times 2, 3\times 3)$ 的总算术量由三部分组成：
+<ul>
+<li>在线输入数据变换 $B^T d B$：对每个输入通道的每个 $4\times 4$ 瓦片需约 32 次加减法（总计 $32 C_{\text{in}}$）；</li>
+<li>Winograd 域逐点乘加：每输出通道每瓦片 $16 C_{\text{in}}$ 次乘加（总计 $16 C_{\text{in}} C_{\text{out}}$）；</li>
+<li>在线输出逆变换 $A^T [\cdot] A$：对每个输出通道的每个瓦片需约 24 次加减法（总计 $24 C_{\text{out}}$）。</li>
+</ul>
+</li>
+<li>当 $C_{\text{in}}$ 和 $C_{\text{out}}$ 都很大（如 $C_{\text{in}} = C_{\text{out}} = 256$）时，逐点乘加项 $16 C_{\text{in}} C_{\text{out}} \approx 1.05\times 10^6$ 占绝对主导，输入/输出变换的 $O(C_{\text{in}} + C_{\text{out}})$ 开销占比不足 $1.4\%$，因此能兑现接近 $2.25\times$ 的理论加速；</li>
+<li>但在第一层（$C_{\text{in}} = 3, C_{\text{out}} = 16$），核心逐点乘加仅 $16 \times 3 \times 16 = 768$ 次，而在线输入+输出变换开销高达 $32 \times 3 + 24 \times 16 = 480$ 次操作（占核心计算的 <strong>62.5%</strong>），叠加变换矩阵读写显存/缓存的额外流量，实测速度往往<strong>反而不如直接卷积或隐式 GEMM</strong>。这也是 cuDNN 等工业级推理库只在通道数足够大的中深层 $3\times 3$ 卷积中才自动调度 Winograd 内核的原因。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec10/"><span class="pager-dir">← 上一节 (Lec 10)</span><span class="pager-title">L10 MCUNet 与微控制器 AI</span></a>
+        <a class="pager-card next" href="../lec12/"><span class="pager-dir">下一节 (Lec 12) →</span><span class="pager-title">L12 Transformer 与 LLM</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#学习地图为什么仅有算法压缩还远远不够">学习地图：为什么仅有算法压缩还远远不够？</a></li><li class="toc-h2"><a href="#一tinyengine-编译期内存规划-vs-tflite-micro-解释器开销">一、TinyEngine 编译期内存规划 vs. TFLite Micro 解释器开销</a></li><li class="toc-h3"><a href="#11-为什么解释器在-320-kb-sram-上极其昂贵">1.1 为什么解释器在 320 KB SRAM 上极其昂贵？</a></li><li class="toc-h3"><a href="#12-tinyengine-编译期静态调度与代码生成架构">1.2 TinyEngine 编译期静态调度与代码生成架构</a></li><li class="toc-h3"><a href="#13-编译期-sram-静态生命周期调度static-liveness-amp-offset-packing">1.3 编译期 SRAM 静态生命周期调度（Static Liveness &amp;amp; Offset Packing）</a></li><li class="toc-h2"><a href="#二并行计算技术深度剖析缓存数学simd-与-cuda">二、并行计算技术深度剖析：缓存数学、SIMD 与 CUDA</a></li><li class="toc-h3"><a href="#21-存储层次与循环优化reordering-tiling-unrolling">2.1 存储层次与循环优化（Reordering / Tiling / Unrolling）</a></li><li class="toc-h3"><a href="#22-isax86-sse-arm-neon-与-arm-cortex-m-smlad-代码生成深度展开">2.2 ISA、x86 SSE / ARM NEON 与 ARM Cortex-M __SMLAD 代码生成深度展开</a></li><li class="toc-h3"><a href="#23-多线程共享内存pthreads-openmp与隐藏性能陷阱">2.3 多线程共享内存（Pthreads / OpenMP）与隐藏性能陷阱</a></li><li class="toc-h3"><a href="#24-cuda-共享内存分块与-tensor-core-mma-数学拆解">2.4 CUDA 共享内存分块与 Tensor Core MMA 数学拆解</a></li><li class="toc-h2"><a href="#三推理算子与内存优化深度推导tinyengine-核心引擎">三、推理算子与内存优化深度推导（TinyEngine 核心引擎）</a></li><li class="toc-h3"><a href="#31-im2col-内存膨胀定量分析与隐式-局部-im2col">3.1 Im2col 内存膨胀定量分析与隐式 / 局部 Im2col</a></li><li class="toc-h3"><a href="#32-深度拓展原地深度卷积in-place-depthwise-conv缓冲区覆写安全数学">3.2 深度拓展：原地深度卷积（In-Place Depthwise Conv）缓冲区覆写安全数学</a></li><li class="toc-h3"><a href="#33-数据排布选择定量分析nhwc-vs-nchwslides-6669">3.3 数据排布选择定量分析：NHWC vs. NCHW（Slides 66–69）</a></li><li class="toc-h3"><a href="#34-winograd-f2times-2-3times-3-完整代数推导与工程边界">3.4 Winograd $F(2\times 2, 3\times 3)$ 完整代数推导与工程边界</a></li><li class="toc-h2"><a href="#四本讲实战全景与深度自测slides-7779">四、本讲实战全景与深度自测（Slides 77–79）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

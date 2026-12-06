@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 09：知识蒸馏（KD）与紧凑高效神经网络设计 · 讲义精译版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="Logit 软标签温度缩放、特征层/注意力蒸馏、MobileNet 与深度可分离卷积" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec09/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link active" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 09 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 09：知识蒸馏（KD）与紧凑高效神经网络设计</h1>
+        <p class="chapter-subtitle">Logit 软标签温度缩放、特征层/注意力蒸馏、MobileNet 与深度可分离卷积</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec09/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 <strong>MIT 6.5940：TinyML and Efficient AI Computing（Fall 2026）</strong> 第九讲《知识蒸馏（Knowledge Distillation）》，由麻省理工学院副教授、NVIDIA 杰出科学家韩松（Song Han，<code>@SongHan_MIT</code>）主讲，对应原版讲义 <code>Lec09-Knowledge-Distillation.pdf</code>（共 84 页）。本讲系统梳理知识蒸馏的数学原理、六大蒸馏匹配目标、自蒸馏与在线蒸馏范式、面向多模态与生成式任务（目标检测、语义分割、GAN、NLP 与 LLM/VLM）的蒸馏实践，以及专为端侧微小模型设计的训练增强技术——网络增强（Network Augmentation, NetAug）。</p>
+<p>本讲核心提纲（Slides 1–2）：</p>
+<ol>
+<li><strong>什么是知识蒸馏（What is knowledge distillation）</strong></li>
+<li><strong>匹配什么知识（What to match）</strong></li>
+<li><strong>自蒸馏与在线蒸馏（Self and online distillation）</strong></li>
+<li><strong>面向不同任务的蒸馏（Distillation for different tasks）</strong></li>
+<li><strong>网络增强（Network augmentation）</strong></li>
+</ol>
+<hr>
+<h2 id="一什么是知识蒸馏slides-310">一、什么是知识蒸馏（Slides 3–10）</h2>
+<h3 id="11-挑战极度受限的端侧硬件资源与微小模型欠拟合slides-35">1.1 挑战：极度受限的端侧硬件资源与微小模型欠拟合（Slides 3–5）</h3>
+<p>现代 AI 系统在云端与微型边缘端之间存在跨越数个数量级的资源鸿沟（引用自 <em>Network Augmentation for Tiny Deep Learning</em> [Cai et al., ICLR 2022]）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">云端 AI（Cloud AI，以 NVIDIA B300 为例）</th>
+<th style="text-align:left">微型边缘 AI（Tiny AI）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP32 算力</strong></td>
+<td style="text-align:left">75 TFLOPS</td>
+<td style="text-align:left">MFLOPs 量级</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>内存 / 显存容量</strong></td>
+<td style="text-align:left">288 GB</td>
+<td style="text-align:left">256 KB</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>典型神经网络</strong></td>
+<td style="text-align:left">ResNet、ViT-Large 等大模型</td>
+<td style="text-align:left">MCUNet、MobileNetV2-Tiny 等微小模型</td>
+</tr>
+</tbody>
+</table></div>
+<p>为了让神经网络在资源极度受限的微型边缘设备上高效运行，模型本身必须足够小巧。然而，<strong>微小模型在大型数据集上极难训练——其核心瓶颈是严重欠拟合（Underfitting）</strong>（Slide 5）：</p>
+<ul>
+<li><strong>ResNet50 训练曲线（Epoch 50–100）</strong>：训练准确率（Train Acc.）在 73%–82% 区间稳步高于验证准确率（Val Acc.，约 70%–77%），模型容量充裕，主要矛盾是防止过拟合。</li>
+<li><strong>MobileNetV2-Tiny 训练曲线（Epoch 100–150）</strong>：训练准确率与验证准确率双双停滞在 42%–52% 的低位，且两条曲线几乎贴合，说明微小模型连训练集本身都无法充分拟合。</li>
+</ul>
+<p>由此引出本讲的出发点：<strong>我们能否借助大型神经网络来辅助微小模型的训练？</strong></p>
+<h3 id="12-知识蒸馏的核心架构与直觉slides-68">1.2 知识蒸馏的核心架构与直觉（Slides 6–8）</h3>
+<p>知识蒸馏（Knowledge Distillation, KD）由 Hinton 等人在 <em>Distilling the Knowledge in a Neural Network</em> [Hinton et al., NeurIPS Workshops 2014] 中提出（Slide 6）：</p>
+<ul>
+<li>同一份输入（Input）分别送入<strong>教师网络（Teacher Network，大模型）</strong>与<strong>学生网络（Student Network，小模型）</strong>，各自输出未归一化的逻辑值（Logits）。</li>
+<li>学生网络在训练时同时接受两项监督信号：
+<ol>
+<li><strong>分类损失（Classification Loss）</strong>：学生输出与真实标签（Ground Truth）之间的标准监督损失；</li>
+<li><strong>蒸馏损失（Distillation Loss）</strong>：迫使学生网络的预测概率分布对齐教师网络的预测概率分布。</li>
+</ol>
+</li>
+</ul>
+<p>讲义通过一个经典的“猫 / 狗”二分类数值示例阐明匹配概率分布的直觉（Slides 7–8）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">类别</th>
+<th style="text-align:center">教师网络 Logits</th>
+<th style="text-align:center">教师网络概率（Softmax，$T=1$）</th>
+<th style="text-align:center">学生网络 Logits</th>
+<th style="text-align:center">学生网络概率（Softmax，$T=1$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Cat（猫）</strong></td>
+<td style="text-align:center">$5$</td>
+<td style="text-align:center">$\dfrac{\exp(5)}{\exp(5)+\exp(1)} \approx 0.982$</td>
+<td style="text-align:center">$3$</td>
+<td style="text-align:center">$\dfrac{\exp(3)}{\exp(3)+\exp(2)} \approx 0.731$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Dog（狗）</strong></td>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center">$\dfrac{\exp(1)}{\exp(5)+\exp(1)} \approx 0.017$</td>
+<td style="text-align:center">$2$</td>
+<td style="text-align:center">$\dfrac{\exp(2)}{\exp(3)+\exp(2)} \approx 0.269$</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注：$\frac{\exp(1)}{\exp(5)+\exp(1)} = \frac{1}{e^4 + 1} \approx 0.01799$，原版讲义截断显示为 <code>0.017</code>。可以看到，相比教师网络，<strong>学生模型的预测置信度明显偏低</strong>；通过让学生的输出概率分布向教师靠拢，可以将教师学到的精细类间相对关系迁移给学生。</p>
+</blockquote>
+<h3 id="13-温度temperature与形式化定义slides-910">1.3 温度（Temperature）与形式化定义（Slides 9–10）</h3>
+<p>在标准 Softmax（$T=1$）下，高性能教师网络的预测分布通常非常尖锐（如 Cat 占 $0.982$，其余错误类别概率接近于 $0$），从而掩盖了错误类别之间蕴含的语义相似度信息。为此，Hinton 等人引入了<strong>温度参数 $T$（Temperature）</strong>（Slide 9）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">类别</th>
+<th style="text-align:center">教师 Logits</th>
+<th style="text-align:center">概率（$T=1$）</th>
+<th style="text-align:center">概率（$T=10$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Cat（猫）</strong></td>
+<td style="text-align:center">$5$</td>
+<td style="text-align:center">$\dfrac{\exp(5/1)}{\exp(5/1)+\exp(1/1)} = 0.982$</td>
+<td style="text-align:center">$\dfrac{\exp(5/10)}{\exp(5/10)+\exp(1/10)} = 0.599$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Dog（狗）</strong></td>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center">$\dfrac{\exp(1/1)}{\exp(5/1)+\exp(1/1)} = 0.017$</td>
+<td style="text-align:center">$\dfrac{\exp(1/10)}{\exp(5/10)+\exp(1/10)} = 0.401$</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>核心规律</strong>：更大的温度 $T$ 会平滑（smooth）输出概率分布，产生信息更丰富的“软目标（Soft Targets）”。</p>
+<p><strong>形式化定义（Slide 10）</strong>：神经网络通常通过带温度的 Softmax 函数将 logits $z_i$ 映射为类别概率：</p>
+<p>\[p(z_i, T) = \frac{\exp(z_i / T)}{\sum_{j=0}^{C-1} \exp(z_j / T)}, \quad i, j = 0, 1, 2, \dots, C-1\]</p>
+<p>其中 $C$ 为类别总数，$T$ 为温度参数（常规训练/推理中设为 $1$）。知识蒸馏的目标即是在温度 $T$ 下对齐教师网络与学生网络的类别概率分布。</p>
+<hr>
+<h2 id="二匹配什么知识what-to-matchslides-1128">二、匹配什么知识？（What to Match，Slides 11–28）</h2>
+<p>除最终输出层的概率分布外，教师网络内部还包含大量丰富的表征与结构知识。本节依次介绍六类典型匹配对象（Slides 12, 14, 17, 19, 23, 25）：</p>
+<ol>
+<li><strong>输出 Logits（Output logits）</strong></li>
+<li><strong>中间层权重（Intermediate weights）</strong></li>
+<li><strong>中间层特征（Intermediate features）</strong></li>
+<li><strong>梯度 / 注意力图（Gradients / Attention maps）</strong></li>
+<li><strong>稀疏模式（Sparsity patterns）</strong></li>
+<li><strong>关系信息（Relational information）</strong></li>
+</ol>
+<h3 id="21-匹配输出-logitsslide-13">2.1 匹配输出 Logits（Slide 13）</h3>
+<p>代表工作：<em>Distilling the Knowledge in a Neural Network</em> [Hinton et al., NeurIPS Workshops 2014] 与 <em>Do Deep Nets Really Need to be Deep?</em> [Ba and Caruana, NeurIPS 2014]。</p>
+<p>将教师模型与学生模型第 $N$ 层后的输出 logits（或软概率 $p_t, p_s$）通过蒸馏损失对齐，常用两种度量形式：</p>
+<ul>
+<li><strong>交叉熵损失（Cross-Entropy Loss）</strong>：
+\[\mathcal{L}_{\mathrm{CE\text{-}KD}} = \mathbb{E}\left(-p_t \log p_s\right)\]</li>
+<li><strong>$L_2$ 损失（MSE Loss）</strong>：
+\[\mathcal{L}_{L_2} = \mathbb{E}\left(\|p_t - p_s\|_2^2\right)\]</li>
+</ul>
+<h3 id="22-匹配中间层权重slides-1516">2.2 匹配中间层权重（Slides 15–16）</h3>
+<p>代表工作：<em>Knowledge Distillation: A Survey</em> [Gou et al., IJCV 2020]；<em>FitNets: Hints for Thin Deep Nets</em> [Romero et al., ICLR 2015]。</p>
+<p>除了输出端的交叉熵蒸馏损失之外，FitNets 在教师网络的中间提示层（Hint Layer，权重记为 $W_{\mathrm{Hint}}$，位于教师第 $h$ 层 $W_h^T$）与更窄更深的学生网络（FitNet）的引导层（Guided Layer，权重记为 $W_{\mathrm{Guided}}$，位于学生第 $g$ 层 $W_g^S$）之间引入额外的 $L_2$ 匹配损失：</p>
+<ul>
+<li>教师网络参数序列为 $W_1^T, W_2^T, \dots, W_h^T, \dots, W_L^T$，记作 $W^T$；</li>
+<li>学生网络（FitNet）参数序列为 $W_1^S, W_2^S, \dots, W_g^S, \dots, W_M^S$，记作 $W^S$；</li>
+<li>由于教师与学生中间层宽度/维度通常不一致，在<strong>提示训练（Hints Training）</strong>阶段引入一个线性变换 / 全连接（FC）回归层 $W_r$ 以对齐双方维度，联合优化 $(W_{\mathrm{Guided}}, W_r)$ 得到初始化良好的学生引导参数 $W_{\mathrm{Guided}}^*$。</li>
+</ul>
+<h3 id="23-匹配中间层特征slide-18">2.3 匹配中间层特征（Slide 18）</h3>
+<p>代表工作：<em>Like What You Like: Knowledge Distill via Neuron Selectivity Transfer</em>（NST）[Huang and Wang, arXiv 2017]。</p>
+<ul>
+<li><strong>核心直觉</strong>：教师网络与学生网络不仅应当具有相似的最终输出概率分布，还应当在中间层拥有相似的<strong>特征分布（Feature Distributions）</strong>。</li>
+<li><strong>实现方式</strong>：在对应的中间特征层（如 Layer 1、Layer 2 等）添加 KD Loss，通过最小化教师与学生特征图之间的<strong>最大均值差异（Maximum Mean Discrepancy, MMD）</strong>来对齐神经元的选择性激活分布。</li>
+</ul>
+<h3 id="24-匹配中间层梯度-注意力图slides-2022">2.4 匹配中间层梯度 / 注意力图（Slides 20–22）</h3>
+<p>代表工作：<em>Paying More Attention to Attention: Improving the Performance of Convolutional Neural Networks via Attention Transfer</em> [Zagoruyko and Komodakis, ICLR 2017]。</p>
+<ul>
+<li><strong>基于梯度的 CNN 注意力定义（Slide 20）</strong>：对于 CNN 中间特征图 $x$，其空间注意力图（Attention Map）可定义为学习目标 $\mathcal{L}$ 关于特征图的梯度：
+\[\frac{\partial \mathcal{L}}{\partial x}\]
+<strong>直觉解释</strong>：若位置 $(i, j)$ 处的梯度幅值 $\left|\frac{\partial \mathcal{L}}{\partial x_{i,j}}\right|$ 较大，意味着在 $(i, j)$ 施加微小扰动就会显著影响网络最终输出；因此，该网络在空间位置 $(i, j)$ 投入了更多“注意力”。</li>
+<li><strong>高性能模型具有高度一致的注意力图（Slide 21）</strong>：如下页原版讲义图示，在 ImageNet 输入图像（雪地中的狼）上，通过不同的跨通道归约方式（$F_{\mathrm{sum}}, F_{\mathrm{sum}}^2, F_{\mathrm{sum}}^4, F_{\max}^2$）提取空间注意力热力图可见：两个高性能 ResNet 模型（ResNet34 准确率 73%、ResNet101 准确率 77%）的注意力图彼此高度相似且准确聚焦于主体目标，而低性能模型（NIN 准确率 62%）的注意力分布则截然不同、明显发散。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/lec09_s21.png" alt="Lecture 9 Slide 21：ImageNet 上不同性能模型（NIN 62%、ResNet34 73%、ResNet101 77%）采用 F_sum、F_sum^2、F_sum^4、F_max^2 等跨通道归约方式生成的中间层注意力图对比" loading="lazy" /><figcaption>Lecture 9 Slide 21：ImageNet 上不同性能模型（NIN 62%、ResNet34 73%、ResNet101 77%）采用 F_sum、F_sum^2、F_sum^4、F_max^2 等跨通道归约方式生成的中间层注意力图对比</figcaption></figure>
+<ul>
+<li><strong>注意力迁移机制（Slide 22）</strong>：在学生网络与教师网络的对应中间层施加额外的蒸馏损失，直接匹配中间注意力图 $\frac{\partial \mathcal{L}}{\partial x}$（以及基于激活统计的空间注意力图），同时在输出端保留常规分类损失与 Logit 蒸馏损失。</li>
+</ul>
+<h3 id="25-匹配稀疏模式slide-24">2.5 匹配稀疏模式（Slide 24）</h3>
+<p>代表工作：<em>Knowledge Transfer via Distillation of Activation Boundaries Formed by Hidden Neurons</em> [Heo et al., AAAI 2019]。</p>
+<ul>
+<li><strong>核心直觉</strong>：教师网络与学生网络在经过 ReLU 激活函数后应当形成相似的<strong>稀疏激活模式（Sparsity Patterns / 激活边界）</strong>。一个隐藏神经元在 ReLU 之后是否被激活（即其激活前的值是否大于 $0$），可用指示函数表示为：
+\[\rho(x) = \mathbb{1}[x > 0]\]</li>
+<li><strong>实现方式</strong>：在教师与学生的对应中间层之间，除最终分类与蒸馏损失外，直接施加匹配中间激活边界模式 $\rho(x) = \mathbb{1}[x > 0]$ 的蒸馏损失。</li>
+</ul>
+<h3 id="26-匹配关系信息slides-2628">2.6 匹配关系信息（Slides 26–28）</h3>
+<p>关系知识蒸馏从“单个样本的单层特征”拓展至<strong>跨层关系</strong>与<strong>跨样本结构关系</strong>两个维度：</p>
+<h4>（1）层间关系（Relations between Different Layers，Slide 26）</h4>
+<p>代表工作：<em>A Gift from Knowledge Distillation: Fast Optimization, Network Minimization and Transfer Learning</em> [Yim et al., CVPR 2017]。</p>
+<ul>
+<li>对教师网络和学生网络中某模块的输入特征与输出特征，在空间维度上执行归约，通过<strong>内积（Inner Product）</strong>提取层间关系矩阵（FSP 矩阵，形状为 $C_{\mathrm{in}} \times C_{\mathrm{out}}$）。</li>
+<li>随后匹配教师与学生对应的内积关系矩阵（如 $G_1^T$ 与 $G_1^S$）。</li>
+<li><strong>结构限制</strong>：该方法要求学生与教师网络仅在<strong>层数（深度）</strong>上存在差异，而参与计算 FSP 矩阵的对应层<strong>通道数必须一致</strong>。</li>
+</ul>
+<h4>（2）样本间关系（Relations between Different Samples，Slides 27–28）</h4>
+<p>代表工作：<em>Relational Knowledge Distillation</em>（RKD）[Park et al., CVPR 2019]。</p>
+<ul>
+<li><strong>传统个体蒸馏（Individual KD）</strong>：针对单个输入样本 $x_i$，逐样本对齐教师表征 $t_i = f_T(x_i)$ 与学生表征 $s_i = f_S(x_i)$，仅捕获单样本内的映射关系。</li>
+<li><strong>关系知识蒸馏（Relational KD）</strong>：着眼于一批多个输入样本 $x_1, x_2, \dots, x_n$ 之间中间特征的<strong>相互结构关系</strong>。构造样本间的成对距离关系向量：
+\[\psi(s_1, s_2, \dots, s_n) = \left(\|s_1 - s_2\|_2^2,\ \|s_1 - s_3\|_2^2,\ \dots,\ \|s_1 - s_n\|_2^2,\ \dots,\ \|s_{n-1} - s_n\|_2^2\right)\]
+该关系向量长度为 $\dfrac{n(n-1)}{2}$。训练时对齐教师批次的关系向量 $r_t = \psi(t_1, \dots, t_n)$ 与学生批次的关系向量 $r_s = \psi(s_1, \dots, s_n)$。</li>
+</ul>
+<hr>
+<h2 id="三自蒸馏与在线蒸馏self-and-online-distillationslides-2939">三、自蒸馏与在线蒸馏（Self and Online Distillation，Slides 29–39）</h2>
+<p>传统离线蒸馏（Slide 31，引自 [Gou et al., IJCV 2020]）通常依赖一个<strong>体积更大、预先训练完成且参数冻结（Large, Fixed）的教师模型</strong>来指导小模型。由此引发课堂讨论：<strong>固定大型教师的弊端是什么（如高昂的预训练成本、师生容量鸿沟过大导致蒸馏收益下降、无法实时适配任务）？知识蒸馏是否一定需要一个固定的大模型作为教师？</strong></p>
+<p>本节给出三种突破传统范式的解法：</p>
+<ol>
+<li><strong>自蒸馏（Self Distillation）</strong></li>
+<li><strong>在线蒸馏（Online Distillation）</strong></li>
+<li><strong>两者结合（Combined）</strong></li>
+</ol>
+<h3 id="31-自蒸馏born-again-neural-networksslides-3233">3.1 自蒸馏：Born-Again Neural Networks（Slides 32–33）</h3>
+<p>代表工作：<em>Born-Again Neural Networks</em>（BANs）[Furlanello et al., ICML 2018]。</p>
+<ul>
+<li><strong>核心机制</strong>：采用多阶段迭代训练，每一代新训练的学生网络作为下一代训练的教师，后续各代均同时采用真实标签的分类目标与前一代输出的蒸馏目标。</li>
+<li><strong>架构完全相同</strong>：
+\[T = S_1 = S_2 = \dots = S_k\]</li>
+<li><strong>准确率持续超越前代</strong>：
+\[\mathrm{Acc}(T) < \mathrm{Acc}(S_1) < \mathrm{Acc}(S_2) < \dots < \mathrm{Acc}(S_k)\]</li>
+<li>此外，还可以将历代同构模型 $T, S_1, S_2, \dots, S_k$ 集成（Ensemble）以获得更高的预测精度。</li>
+</ul>
+<h3 id="32-在线蒸馏深度互学习deep-mutual-learning-dmlslides-3536">3.2 在线蒸馏：深度互学习（Deep Mutual Learning, DML，Slides 35–36）</h3>
+<p>代表工作：<em>Deep Mutual Learning</em> [Zhang et al., CVPR 2018]。</p>
+<ul>
+<li><strong>核心思想（Slide 35）</strong>：不再区分“预训练固定教师”与“被动学习学生”，而是让多个网络（例如 $\Theta_1, \Theta_2$）从零开始同步训练，并各自加入一个以对方当前输出分布为目标的 KL 散度蒸馏项，实现双向协同进化：
+\[\mathcal{L}(S) = \mathrm{CrossEntropy}(S(I), y) + D_{\mathrm{KL}}\big(S(I) \,\|\, T(I)\big)\]
+\[\mathcal{L}(T) = \mathrm{CrossEntropy}(T(I), y) + D_{\mathrm{KL}}\big(T(I) \,\|\, S(I)\big)\]
+（图中对称写作对两个网络概率预测 $p_1, p_2$ 分别施加 $D_{\mathrm{KL}}(p_1 \| p_2)$ 与 $D_{\mathrm{KL}}(p_2 \| p_1)$）。</li>
+<li><strong>特点</strong>：无需预先训练教师网络 $T$，且允许两网络采用相同架构（$S = T$）或不同架构（如 WRN-28-10 与 MobileNet 互学）。</li>
+</ul>
+<p><strong>CIFAR-10 与 CIFAR-100 完整实验结果（Slide 36）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Net 1</th>
+<th style="text-align:left">Net 2</th>
+<th style="text-align:center">CIFAR-10 独立训练（Net 1 / Net 2）</th>
+<th style="text-align:center">CIFAR-10 DML（Net 1 / Net 2）</th>
+<th style="text-align:center">CIFAR-10 增益 DML−Ind（Net 1 / Net 2）</th>
+<th style="text-align:center">CIFAR-100 独立训练（Net 1 / Net 2）</th>
+<th style="text-align:center">CIFAR-100 DML（Net 1 / Net 2）</th>
+<th style="text-align:center">CIFAR-100 增益 DML−Ind（Net 1 / Net 2）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">ResNet-32</td>
+<td style="text-align:left">ResNet-32</td>
+<td style="text-align:center">92.47 / 92.47</td>
+<td style="text-align:center">92.68 / 92.80</td>
+<td style="text-align:center">+0.21 / +0.33</td>
+<td style="text-align:center">68.99 / 68.99</td>
+<td style="text-align:center">71.19 / 70.75</td>
+<td style="text-align:center">+2.20 / +1.76</td>
+</tr>
+<tr>
+<td style="text-align:left">WRN-28-10</td>
+<td style="text-align:left">ResNet-32</td>
+<td style="text-align:center">95.01 / 92.47</td>
+<td style="text-align:center">95.75 / 93.18</td>
+<td style="text-align:center">+0.74 / +0.71</td>
+<td style="text-align:center">78.69 / 68.99</td>
+<td style="text-align:center">78.96 / 70.73</td>
+<td style="text-align:center">+0.27 / +1.74</td>
+</tr>
+<tr>
+<td style="text-align:left">MobileNet</td>
+<td style="text-align:left">ResNet-32</td>
+<td style="text-align:center">93.59 / 92.47</td>
+<td style="text-align:center">94.24 / 93.32</td>
+<td style="text-align:center">+0.65 / +0.85</td>
+<td style="text-align:center">73.65 / 68.99</td>
+<td style="text-align:center">76.13 / 71.10</td>
+<td style="text-align:center">+2.48 / +2.11</td>
+</tr>
+<tr>
+<td style="text-align:left">MobileNet</td>
+<td style="text-align:left">MobileNet</td>
+<td style="text-align:center">93.59 / 93.59</td>
+<td style="text-align:center">94.10 / 94.30</td>
+<td style="text-align:center">+0.51 / +0.71</td>
+<td style="text-align:center">73.65 / 73.65</td>
+<td style="text-align:center">76.21 / 76.10</td>
+<td style="text-align:center">+2.56 / +2.45</td>
+</tr>
+<tr>
+<td style="text-align:left">WRN-28-10</td>
+<td style="text-align:left">MobileNet</td>
+<td style="text-align:center">95.01 / 93.59</td>
+<td style="text-align:center">95.73 / 94.37</td>
+<td style="text-align:center">+0.72 / +0.78</td>
+<td style="text-align:center">78.69 / 73.65</td>
+<td style="text-align:center">80.28 / 77.39</td>
+<td style="text-align:center">+1.59 / +3.74</td>
+</tr>
+<tr>
+<td style="text-align:left">WRN-28-10</td>
+<td style="text-align:left">WRN-28-10</td>
+<td style="text-align:center">95.01 / 95.01</td>
+<td style="text-align:center">95.66 / 95.63</td>
+<td style="text-align:center">+0.65 / +0.62</td>
+<td style="text-align:center">78.69 / 78.69</td>
+<td style="text-align:center">80.28 / 80.08</td>
+<td style="text-align:center">+1.59 / +1.39</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键结论</strong>：深度互学习不仅能显著提升小模型（学生 Net 2）的精度，还能<strong>同步提升大模型（教师 Net 1）的性能</strong>（例如在 CIFAR-100 上，WRN-28-10 与 MobileNet 互学后，MobileNet 提升 $+3.74\%$，WRN-28-10 自身也提升了 $+1.59\%$）。</p>
+<h3 id="33-结合在线与自蒸馏be-your-own-teacherslides-3839">3.3 结合在线与自蒸馏：Be Your Own Teacher（Slides 38–39）</h3>
+<p>代表工作：<em>Be Your Own Teacher: Improve the Performance of Convolutional Neural Networks via Self Distillation</em> [Zhang et al., ICCV 2019]。</p>
+<ul>
+<li><strong>核心机制（Slide 38）</strong>：将<strong>深度监督（Deep Supervision）</strong>与<strong>自蒸馏</strong>合二为一——在单个网络的不同深度阶段（1/4、2/4、3/4、4/4）挂载浅层分类器，利用更深层更可靠的预测与特征去在线蒸馏同一网络内的浅层分支。</li>
+<li><strong>直觉</strong>：网络较后阶段的特征与预测标签更准确、更具判别性，因此可作为内部教师实时监督前面浅层的预测。</li>
+</ul>
+<p><strong>CIFAR-100 全架构实验结果（Slide 39，Top-1 准确率 %）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">神经网络（Neural Networks）</th>
+<th style="text-align:center">Baseline</th>
+<th style="text-align:center">Classifier 1/4</th>
+<th style="text-align:center">Classifier 2/4</th>
+<th style="text-align:center">Classifier 3/4</th>
+<th style="text-align:center">Classifier 4/4</th>
+<th style="text-align:center">Ensemble</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">VGG19 (BN)</td>
+<td style="text-align:center">64.47</td>
+<td style="text-align:center">63.59</td>
+<td style="text-align:center">67.04</td>
+<td style="text-align:center">68.03</td>
+<td style="text-align:center">67.73</td>
+<td style="text-align:center"><strong>68.54</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">ResNet18</td>
+<td style="text-align:center">77.09</td>
+<td style="text-align:center">67.85</td>
+<td style="text-align:center">74.57</td>
+<td style="text-align:center">78.23</td>
+<td style="text-align:center">78.64</td>
+<td style="text-align:center"><strong>79.67</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">ResNet50</td>
+<td style="text-align:center">77.68</td>
+<td style="text-align:center">68.23</td>
+<td style="text-align:center">74.21</td>
+<td style="text-align:center">75.23</td>
+<td style="text-align:center">80.56</td>
+<td style="text-align:center"><strong>81.04</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">ResNet101</td>
+<td style="text-align:center">77.98</td>
+<td style="text-align:center">69.45</td>
+<td style="text-align:center">77.29</td>
+<td style="text-align:center">81.17</td>
+<td style="text-align:center">81.23</td>
+<td style="text-align:center"><strong>82.03</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">ResNet152</td>
+<td style="text-align:center">79.21</td>
+<td style="text-align:center">68.84</td>
+<td style="text-align:center">78.72</td>
+<td style="text-align:center">81.43</td>
+<td style="text-align:center">81.61</td>
+<td style="text-align:center"><strong>82.29</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">ResNeXt29-8</td>
+<td style="text-align:center">81.29</td>
+<td style="text-align:center">71.15</td>
+<td style="text-align:center">79.00</td>
+<td style="text-align:center">81.48</td>
+<td style="text-align:center">81.51</td>
+<td style="text-align:center"><strong>81.90</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">WideResNet20-8</td>
+<td style="text-align:center">79.76</td>
+<td style="text-align:center">68.85</td>
+<td style="text-align:center">78.15</td>
+<td style="text-align:center">80.98</td>
+<td style="text-align:center">80.92</td>
+<td style="text-align:center"><strong>81.38</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">WideResNet44-8</td>
+<td style="text-align:center">79.93</td>
+<td style="text-align:center">72.54</td>
+<td style="text-align:center">81.15</td>
+<td style="text-align:center">81.96</td>
+<td style="text-align:center">82.09</td>
+<td style="text-align:center"><strong>82.61</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">WideResNet28-12</td>
+<td style="text-align:center">80.07</td>
+<td style="text-align:center">71.21</td>
+<td style="text-align:center">80.86</td>
+<td style="text-align:center">81.58</td>
+<td style="text-align:center">81.59</td>
+<td style="text-align:center"><strong>82.09</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">PyramidNet101-240</td>
+<td style="text-align:center">81.12</td>
+<td style="text-align:center">69.23</td>
+<td style="text-align:center">78.15</td>
+<td style="text-align:center">80.98</td>
+<td style="text-align:center">82.30</td>
+<td style="text-align:center"><strong>83.51</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>两点核心发现</strong>：</p>
+<ol>
+<li>在所有 10 种主流网络上，最终分类器（4/4）与集成结果均相对 Baseline 获得一致的性能提升；</li>
+<li>中间浅层分类器（如 Classifier 3/4，甚至在 VGG19、WideResNet44-8/28-12 上的 Classifier 2/4）即可超越原始 Baseline，这使得部署时可以提前退出（Early Exit），大幅提升推理效率。</li>
+</ol>
+<hr>
+<h2 id="四面向不同任务的知识蒸馏slides-4058">四、面向不同任务的知识蒸馏（Slides 40–58）</h2>
+<p>知识蒸馏远不止适用于图像分类，本节展示其在目标检测、语义分割、生成对抗网络（GAN）、NLP 以及大语言模型（LLM/VLM）中的系统化扩展。</p>
+<h3 id="41-目标检测中的知识蒸馏kd-for-object-detectionslides-4148">4.1 目标检测中的知识蒸馏（KD for Object Detection，Slides 41–48）</h3>
+<h4>（1）特征模仿与教师上界回归（Slides 41–44）</h4>
+<p>代表工作：<em>Learning Efficient Object Detection Models with Knowledge Distillation</em> [Chen et al., NeurIPS 2017]。针对目标检测的三大挑战，论文引入三项关键机制：</p>
+<ol>
+<li><strong>特征维度对齐（Slide 42）</strong>：在学生与教师的检测特征图之间添加一层 $1\times 1$ 卷积层，以匹配双方特征通道形状；</li>
+<li><strong>前背景重加权（Slide 43）</strong>：目标检测中背景区域（Background）远多于前景目标（Foreground），对前景与背景类别赋予不同权重以克服严重的类别不平衡；</li>
+<li><strong>教师上界回归损失（Teacher Bounded Regression，Slide 44）</strong>：将教师的边框回归预测视作学生需要追赶的<strong>上界（Upper Bound）</strong>——一旦学生回归质量超越教师并达到一定裕度（Margin），该项蒸馏损失即置零，避免学生反被教师自身的定位误差拉低。</li>
+</ol>
+<h4>（2）定位蒸馏（Localization Distillation，Slides 45–48）</h4>
+<p>代表工作：<em>Localization Distillation for Dense Object Detection</em>（LD）[Zheng et al., CVPR 2022]。</p>
+<ul>
+<li><strong>核心转化（Slides 45–47）</strong>：传统目标检测将边界框坐标 $(x_1, y_1, x_2, y_2)$ 视为连续标量回归问题，难以直接使用带温度的概率分布蒸馏。LD 将边界框回归转化为<strong>离散区间分类问题</strong>——例如，将 $y$ 轴离散划分为 $6$ 个 bin（Slide 46），同时将 $x$ 轴离散划分为 $6$ 个 bin（Slide 47），使每条边框位置由一个离散概率分布表征。</li>
+<li><strong>分布蒸馏（Slide 48）</strong>：直接在教师与学生预测的位置概率分布之间计算 KL 蒸馏损失，从而将教师对物体边缘模糊度与不确定性的定位“暗知识”精准迁移至学生。</li>
+</ul>
+<h3 id="42-语义分割中的知识蒸馏kd-for-semantic-segmentationslides-4950">4.2 语义分割中的知识蒸馏（KD for Semantic Segmentation，Slides 49–50）</h3>
+<p>代表工作：<em>Structured Knowledge Distillation for Semantic Segmentation</em> [Liu et al., CVPR 2019]。</p>
+<ul>
+<li><strong>特征与像素级模仿（Slide 49）</strong>：与分类和检测任务类似，在特征层与像素预测层进行局部特征模仿与成对相似度对齐；</li>
+<li><strong>对抗式全局结构蒸馏（Slide 50）</strong>：额外引入一个<strong>判别器网络（Discriminator Network）</strong>提供对抗损失（Adversarial Loss），迫使学生生成的整幅分割预测图在全局空间结构上逼近教师输出，以“欺骗”判别器。</li>
+</ul>
+<h3 id="43-生成对抗网络蒸馏kd-for-ganslides-5154">4.3 生成对抗网络蒸馏（KD for GAN，Slides 51–54）</h3>
+<p>代表工作：<em>GAN Compression: Efficient Architectures for Interactive Conditional GANs</em> [Li et al., CVPR 2020]。</p>
+<figure class="book-figure"><img src="../assets/images/lec09_s51.png" alt="Lecture 9 Slide 51：GAN Compression 整体框架——预训练教师生成器 G'、可调通道超网学生生成器 G、中间层 L2 特征蒸馏、配对/非配对重建损失与 cGAN 对抗损失及候选子网搜索微调流程" loading="lazy" /><figcaption>Lecture 9 Slide 51：GAN Compression 整体框架——预训练教师生成器 G'、可调通道超网学生生成器 G、中间层 L2 特征蒸馏、配对/非配对重建损失与 cGAN 对抗损失及候选子网搜索微调流程</figcaption></figure>
+<p>如图（Slide 51）所示，GAN Compression 将知识蒸馏与权重共享超网搜索（Once-for-All 思想）结合，包含三大阶段：① 训练包含不同通道配置 $(c_1, c_2, c_3)$ 的<strong>超网学生生成器（Super Student Generator）$G$</strong>；② 从<strong>候选生成器池（Candidate Generator Pool）</strong>中评估并筛选满足算力约束的最优子网；③ 对选中子网进行微调（Fine-tuning）。</p>
+<p>训练阶段的三大损失项与联合目标如下（其中 $G'$ 为预训练教师生成器，$G$ 为学生生成器，$D$ 为判别器）：</p>
+<ul>
+<li><strong>中间特征蒸馏损失（Distillation Loss）</strong>：
+\[\mathcal{L}_{\mathrm{distill}} = \sum_{k=1}^{n} \left\| G_k(x) - f_k\big(G'_k(x)\big) \right\|\]
+其中 $f_k$ 为对齐通道维度的 $1\times 1$ 线性映射。</li>
+<li><strong>重建损失（Reconstruction Loss）</strong>：
+\[\mathcal{L}_{\mathrm{recon}} = \begin{cases} \|G(x) - y\|, & \text{paired cGANs（配对条件 GAN，直接匹配真值 } y \text{）} \\ \|G(x) - G'(x)\|, & \text{unpaired cGANs（非配对条件 GAN，以教师生成图 } G'(x) \text{ 为伪真值）} \end{cases}\]</li>
+<li><strong>条件对抗损失（cGAN Loss）</strong>：
+\[\mathcal{L}_{\mathrm{cGAN}} = \mathbb{E}_{x,y}[\log D(x, y)] + \mathbb{E}_{x}[\log(1 - D(x, G(x)))]\]</li>
+<li><strong>联合训练目标（Training Objective）</strong>：
+\[\mathcal{L}(x) = \mathcal{L}_{\mathrm{cGAN}}(x) + \lambda_{\mathrm{recon}}\mathcal{L}_{\mathrm{recon}}(x) + \lambda_{\mathrm{distill}}\mathcal{L}_{\mathrm{distill}}(x)\]</li>
+</ul>
+<p><strong>Horse2zebra 交互式图像编辑实测表现（Slides 52–54，测试平台：NVIDIA Jetson Nano GPU）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型</th>
+<th style="text-align:center">计算量（MACs）</th>
+<th style="text-align:center">实测帧率（FPS）</th>
+<th style="text-align:center">生成质量（FID，越低越好）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Original CycleGAN</strong></td>
+<td style="text-align:center">56.8 G</td>
+<td style="text-align:center">1.6</td>
+<td style="text-align:center">24.2</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GAN Compression</strong></td>
+<td style="text-align:center"><strong>4.81 G（压缩 11.8×）</strong></td>
+<td style="text-align:center"><strong>3.9（加速 2.5×）</strong></td>
+<td style="text-align:center">26.6</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="44-自然语言处理中的知识蒸馏kd-for-nlpslides-5556">4.4 自然语言处理中的知识蒸馏（KD for NLP，Slides 55–56）</h3>
+<p>代表工作：<em>MobileBERT: a Compact Task-Agnostic BERT for Resource-Limited Devices</em> [Sun et al., ACL 2020]。</p>
+<ul>
+<li><strong>注意力迁移（Attention Transfer）</strong>：除了中间特征模仿（Feature Imitation）外，MobileBERT 显式训练窄瓶颈学生模型模仿教师 BERT 每一层的<strong>自注意力矩阵（Attention Maps）</strong>。</li>
+<li>可视化对比（Slide 56）显示：相比未使用注意力迁移的学生模型（注意力分布杂乱失焦），引入注意力迁移后的学生模型能够高度复现教师模型的自注意力图结构。</li>
+</ul>
+<h3 id="45-大语言模型与视觉语言模型蒸馏kd-for-llm-vlmslides-5758">4.5 大语言模型与视觉语言模型蒸馏（KD for LLM / VLM，Slides 57–58）</h3>
+<p>在现代大模型时代，<strong>“结构化剪枝 + 知识蒸馏（Pruning and Distillation）”</strong>已成为获取紧凑、高性能小尺寸 LLM 的通用工业实践（Slide 57），典型代表包括：</p>
+<ul>
+<li>NVIDIA <strong>Minitron</strong>：<em>Compact Language Models via Pruning and Knowledge Distillation</em> [Muralidharan et al., NeurIPS 2024]；</li>
+<li>Meta <strong>Llama 3.2</strong>：<em>Revolutionizing edge AI and vision with open, customizable models</em> [Meta, 2024]。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/lec09_s58.png" alt="Lecture 9 Slide 58：Minitron 剪枝与多点知识蒸馏工作流——迭代执行重要性估计、排序、结构化裁剪及结合输出 Logits 与中间特征损失的蒸馏重训练" loading="lazy" /><figcaption>Lecture 9 Slide 58：Minitron 剪枝与多点知识蒸馏工作流——迭代执行重要性估计、排序、结构化裁剪及结合输出 Logits 与中间特征损失的蒸馏重训练</figcaption></figure>
+<p>Minitron 的完整迭代流程如下（Slide 58）：</p>
+<ol>
+<li><strong>Trained LLM</strong>：从已充分预训练的大型基础语言模型出发（包含 Embedding 与 $L$ 层 Transformer Block，每层含 LayerNorm、Attention、MLP）；</li>
+<li><strong>Estimate importance</strong>：基于校准数据评估各结构粒度（Embedding 隐藏维度 <code>Emb1..4</code>、Attention 多头 <code>Head1..4</code>、MLP 中间通道 <code>CH1..4</code> 及整层深度 <code>Layer 1..L</code>）的重要性得分；</li>
+<li><strong>Rank</strong>：在各维度内按重要性从高到低排序；</li>
+<li><strong>Trim</strong>：截断裁剪低重要性通道、注意力头、嵌入维度与层，得到紧凑学生架构；</li>
+<li><strong>Distillation（重训练恢复）</strong>：以原始未剪枝模型作为教师、裁剪后模型作为学生，联合匹配<strong>输出 Logits 与多层中间特征</strong>，具体包含五项损失：
+<ul>
+<li><strong>Embedding Output Loss</strong>（词嵌入输出对齐）</li>
+<li><strong>MLP Input Loss</strong>（MLP 输入特征对齐）</li>
+<li><strong>ENC Block Output Loss</strong>（Transformer 块输出对齐）</li>
+<li><strong>LM Head Loss</strong>（语言模型头特征对齐）</li>
+<li><strong>Logit Loss</strong>（最终词表输出 Logits 分布蒸馏）</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="五网络增强network-augmentation-netaugslides-5980">五、网络增强（Network Augmentation, NetAug，Slides 59–80）</h2>
+<h3 id="51-传统正则化为何在微小模型上适得其反slides-6069">5.1 传统正则化为何在微小模型上适得其反？（Slides 60–69）</h3>
+<p>在传统深度学习训练中，为防止模型过拟合，业界广泛采用两类技术：</p>
+<ol>
+<li><strong>数据增强（Data Augmentation，Slides 60–63）</strong>：如 Cutout [DeVries et al., arXiv 2017]、Mixup [Zhang et al., ICLR 2018]、AutoAugment [Cubuk et al., CVPR 2019]；</li>
+<li><strong>随机失活（Dropout 系列，Slides 64–66）</strong>：如标准神经元 Dropout、通道级 SpatialDropout [Tompson et al., CVPR 2015]、以及针对卷积特征图空间相关性设计的连续区块丢弃 DropBlock [Ghiasi et al., NeurIPS 2018]。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/lec09_s66.png" alt="Lecture 9 Slide 66：传统防过拟合正则化方法对比——数据增强、标准 Dropout、SpatialDropout 与 DropBlock 示意图" loading="lazy" /><figcaption>Lecture 9 Slide 66：传统防过拟合正则化方法对比——数据增强、标准 Dropout、SpatialDropout 与 DropBlock 示意图</figcaption></figure>
+<p>然而，对比大模型（ResNet50，4.1G MACs）与微小模型（MobileNetV2-Tiny，23.5M MACs）在 ImageNet 上的表现可以发现截然相反的现象（Slides 67–69）：</p>
+<ul>
+<li><strong>在 ResNet50（4.1G MACs）上</strong>：Baseline Top-1 准确率约 $76.8\%$，引入 Mixup（约 $77.9\%$）、AutoAugment（约 $77.6\%$）、DropBlock（约 $78.3\%$）均带来显著提升；</li>
+<li><strong>在 MobileNetV2-Tiny（23.5M MACs）上</strong>：Baseline Top-1 准确率约 $52.4\%$，引入 Mixup（约 $51.7\%$）、AutoAugment（约 $51.0\%$）、DropBlock（约 $48.6\%$）<strong>全部导致精度大幅下跌</strong>！</li>
+</ul>
+<p><strong>根本原因（Slide 69）</strong>：微小神经网络本就<strong>缺乏模型容量（Lacks Capacity）</strong>、处于严重欠拟合状态。Dropout 会进一步削弱网络有效容量，强数据增强则会让本就容量捉襟见肘的小模型更难以拟合数据分布。</p>
+<h3 id="52-netaug-核心思想与训练过程slides-7075">5.2 NetAug 核心思想与训练过程（Slides 70–75）</h3>
+<p>代表工作：<em>Network Augmentation for Tiny Deep Learning</em> [Cai et al., ICLR 2022]。</p>
+<figure class="book-figure"><img src="../assets/images/lec09_s70.png" alt="Lecture 9 Slide 70：网络增强（NetAug）直觉与 ImageNet Top-1 准确率对比——在 ResNet50 与 MobileNetV2-Tiny 上传统正则化与 NetAug 呈现相反趋势" loading="lazy" /><figcaption>Lecture 9 Slide 70：网络增强（NetAug）直觉与 ImageNet Top-1 准确率对比——在 ResNet50 与 MobileNetV2-Tiny 上传统正则化与 NetAug 呈现相反趋势</figcaption></figure>
+<p>既然传统正则化（如 Dropout）通过“在训练时随机缩小网络”来对抗大模型的过拟合，<strong>网络增强（NetAug）则反其道而行之：在训练阶段动态地“放大/拓宽”微小网络以注入额外的辅助监督（Extra Supervision）</strong>，缓解欠拟合；而在推理部署阶段完全移除增强部分，<strong>不增加任何推理计算量与显存开销</strong>。</p>
+<p><strong>NetAug 训练流程（Slides 71–75）</strong>：</p>
+<ol>
+<li><strong>构建基础与增强超网</strong>：将待训练的微小目标模型权重记为 $W_{\mathrm{base}}$，在其外围扩充额外通道/宽度构建更大的增强模型 $[W_{\mathrm{base}}, W_{\mathrm{aug}}]$（其中目标微小模型作为共享权重的子网嵌入其中）；</li>
+<li><strong>联合目标函数</strong>：
+\[\mathcal{L}_{\mathrm{aug}} = \underbrace{\mathcal{L}(W_{\mathrm{base}})}_{\text{base supervision（基础监督）}} + \alpha \underbrace{\mathcal{L}\big([W_{\mathrm{base}}, W_{\mathrm{aug}}]\big)}_{\text{auxiliary supervision（辅助监督）}}\]</li>
+<li><strong>迭代更新（Step 1, Step 2, Step 3…）</strong>：在每一个训练步中：
+<ul>
+<li>独立运行基础微小模型 $W_{\mathrm{base}}$，反向传播获得基础梯度 $g_{\mathrm{base}}$；</li>
+<li>随机采样一种增强配置构建增强模型 $[W_{\mathrm{base}}, W_{\mathrm{aug}}]$，前向与反向传播获得辅助梯度 $g_{\mathrm{aug}}$；</li>
+<li>合并两部分梯度更新共享权重 $W_{\mathrm{base}}$（同时更新对应的 $W_{\mathrm{aug}}$）。随着迭代推进，微小模型不断在多样化的更大网络上下文中充当核心子网，从而学到更强泛化与表征能力。</li>
+</ul>
+</li>
+</ol>
+<h3 id="53-学习曲线与全面实验结果slides-7680">5.3 学习曲线与全面实验结果（Slides 76–80）</h3>
+<h4>（1）大模型 vs 微小模型的学习曲线对比（Slides 76–77）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型</th>
+<th style="text-align:center">训练集 Top-1 变化（NetAug vs Baseline）</th>
+<th style="text-align:center">验证集 Top-1 变化（NetAug vs Baseline）</th>
+<th style="text-align:left">现象解读</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>MobileNetV2-Tiny（微小模型）</strong></td>
+<td style="text-align:center"><strong>$+1.3\%$</strong></td>
+<td style="text-align:center"><strong>$+1.6\%$</strong></td>
+<td style="text-align:left">训练与验证精度双双提升，有效缓解欠拟合</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ResNet50（大型模型）</strong></td>
+<td style="text-align:center">$+1.6\%$</td>
+<td style="text-align:center"><strong>$-0.3\%$</strong></td>
+<td style="text-align:left">大模型容量已足够，NetAug 提升了训练拟合度却加剧了过拟合</td>
+</tr>
+</tbody>
+</table></div>
+<h4>（2）与知识蒸馏的正交性（Slide 78）</h4>
+<p>在 ImageNet 上对 4 种典型的端侧微小模型（MobileNetV2-Tiny、MobileNetV2 <code>w0.35, r160</code>、MobileNetV3 <code>w0.35, r160</code>、ProxylessNAS <code>w0.35, r160</code>）进行对比测试（准确率分布于 50%–65% 区间）：</p>
+<ul>
+<li>单独使用 <strong>KD</strong> 或单独使用 <strong>NetAug</strong> 均能稳定超越 Baseline；</li>
+<li>将两者结合（<strong>NetAug + KD</strong>）在全部四种模型上均取得最高精度，证明 <strong>NetAug 与知识蒸馏是正交（Orthogonal）且互补的</strong>。</li>
+</ul>
+<h4>（3）下游迁移学习性能（Slide 79）</h4>
+<p>在 ImageNet 上取得相近精度提升的前提下，比较 <strong>KD</strong>、<strong>4× Training Epochs</strong> 与 <strong>NetAug</strong> 迁移至 5 个下游视觉数据集时相对 Baseline 的准确率变化（%）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">下游数据集</th>
+<th style="text-align:left">NetAug 优势结论（Slide 79 实测柱状图数据点）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>ImageNet（上游预训练）</strong></td>
+<td style="text-align:left">KD、4× Training Epochs、NetAug 均提供正向增益，三者上游精度接近</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Food101 / Flowers102 / Cars / Pets / Pascal VOC</strong></td>
+<td style="text-align:left">NetAug 在全部下游任务上保持显著正向迁移（最高达 $+2.9\%$，各数据集增益涵盖 $+2.0\%, +1.6\%, +1.5\%, +1.0\%, +0.4\%$ 等）；而 KD 与 4× 训练周期在多个下游任务上表现逊色甚至出现负迁移（最低跌至 $-2.2\%$ 与 $-1.1\%$）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>核心结论</strong>：尽管 NetAug、KD 与 4× 训练周期在 ImageNet 上的精度相近，但 <strong>NetAug 带来了显著更优的迁移学习性能</strong>。</p>
+<h4>（4）迁移至目标检测（Slide 80）</h4>
+<p>将 NetAug 预训练的 MobileNetV2 <code>w0.35</code> 骨干网络接入 YOLOv3 检测器：</p>
+<ul>
+<li><strong>Pascal VOC（AP50 区间 54%–64%，MACs 90M–270M）</strong>：在同等 AP50 精度下，NetAug 相比 Baseline 减少 <strong>41% MACs</strong>；</li>
+<li><strong>COCO（AP50 区间 22%–26%，MACs 150M–400M）</strong>：在同等 AP50 精度下，NetAug 相比 Baseline 减少 <strong>38% MACs</strong>。</li>
+</ul>
+<hr>
+<h2 id="六本讲小结与参考文献slides-8184">六、本讲小结与参考文献（Slides 81–84）</h2>
+<h3 id="61-本讲小结slide-81">6.1 本讲小结（Slide 81）</h3>
+<p>本讲系统介绍了五大核心主题：</p>
+<ol>
+<li>什么是知识蒸馏（KD）及其温度平滑软目标原理；</li>
+<li>蒸馏中可匹配的六类知识（Logits、权重、特征、注意力梯度、稀疏边界、层间/样本间关系）；</li>
+<li>自蒸馏（Born-Again NNs）、在线蒸馏（DML）及其结合（Be Your Own Teacher）；</li>
+<li>面向目标检测、语义分割、GAN、NLP 与 LLM/VLM（Minitron / Llama 3.2）的任务定制蒸馏；</li>
+<li>专为缓解微小模型欠拟合而设计的网络增强（NetAug）。</li>
+</ol>
+<blockquote>
+<p><strong>下讲预告</strong>：第 10 讲将介绍 <strong>MCUNet</strong>——面向 256 KB 级微控制器（Microcontroller）的算法-系统协同设计 TinyML 框架。</p>
+</blockquote>
+<h3 id="62-参考文献slides-8284">6.2 参考文献（Slides 82–84）</h3>
+<ol>
+<li><em>Network Augmentation for Tiny Deep Learning</em> [Cai et al., ICLR 2022]</li>
+<li><em>Distilling the Knowledge in a Neural Network</em> [Hinton et al., NeurIPS Workshops 2014]</li>
+<li><em>Knowledge Distillation: A Survey</em> [Gou et al., IJCV 2020]</li>
+<li><em>Do Deep Nets Really Need to be Deep?</em> [Ba and Caruana, NeurIPS 2014]</li>
+<li><em>FitNets: Hints for Thin Deep Nets</em> [Romero et al., ICLR 2015]</li>
+<li><em>Like What You Like: Knowledge Distill via Neuron Selectivity Transfer</em> [Huang and Wang, arXiv 2017]</li>
+<li><em>Paying More Attention to Attention: Improving the Performance of Convolutional Neural Networks via Attention Transfer</em> [Zagoruyko and Komodakis, ICLR 2017]</li>
+<li><em>Paraphrasing Complex Network: Network Compression via Factor Transfer</em> [Kim et al., NeurIPS 2018]</li>
+<li><em>Knowledge Transfer via Distillation of Activation Boundaries Formed by Hidden Neurons</em> [Heo et al., AAAI 2019]</li>
+<li><em>A Gift from Knowledge Distillation: Fast Optimization, Network Minimization and Transfer Learning</em> [Yim et al., CVPR 2017]</li>
+<li><em>Relational Knowledge Distillation</em> [Park et al., CVPR 2019]</li>
+<li><em>Distillation as a Defense to Adversarial Perturbations against Deep Neural Networks</em> [Papernot et al., SP 2016]</li>
+<li><em>Born-Again Neural Networks</em> [Furlanello et al., ICML 2018]</li>
+<li><em>Deep Mutual Learning</em> [Zhang et al., CVPR 2018]</li>
+<li><em>Knowledge Distillation by On-the-Fly Native Ensemble</em> [Lan et al., NeurIPS 2018]</li>
+<li><em>Be Your Own Teacher: Improve the Performance of Convolutional Neural Networks via Self Distillation</em> [Zhang et al., ICCV 2019]</li>
+<li><em>Learning Efficient Object Detection Models with Knowledge Distillation</em> [Chen et al., NeurIPS 2017]</li>
+<li><em>Localization Distillation for Dense Object Detection</em> [Zheng et al., CVPR 2022]</li>
+<li><em>Improving Object Detection by Label Assignment Distillation</em> [Nguyen et al., WACV 2022]</li>
+<li><em>Structured Knowledge Distillation for Semantic Segmentation</em> [Liu et al., CVPR 2019]</li>
+<li><em>MobileBERT: a Compact Task-Agnostic BERT for Resource-Limited Devices</em> [Sun et al., ACL 2020]</li>
+<li><em>Improved Regularization of Convolutional Neural Networks with Cutout</em> [DeVries et al., arXiv 2017]</li>
+<li><em>mixup: Beyond Empirical Risk Minimization</em> [Zhang et al., ICLR 2018]</li>
+<li><em>AutoAugment: Learning Augmentation Policies from Data</em> [Cubuk et al., CVPR 2019]</li>
+<li><em>Efficient Object Localization Using Convolutional Networks</em> [Tompson et al., CVPR 2015]</li>
+<li><em>DropBlock: A regularization method for convolutional networks</em> [Ghiasi et al., NeurIPS 2018]</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec08/"><span class="pager-dir">← 上一节 (Lec 08)</span><span class="pager-title">L08 神经架构搜索（下）</span></a>
+        <a class="pager-card next" href="../lec10/"><span class="pager-dir">下一节 (Lec 10) →</span><span class="pager-title">L10 MCUNet 与微控制器 AI</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一什么是知识蒸馏slides-310">一、什么是知识蒸馏（Slides 3–10）</a></li><li class="toc-h3"><a href="#11-挑战极度受限的端侧硬件资源与微小模型欠拟合slides-35">1.1 挑战：极度受限的端侧硬件资源与微小模型欠拟合（Slides 3–5）</a></li><li class="toc-h3"><a href="#12-知识蒸馏的核心架构与直觉slides-68">1.2 知识蒸馏的核心架构与直觉（Slides 6–8）</a></li><li class="toc-h3"><a href="#13-温度temperature与形式化定义slides-910">1.3 温度（Temperature）与形式化定义（Slides 9–10）</a></li><li class="toc-h2"><a href="#二匹配什么知识what-to-matchslides-1128">二、匹配什么知识？（What to Match，Slides 11–28）</a></li><li class="toc-h3"><a href="#21-匹配输出-logitsslide-13">2.1 匹配输出 Logits（Slide 13）</a></li><li class="toc-h3"><a href="#22-匹配中间层权重slides-1516">2.2 匹配中间层权重（Slides 15–16）</a></li><li class="toc-h3"><a href="#23-匹配中间层特征slide-18">2.3 匹配中间层特征（Slide 18）</a></li><li class="toc-h3"><a href="#24-匹配中间层梯度-注意力图slides-2022">2.4 匹配中间层梯度 / 注意力图（Slides 20–22）</a></li><li class="toc-h3"><a href="#25-匹配稀疏模式slide-24">2.5 匹配稀疏模式（Slide 24）</a></li><li class="toc-h3"><a href="#26-匹配关系信息slides-2628">2.6 匹配关系信息（Slides 26–28）</a></li><li class="toc-h2"><a href="#三自蒸馏与在线蒸馏self-and-online-distillationslides-2939">三、自蒸馏与在线蒸馏（Self and Online Distillation，Slides 29–39）</a></li><li class="toc-h3"><a href="#31-自蒸馏born-again-neural-networksslides-3233">3.1 自蒸馏：Born-Again Neural Networks（Slides 32–33）</a></li><li class="toc-h3"><a href="#32-在线蒸馏深度互学习deep-mutual-learning-dmlslides-3536">3.2 在线蒸馏：深度互学习（Deep Mutual Learning, DML，Slides 35–36）</a></li><li class="toc-h3"><a href="#33-结合在线与自蒸馏be-your-own-teacherslides-3839">3.3 结合在线与自蒸馏：Be Your Own Teacher（Slides 38–39）</a></li><li class="toc-h2"><a href="#四面向不同任务的知识蒸馏slides-4058">四、面向不同任务的知识蒸馏（Slides 40–58）</a></li><li class="toc-h3"><a href="#41-目标检测中的知识蒸馏kd-for-object-detectionslides-4148">4.1 目标检测中的知识蒸馏（KD for Object Detection，Slides 41–48）</a></li><li class="toc-h3"><a href="#42-语义分割中的知识蒸馏kd-for-semantic-segmentationslides-4950">4.2 语义分割中的知识蒸馏（KD for Semantic Segmentation，Slides 49–50）</a></li><li class="toc-h3"><a href="#43-生成对抗网络蒸馏kd-for-ganslides-5154">4.3 生成对抗网络蒸馏（KD for GAN，Slides 51–54）</a></li><li class="toc-h3"><a href="#44-自然语言处理中的知识蒸馏kd-for-nlpslides-5556">4.4 自然语言处理中的知识蒸馏（KD for NLP，Slides 55–56）</a></li><li class="toc-h3"><a href="#45-大语言模型与视觉语言模型蒸馏kd-for-llm-vlmslides-5758">4.5 大语言模型与视觉语言模型蒸馏（KD for LLM / VLM，Slides 57–58）</a></li><li class="toc-h2"><a href="#五网络增强network-augmentation-netaugslides-5980">五、网络增强（Network Augmentation, NetAug，Slides 59–80）</a></li><li class="toc-h3"><a href="#51-传统正则化为何在微小模型上适得其反slides-6069">5.1 传统正则化为何在微小模型上适得其反？（Slides 60–69）</a></li><li class="toc-h3"><a href="#52-netaug-核心思想与训练过程slides-7075">5.2 NetAug 核心思想与训练过程（Slides 70–75）</a></li><li class="toc-h3"><a href="#53-学习曲线与全面实验结果slides-7680">5.3 学习曲线与全面实验结果（Slides 76–80）</a></li><li class="toc-h2"><a href="#六本讲小结与参考文献slides-8184">六、本讲小结与参考文献（Slides 81–84）</a></li><li class="toc-h3"><a href="#61-本讲小结slide-81">6.1 本讲小结（Slide 81）</a></li><li class="toc-h3"><a href="#62-参考文献slides-8284">6.2 参考文献（Slides 82–84）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

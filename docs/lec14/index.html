@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 14：LLM 后训练高效系统——PEFT / LoRA、QLoRA 与对齐优化 · 讲义精译版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="参数高效微调显存账本、低比特后训练与高效推理强化学习（RL/GRPO）系统" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec14/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link active" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 14 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 14：LLM 后训练高效系统——PEFT / LoRA、QLoRA 与对齐优化</h1>
+        <p class="chapter-subtitle">参数高效微调显存账本、低比特后训练与高效推理强化学习（RL/GRPO）系统</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec14/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲围绕大语言模型（LLM）预训练之后的<strong>后训练（Post-Training）</strong>与能力拓展全链路展开，系统梳理 MIT 6.5940（Fall 2026）第 14 讲的全部 88 页原版讲义内容。课程从 <strong>LLM 微调与对齐</strong>（监督微调 SFT、基于人类反馈的强化学习 RLHF、直接偏好优化 DPO、面向推理大模型的 GRPO 与高效强化学习系统 TLT、以及 BitFit / TinyTL / Adapter / LoRA / QLoRA / BitDelta 等参数高效微调方法）出发，进一步延伸至<strong>多模态大语言模型</strong>（以视觉 Token 为输入的 VILA、高分辨率视觉编码方案 InternVL 与 CogAgent、以及统一理解与生成的 VILA-U），最后涵盖<strong>提示工程与检索增强生成</strong>（零样本/少样本上下文学习 ICL、思维链 CoT、扩散模型提示词迭代以及 RAG 系统流水线），并给出本课程期末项目选题指南。</p>
+<hr>
+<h2 id="一课程导览什么是-llm-后训练slides-14">一、课程导览：什么是 LLM 后训练？（Slides 1–4）</h2>
+<p>完成大规模无监督自回归预训练（Pre-training）得到的基座模型（Base Model）虽然具备强大的语言建模与世界知识表征能力，但尚不能稳定遵循人类指令、输出符合安全与偏好标准的回复，也未具备复杂多步推理或多模态交互能力。以 Meta Llama-3.1 后训练流水线为代表，现代大模型的后训练通常由多轮监督微调、偏好对齐、推理强化学习与能力拓展共同构成。</p>
+<p>本讲整体路线图分为三大板块：</p>
+<ol>
+<li><strong>LLM 微调（LLM Fine-Tuning）</strong>
+<ul>
+<li><strong>监督微调（Supervised Fine-Tuning, SFT）</strong></li>
+<li><strong>强化学习（Reinforcement Learning, RL）</strong>：基于人类反馈的强化学习（RLHF）、直接偏好优化（DPO），以及面向推理大模型的高效强化学习（TLT）</li>
+<li><strong>参数高效微调（Parameter-Efficient Fine-Tuning, PEFT）</strong>：BitFit、TinyTL、Adapter（及谱系中的 Prompt-Tuning、Prefix-Tuning）、LoRA、QLoRA、BitDelta</li>
+</ul>
+</li>
+<li><strong>多模态大语言模型（Multi-modal LLMs）</strong>
+<ul>
+<li><strong>视觉 Token 作为输入</strong>：VILA（以及跨注意力路线 Flamingo、早融合路线 PaLM-E 与高分辨率视觉编码器）</li>
+<li><strong>支持视觉内容输出</strong>：统一理解与生成模型 VILA-U</li>
+</ul>
+</li>
+<li><strong>提示工程（Prompt Engineering）</strong>
+<ul>
+<li><strong>上下文学习（In-Context Learning, ICL）</strong>：Zero-Shot 与 Few-Shot Prompting</li>
+<li><strong>思维链（Chain-of-Thought, CoT）</strong>与扩散模型提示词设计</li>
+<li><strong>检索增强生成（Retrieval Augmented Generation, RAG）</strong></li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="二监督微调sft与偏好对齐rlhf-dposlides-511">二、监督微调（SFT）与偏好对齐（RLHF / DPO）（Slides 5–11）</h2>
+<h3 id="21-监督微调sft仅在期望回复上做语言建模slide-5">2.1 监督微调（SFT）：仅在期望回复上做语言建模（Slide 5）</h3>
+<p>监督微调的核心思想是在高质量“指令—期望回复”示范数据上继续优化语言模型。其训练目标与预训练保持一致，仍为<strong>下一个词预测（Next Word Prediction）</strong>的对数似然最大化（仅对期望回复部分计算损失）：</p>
+<p>\[L(U) = \sum_{i} \log P(u_i \mid u_0, \dots, u_{i-1}; \Theta)\]</p>
+<p>其中 $U = (u_0, u_1, \dots, u_n)$ 为 token 序列，$\Theta$ 为模型参数。讲义结合实际客服场景与 Llama-2 SFT 数据集对比了微调前后的差异：</p>
+<ul>
+<li><strong>未经 SFT（w/o SFT）</strong>：基座模型的回答往往生硬、简短，甚至只是续写文本而非直接响应用户意图。</li>
+<li><strong>经过 SFT（w/ SFT）</strong>：模型能够以更自然、礼貌、结构化的助手口吻提供帮助。</li>
+<li><strong>数据构建核心维度</strong>：以 Llama-2 的 SFT 数据为例，重点围绕<strong>有用性（Helpfulness）</strong>与<strong>安全性（Safety）</strong>两大目标构造高质量示范回复。</li>
+</ul>
+<h3 id="22-基于人类反馈的强化学习rlhfslides-69">2.2 基于人类反馈的强化学习（RLHF）（Slides 6–9）</h3>
+<blockquote>
+<p>代表论文：<em>Training language models to follow instructions with human feedback</em> [Ouyang et al., 2022]</p>
+</blockquote>
+<ul>
+<li><strong>为什么需要 RLHF？</strong> 传统自然语言生成任务依赖 BLEU、ROUGE 等静态词面匹配指标，无法刻画创造力（Creativity）、真实性（Truthfulness）或有用性（Usefulness）等高度主观、由人类定义的质量维度。RLHF 通过直接拟合人类偏好反馈，使模型行为与人类价值观对齐。</li>
+<li><strong>关键成功案例</strong>：RLHF 是推动 ChatGPT 等对话系统实现质变的核心技术之一。</li>
+</ul>
+<p>标准的 RLHF 流程包含两个核心阶段：</p>
+<h4>阶段一：训练奖励模型（Reward Model, RM）（Slide 8）</h4>
+<p>给定同一输入提示 $x$ 及其对应的两条候选回复——人类偏好的胜出回复 $y_{\text{win}}$ 与落败回复 $y_{\text{lose}}$，奖励模型 $r_\theta(x, y)$ 通过最大化偏好排序对数似然（Bradley-Terry 目标）进行训练：</p>
+<p>\[\max_{r_\theta} \left\{ \mathbb{E}_{(x, y_{\text{win}}, y_{\text{lose}}) \sim \mathcal{D}} \left[ \log \sigma \big( r_\theta(x, y_{\text{win}}) - r_\theta(x, y_{\text{lose}}) \big) \right] \right\}\]</p>
+<p>其中 $\sigma(\cdot)$ 为 Sigmoid 函数，促使奖励模型为人类偏好的回答打出显著更高的标量分数。</p>
+<h4>阶段二：基于强化学习的策略微调（Slide 9）</h4>
+<p>在得到训练好的奖励模型后，使用强化学习算法（如 PPO）优化策略语言模型 $\pi_\theta$，目标函数同时包含<strong>奖励最大化项</strong>与 <strong>KL 散度正则项</strong>：</p>
+<p>\[\max_{\pi_\theta} \left\{ \mathbb{E}_{x \sim \mathcal{D},\, y \sim \pi_\theta(y|x)} \big[ r_\theta(x, y) \big] - \beta \, \mathbb{D}_{\text{KL}} \big[ \pi_\theta(y|x) \,\|\, \pi_{\text{ref}}(y|x) \big] \right\}\]</p>
+<ul>
+<li><strong>第一项（偏好优化）</strong>：鼓励策略 $\pi_\theta$ 生成能够获得更高奖励评分 $r_\theta(x, y)$ 的回复。</li>
+<li><strong>第二项（KL 散度约束）</strong>：要求微调后策略 $\pi_\theta(y|x)$ 的生成概率分布不能偏离冻结的参考模型（Reference Model）$\pi_{\text{ref}}(y|x)$ 过远，防止策略钻奖励模型的空子（即避免过拟合奖励模型 / Reward Hacking，同时维持语言流畅度）。</li>
+<li><strong>系统开销</strong>：该阶段同时涉及多个大模型协同运行——<strong>奖励模型</strong>、<strong>参考模型</strong>与<strong>待微调的策略模型</strong>（采用 PPO 时往往还需额外的价值函数/Critic 模型），显存与工程复杂度极高。</li>
+</ul>
+<h3 id="23-直接偏好优化dposlides-1011">2.3 直接偏好优化（DPO）（Slides 10–11）</h3>
+<blockquote>
+<p>代表论文：<em>Direct Preference Optimization: Your Language Model is Secretly a Reward Model</em> [Rafailov et al., 2024]</p>
+</blockquote>
+<p>为了降低 RLHF 多阶段、多模型带来的高昂训练与调参代价，<strong>直接偏好优化（DPO）</strong>提出了一项关键洞察：<strong>语言模型本身就隐式地定义了一个奖励模型</strong>。因此，DPO 无需单独训练奖励模型，也无需执行复杂的在线强化学习采样，而是将偏好对齐直接转化为单阶段的监督式优化目标：</p>
+<p>\[\max_{\pi_\theta} \left\{ \mathbb{E}_{(x, y_{\text{win}}, y_{\text{lose}}) \sim \mathcal{D}} \left[ \log \sigma \left( \beta \log \frac{\pi_\theta(y_{\text{win}} \mid x)}{\pi_{\text{ref}}(y_{\text{win}} \mid x)} - \beta \log \frac{\pi_\theta(y_{\text{lose}} \mid x)}{\pi_{\text{ref}}(y_{\text{lose}} \mid x)} \right) \right] \right\}\]</p>
+<p>等价写为最小化负对数似然损失：</p>
+<p>\[\mathcal{L}_{\text{DPO}}(\pi_\theta; \pi_{\text{ref}}) = -\mathbb{E}_{(x, y_w, y_l) \sim \mathcal{D}} \left[ \log \sigma \left( \beta \log \frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta \log \frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)} \right) \right]\]</p>
+<p>在工程实现上，$\pi_{\text{ref}}(y_w \mid x)$ 与 $\pi_{\text{ref}}(y_l \mid x)$ 对应的参考对数概率<strong>可以离线预计算</strong>，实际参数更新仅涉及当前待微调的模型 $\pi_\theta$，从而彻底消除了显式奖励模型及三模型在线耦合的开销。</p>
+<h4>DPO 前向概率计算示例（Slide 11）</h4>
+<p>讲义引用 Umar Jamil 的 DPO 笔记，以具体样本演示如何从 Transformer 前向传播提取条件序列对数概率 $\log \pi_\theta(y \mid x)$：</p>
+<ul>
+<li>提示词 $x$：<code>&quot;Where is Shanghai?&quot;</code></li>
+<li>胜出回复 $y_{\text{win}}$：<code>&quot;Shanghai is a city in China&quot;</code>（图解中演示核心序列 <code>&quot;Shanghai is in China&quot;</code>）</li>
+<li>落败回复 $y_{\text{lose}}$：<code>&quot;Shanghai does not exist&quot;</code></li>
+</ul>
+<p>具体前向张量计算流水线如下：</p>
+<ol>
+<li><strong>序列拼接与因果编码</strong>：将提示词与回复拼接为 token 序列 <code>[&quot;Where&quot;, &quot;is&quot;, &quot;Shanghai&quot;, &quot;?&quot;, &quot;Shanghai&quot;, &quot;is&quot;, &quot;in&quot;, &quot;China&quot;]</code> 输入 Transformer 层（$\pi_\theta$），输出各位置隐藏状态 <code>HS 01</code> 至 <code>HS 08</code>。由于自注意力中施加了<strong>因果掩码（Causal Mask）</strong>，每个位置的隐藏状态仅编码其之前 token 的历史信息。</li>
+<li><strong>词表线性投影</strong>：对所有隐藏状态施加 LM Head 线性投影，生成对应词表维度的未归一化对数几率 <code>LOGITS 01</code> 至 <code>LOGITS 08</code>。</li>
+<li><strong>计算对数概率分布</strong>：对每个位置的 logits 施加 <code>log_softmax</code> 运算（$\operatorname{log\_softmax}(z) = \log(\operatorname{softmax}(z))$），得到全词表维度的对数概率矩阵 <code>LOGPROB (MULTI) 01</code> 至 <code>LOGPROB (MULTI) 08</code>。</li>
+<li><strong>索引目标 Next-Token 对数概率</strong>：针对回复部分的每个位置 $t=0, 1, 2, 3$，分别抽取真实下一个 token（<code>&quot;Shanghai&quot;</code>, <code>&quot;is&quot;</code>, <code>&quot;in&quot;</code>, <code>&quot;China&quot;</code>）对应的对数概率 <code>LOGPROB(t=0..3)</code>，求和即可得到 $\log \pi_\theta(y_{\text{win}} \mid x)$；对 $y_{\text{lose}}$ 执行同样操作后代入 $\mathcal{L}_{\text{DPO}}$ 即可反向传播更新 $\pi_\theta$。</li>
+</ol>
+<hr>
+<h2 id="三推理大模型与高效强化学习系统grpo-amp-tltslides-1222">三、推理大模型与高效强化学习系统（GRPO &amp; TLT）（Slides 12–22）</h2>
+<h3 id="31-推理大语言模型的兴起与核心机制slides-1213">3.1 推理大语言模型的兴起与核心机制（Slides 12–13）</h3>
+<blockquote>
+<p>代表论文：<em>DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning</em> [DeepSeek-AI, arXiv:2501.12948]</p>
+</blockquote>
+<p>在 DeepSeek-R1-Zero 的训练曲线中，随着强化学习步数推进，模型的<strong>平均回复长度（Response Length）与 AIME 数学竞赛准确率同步持续上升</strong>。这表明策略模型在纯强化学习激励下自发学会了在推理测试阶段投入更多 token 执行中间计算——即<strong>测试时扩展（Test-Time Scaling）</strong>。</p>
+<p>推理能力之所以奏效，核心依赖于两大涌现行为（Slide 13）：</p>
+<ol>
+<li><strong>长思维链（Long Chain-of-Thought, CoT）</strong>：在给出最终结论之前，先生成详尽的中间推导与验证步骤。</li>
+<li><strong>自我反思（Self-Reflection）</strong>：在推理中途主动检视前序步骤，发现谬误并进行自我修正。</li>
+</ol>
+<p>讲义以经典的字母计数题 <code>&quot;How many r's are there in 'raspberry'?&quot;</code> 对比了推理前后的效果：</p>
+<ul>
+<li><strong>无推理（w/o Reasoning）</strong>：模型直接输出 <code>&quot;There are 2 'r's in 'raspberry'.&quot;</code>（错误）。</li>
+<li><strong>有推理（w/ Reasoning）</strong>：模型先展开推理轨迹（逐一核对第 1 个字母 <code>'r'</code>、第 2 个字母 <code>'a'</code>……第 8 个字母 <code>'y'</code>），最初误判为 2 个 <code>'r'</code>；紧接着触发自我反思（<code>&quot;Wait, let's check the question again carefully. The word is 'r-a-s-p-b-e-r-r-y'.&quot;</code>），重新逐字符核对并总结得出正确答案 <code>&quot;There are 3 r's in 'raspberry'.&quot;</code>。</li>
+</ul>
+<h3 id="32-推理大模型的强化学习工作流以-grpo-为例slides-1420">3.2 推理大模型的强化学习工作流：以 GRPO 为例（Slides 14–20）</h3>
+<blockquote>
+<p>代表论文：<em>DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models</em> [Shao et al., arXiv 2024]</p>
+</blockquote>
+<p>培养上述深度推理能力通常采用<strong>组相对策略优化（Group Relative Policy Optimization, GRPO）</strong>等强化学习算法。整个 Reasoning RL 循环按<strong>三个核心阶段</strong>组织，并细分为五个执行步骤：</p>
+<ul>
+<li><strong>阶段一：Rollout（采样生成）</strong>——对每道输入题目（Prompt），由当前策略模型并行采样生成一组 $n$ 条候选回复 $O_1, O_2, \dots, O_n$。</li>
+<li><strong>阶段二：Inference（推理打分与 KL 计算）</strong>——调用奖励函数为各候选回复评定奖励并归一化得到优势值，同时通过冻结的参考模型计算 KL 散度。</li>
+<li><strong>阶段三：Training（策略参数更新）</strong>——基于损失函数执行反向传播，更新当前策略模型参数。</li>
+</ul>
+<p>讲义通过经典的 <strong>24 点算术题</strong>（给定数字 <code>[5, 5, 5, 1]</code>，通过四则运算精确凑出 <code>24</code>）逐步拆解 GRPO 的五个操作步骤（Slides 15–19）：</p>
+<ol>
+<li><strong>Step 1：Rollout（多路径采样）</strong>
+<ul>
+<li>候选轨迹 1：<code>&quot;I will add them up. 5 + 5 + 5 + 1 = 16 ... Not enough.&quot;</code></li>
+<li>候选轨迹 2：<code>&quot;I need to get 24. 5 × 5 - 1 = 24 ... Wait, I missed a 5!&quot;</code></li>
+<li>候选轨迹 3：<code>&quot;Let's think... 5 × (5 - 1/5) = 5 × 4.8 = 24. It works!&quot;</code></li>
+</ul>
+</li>
+<li><strong>Step 2：Rule-Based Reward（基于规则的奖励评定）</strong>
+<ul>
+<li>无需训练容易被攻破的神经网络奖励模型，直接依据数学/代码正确性规则打分，三条轨迹的奖励分别为 $r_1 = 0, r_2 = 0, r_3 = 1$。</li>
+</ul>
+</li>
+<li><strong>Step 3：Reward Normalization（组内奖励归一化计算优势值）</strong>
+<ul>
+<li>利用同组样本的均值与标准差直接计算每条轨迹的相对优势（Advantage），省去了 PPO 中庞大的独立 Critic 价值网络：
+\[A_i = \frac{r_i - \operatorname{mean}(R)}{\operatorname{std}(R)}\]</li>
+<li>本例中 $R = [0, 0, 1]$，$\operatorname{mean}(R) \approx 0.33$，$\operatorname{std}(R) \approx 0.47$，计算得出三条轨迹的优势值分别为：
+<ul>
+<li>$A_1 = \frac{0 - 0.33}{0.47} \approx -0.7$</li>
+<li>$A_2 = \frac{0 - 0.33}{0.47} \approx -0.7$</li>
+<li>$A_3 = \frac{1 - 0.33}{0.47} \approx +1.4$</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>Step 4：Apply KL Divergence Penalty（施加 KL 散度惩罚）</strong>
+<ul>
+<li>引入从初始模型复制并<strong>参数冻结</strong>的参考模型（Ref Model），计算策略模型与参考模型之间的 KL 散度作为正则项，稳定训练并防止策略漂移过远。</li>
+</ul>
+</li>
+<li><strong>Step 5：Policy Optimization（策略优化更新）</strong>
+<ul>
+<li>汇总优势值与 KL 惩罚项计算最终损失函数，反向传播更新策略模型参数：<strong>强化高优势值的正确推理路径（$+1.4$），抑制负优势值的错误推理路径（$-0.7$）</strong>。</li>
+</ul>
+</li>
+</ol>
+<h3 id="33-tlt面向推理-rl-的自适应投机解码加速系统slides-2122">3.3 TLT：面向推理 RL 的自适应投机解码加速系统（Slides 21–22）</h3>
+<blockquote>
+<p>代表论文：<em>Taming the Long-Tail: Efficient Reasoning RL Training with Adaptive Drafter</em> [Hu &amp; Yang et al., ASPLOS 2026]</p>
+</blockquote>
+<p>尽管 GRPO 在算法层面大幅简化了 Critic 开销，但在系统执行层面，Reasoning RL 面临严峻的性能瓶颈：</p>
+<ul>
+<li><strong>Rollout 占据主导耗时</strong>：单步 RL 训练中，<strong>Rollout 阶段可消耗高达 85% 的端到端执行时间</strong>。</li>
+<li><strong>长尾分布导致的同步空闲气泡</strong>：由于不同候选推理轨迹的生成长度呈显著<strong>长尾分布（Long-tail Distribution）</strong>，在传统同步架构（Vanilla）中，绝大多数 Worker（如 W2–W5）早早完成短序列 Rollout，却被迫长时间空转（Idle），等待处理超长思维链的单个 Worker（如 W1）结束后，全体才能进入 Inference &amp; Train 阶段。</li>
+<li><strong>现有推理加速技术的局限</strong>：Rollout 阶段必须保证<strong>无损加速（Lossless Acceleration）</strong>，以维持严格的同策略/目标概率分布与 RL 训练收敛轨迹；而量化（Quantization）或稀疏化（Sparsity）等常规推理优化通常是<strong>有损的</strong>，会改变输出 token 概率分布，进而破坏 RL 训练稳定性。</li>
+<li><strong>TLT 的核心设计</strong>：提出<strong>自适应投机解码（Adaptive Speculative Decoding）</strong>框架与<strong>自适应草稿模型（Adaptive Drafter）</strong>。一方面利用投机解码（Speculative Generation）在数学上严格无损地加速长尾序列生成；另一方面利用原本处于空闲状态的计算资源/流水窗口在线持续微调草稿模型（Train Drafter），使草稿模型紧跟不断演化的 RL 策略分布，始终保持高接受率。</li>
+<li><strong>实测加速收益（Slide 22）</strong>：相比当前最先进的开源 RL 训练系统 <strong>VeRL</strong>，TLT 实现了 <strong>1.7×–2.1×</strong> 的端到端训练加速。</li>
+</ul>
+<hr>
+<h2 id="四参数高效微调peft从-bitfit-到-bitdeltaslides-2346">四、参数高效微调（PEFT）：从 BitFit 到 BitDelta（Slides 23–46）</h2>
+<p>全量微调（Full Fine-Tuning）不仅训练显存开销巨大，且在多任务部署时需要为每个下游任务保存一套完整的模型副本。参数高效微调（PEFT）旨在仅更新极少量参数（或压缩权重增量）的情况下逼近全量微调效果。</p>
+<h3 id="41-bitfit仅微调偏置项slides-2426">4.1 BitFit：仅微调偏置项（Slides 24–26）</h3>
+<blockquote>
+<p>代表论文：<em>BitFit: Simple Parameter-efficient Fine-tuning for Transformer-based Masked Language-models</em> [Zaken et al., ACL 2021]</p>
+</blockquote>
+<ul>
+<li><strong>核心机制</strong>：一种稀疏微调方法，冻结 Transformer 内部所有的权重矩阵（包括 Embedding、QKV Projection、Multi-head Attention、Out Projection、FFN Linear 1/2），<strong>仅更新模型中的偏置项（Bias，或偏置的一个子集）</strong>。</li>
+<li><strong>参数量压缩</strong>：以 BERT-base 为例，总参数量为 110M，而偏置项仅有 0.1M，可训练参数量减少 <strong>&gt;1000×</strong>。</li>
+<li><strong>性能边界</strong>：
+<ul>
+<li>在<strong>中小规模数据集</strong>上，BitFit 的精度可以媲美甚至超越全量微调；</li>
+<li>但在<strong>大规模数据集</strong>上，由于可调自由度过少，其表现会明显弱于全量微调。</li>
+</ul>
+</li>
+</ul>
+<h3 id="42-tinytl轻量残差学习与激活显存压缩slide-27">4.2 TinyTL：轻量残差学习与激活显存压缩（Slide 27）</h3>
+<blockquote>
+<p>代表论文：<em>TinyTL: Reduce Activations, Not Trainable Parameters for Efficient On-Device Learning</em> [Cai et al., NeurIPS 2020]</p>
+</blockquote>
+<p>面向边缘端设备（On-Device Learning）的微调任务，真正的内存墙往往并非可训练参数量，而是反向传播所需的<strong>中间激活特征图（Feature Map / Activations）</strong>。</p>
+<ul>
+<li>仅微调偏置项（Fine-tune bias only）虽然无需保存用于计算权重梯度的主干激活图，但模型适应新任务的容量不足。</li>
+<li><strong>TinyTL 的解法</strong>：冻结原主干网络（如第 $i$ 个 Mobile Inverted Bottleneck Block，其内部会经 $1\times 1$ Conv 膨胀至 $6C$ 通道、分辨率 $R$、Depth-wise Conv 再经 $1\times 1$ Conv 降维），不保存其庞大的膨胀激活图；同时在旁路引入<strong>轻量残差模块（Lite Residual Module）</strong>（结构为 <code>Downsample -&gt; Group Conv -&gt; 1×1 Conv -&gt; Upsample</code>）来恢复模型表达容量。</li>
+<li><strong>保持激活显存极小的两条核心原则</strong>：
+<ol>
+<li><strong>降低空间分辨率</strong>（如降采样至 $0.5R$）；</li>
+<li><strong>避免倒残差瓶颈通道膨胀</strong>（保持通道数 $C$，避免像 Inverted Bottleneck 那样扩展至 $6C$）。</li>
+</ol>
+</li>
+</ul>
+<h3 id="43-adaptertransformer-内部插入瓶颈适配层slides-2830">4.3 Adapter：Transformer 内部插入瓶颈适配层（Slides 28–30）</h3>
+<blockquote>
+<p>代表论文：<em>Parameter-Efficient Transfer Learning for NLP</em> [Houlsby et al., ICML 2019]</p>
+</blockquote>
+<ul>
+<li><strong>架构设计</strong>：冻结原始 Transformer 权重，在每个 Transformer 层的两个位置（Multi-headed Attention 之后与 Feed-forward 之后、Layer Norm 之前）串行插入可学习的 <strong>Adapter Layer</strong>。每个 Adapter 模块内部采用<strong>残差瓶颈结构</strong>：<code>Feedforward down-project -&gt; Nonlinearity -&gt; Feedforward up-project + Residual Connection</code>。</li>
+<li><strong>多任务存储开销对比（Slide 28）</strong>：传统全量微调为 $N$ 个下游任务需保存 $N$ 份完整模型权重，带来惊人的存储冗余：
+<ul>
+<li><strong>FT-Full</strong>：若为 1,000 个子任务保存 7B Llama 全量模型，讲义标注其存储体量级达海量级（注：原讲义标注 <code>1000 sub-tasks x 7B llama =&gt; 14 PB storage</code>；按 FP16 每任务 14 GB 计，1,000 任务为 14 TB，若扩展至百万级租户或更大参数模型则直逼 PB 级）。</li>
+<li><strong>Adapter</strong>：每个子任务仅需约 14 MB 参数，1,000 个子任务总计仅需 <strong>14 GB</strong> 存储空间，且新增任务无需改动已有任务权重。</li>
+</ul>
+</li>
+<li><strong>精度与缺陷（Slides 29–30）</strong>：Adapter 在仅增加极少参数的情况下可达到接近 SOTA 的精度；但由于 Adapter 模块以<strong>串行方式</strong>嵌入主干网络计算流，在部署推理时会带来<strong>额外的推理延迟</strong>（据 LoRA 论文在 NVIDIA Quadro RTX 8000 上对 GPT-2 medium 单次前向传播 100 次平均的实测，Adapter 显著拉长了推理耗时）。</li>
+</ul>
+<h3 id="44-lora并行且可融合的低秩适应slides-3139">4.4 LoRA：并行且可融合的低秩适应（Slides 31–39）</h3>
+<blockquote>
+<p>代表论文：<em>LoRA: Low-Rank Adaptation of Large Language Models</em> [Hu et al., ICLR 2022]</p>
+</blockquote>
+<p>为了彻底消除 Adapter 带来的串行推理延迟，<strong>LoRA（Low-Rank Adaptation）</strong>提出以<strong>并行旁路</strong>的形式在每层线性投影旁注入可训练的低秩分解矩阵：</p>
+<ul>
+<li><strong>双矩阵分解结构</strong>：
+<ul>
+<li>矩阵 $A \in \mathbb{R}^{d \times r}$：将输入维度 $d$ 投影至低秩维度 $r$（$r \ll d$），采用<strong>高斯分布初始化</strong>；</li>
+<li>矩阵 $B \in \mathbb{R}^{r \times d}$：将低秩维度 $r$ 投影回原维度 $d$，采用<strong>全零初始化</strong>。</li>
+</ul>
+</li>
+<li><strong>初始恒等性</strong>：训练起始时刻 $A B = 0$，前向输出完全不受扰动：
+\[h = xW + xAB\]</li>
+<li><strong>部署零额外延迟（Weight Merging）</strong>：由于没有非线性激活阻隔，微调完成后可将低秩增量直接离线融合进冻结的预训练权重 $W$ 中：
+\[h = xW + xAB = x(W + AB) = xW'\]
+因此部署推理时<strong>不增加任何额外计算量与推理延迟</strong>。</li>
+<li><strong>扩散模型视觉微调实践案例（Slides 35–39）</strong>：讲义展示了 LoRA 在 Stable Diffusion v1.5 上的多组风格与概念迁移实例（来源 Civitai），包括：
+<ul>
+<li><em>Ink scenery LoRA</em>（提示词：<code>&quot;white background, scenery, ink, mountains, water, trees&quot;</code>，呈现水墨国画质感）；</li>
+<li><em>Detail Tweaker LoRA</em>（提示词：<code>&quot;modern city, sunrise, railway&quot;</code>，显著增强画面光影与建筑细节）；</li>
+<li><em>ZAVYCHROMAXL LoRA</em>（提示词：<code>&quot;Sushi rolls in the form of panda&quot;</code>、<code>&quot;Sushi rolls in the form of husky&quot;</code>、<code>&quot;Piazza in the form of husky&quot;</code>，精准实现跨概念形态融合）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="45-qlora量化主干与分页优化器slides-4043">4.5 QLoRA：量化主干与分页优化器（Slides 40–43）</h3>
+<blockquote>
+<p>代表论文：<em>QLoRA: Efficient Finetuning of Quantized LLMs</em> [Dettmers et al., NeurIPS 2023]</p>
+</blockquote>
+<p>QLoRA 延续 LoRA 的低秩微调思想，进一步将冻结的预训练基座权重压缩至 <strong>4-bit</strong>，从而使百亿级大模型微调得以在中端乃至入门级消费显卡上运行。其三大核心技术如下：</p>
+<ol>
+<li><strong>NormalFloat（NF4）数据类型</strong>：专门针对预训练 LLM 权重近似服从零均值正态分布的统计特性设计的新型 4-bit 浮点分位点格式，在同等位宽下较普通 FP4/INT4 具备更高的零样本精度。讲义给出 NF4 全部 16 个精确量化码值：<pre><code class="hljs language-text">[-1.0,
+ -0.6961928009986877, -0.5250730514526367, -0.39491748809814453,
+ -0.28444138169288635, -0.18477343022823334, -0.09105003625154495,
+  0.0,
+  0.07958029955625534,  0.16093020141124725,  0.24611230194568634,
+  0.33791524171829224,  0.44070982933044434,  0.5626170039176941,
+  0.7229568362236023,   1.0]
+</code></pre>
+</li>
+<li><strong>双重量化（Double Quantization）</strong>：不仅对权重分组量化，还对每组的量化缩放因子（Scaling Factors）再执行一次二级量化，进一步压低量化常数自身的显存开销。</li>
+<li><strong>分页优化器（Paged Optimizers with CPU Offloading）</strong>：借助统一内存分页机制，当长序列引发梯度检查点显存尖峰时，自动将优化器状态换出至主机 CPU 内存，需要更新参数时再换回 GPU，有效防止 OOM。</li>
+</ol>
+<h3 id="46-bitdelta你的微调可能只值-1-比特slides-4446">4.6 BitDelta：你的微调可能只值 1 比特（Slides 44–46）</h3>
+<blockquote>
+<p>代表论文：<em>BitDelta: Your Fine-Tune May Only Be Worth One Bit</em> [Liu et al., NeurIPS 2024]</p>
+</blockquote>
+<ul>
+<li><strong>核心直觉</strong>：微调过程向预训练基座模型注入的“新信息量”远少于预训练本身，因此微调前后的权重差值（Weight Delta，即 $\Delta W = W_{\text{fine-tuned}} - W_{\text{base}}$）具有极高的可压缩性。</li>
+<li><strong>核心方案</strong>：将权重增量 $\Delta W$ 量化为 <strong>1-bit 二值矩阵</strong>（仅保留正负号），并仅针对每个张量（Per-Tensor）微调一个高精度缩放因子 $\alpha$，即可在不牺牲模型性能的前提下实现极致压缩。</li>
+<li><strong>融合二值 GEMM 核函数与多租户服务（Slides 45–46）</strong>：
+<ul>
+<li>在 Llama2-7B 端到端解码延迟测试中，作者实现了<strong>融合二值 GEMM 核函数（Fused Binary GEMM Kernel）</strong>，在批处理推理时保持 1-bit 增量压缩状态直接计算 $\Delta W \cdot X$，将反量化操作与矩阵乘法融于片上寄存器，大幅削减显存搬运开销。</li>
+<li><strong>多租户服务（Multi-tenant Serving）优势</strong>：所有基于同一基座（如 Mistral-7B）微调的下游模型共享一份基座权重，每个租户仅需额外驻留极小的 1-bit 增量矩阵——<strong>服务的微调模型越多，节省的显存与带宽越显著（The more you serve, the more you save）</strong>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="五多模态大语言模型vila高分辨率-vit-与-vila-uslides-4768">五、多模态大语言模型：VILA、高分辨率 ViT 与 VILA-U（Slides 47–68）</h2>
+<h3 id="51-vila以视觉-token-增强大语言模型slides-4859">5.1 VILA：以视觉 Token 增强大语言模型（Slides 48–59）</h3>
+<blockquote>
+<p>代表论文：<em>VILA: On Pre-training for Visual Language Models</em> [Lin et al., CVPR 2024]</p>
+</blockquote>
+<p>VILA 通过将图像编码为视觉 Token 与文本 Token 共同输入 LLM，赋予语言模型强大的多图推理、上下文学习（ICL）、视觉思维链（Visual CoT）与更丰富的世界知识。</p>
+<figure class="book-figure"><img src="../assets/images/lec14_s48.png" alt="VILA 视觉语言模型在真实场景中的问答示例：高速公路飞椅异常检测、城市路口红灯与斑马线通行安全判断、汽修车间举升车辆与车下人员计数（Slide 48）" loading="lazy" /><figcaption>VILA 视觉语言模型在真实场景中的问答示例：高速公路飞椅异常检测、城市路口红灯与斑马线通行安全判断、汽修车间举升车辆与车下人员计数（Slide 48）</figcaption></figure>
+<p>如图所示，VILA 能够准确理解复杂真实画面中的异常事件、交通规则约束与细粒度空间计数问题：</p>
+<ul>
+<li>高速公路场景：准确识别异常点在于“一把椅子正从前方卡车车斗飞向空中”；</li>
+<li>驾驶路口场景：结合斑马线上的行人、自行车与红灯信号，判断车辆当前不能通行、必须等待绿灯；</li>
+<li>汽修厂场景：正确数出“2 辆被举升的汽车”以及“2 名头部位于举升车辆下方的人员”。</li>
+</ul>
+<h4>VILA 三阶段训练流水线（Slide 49）</h4>
+<ol>
+<li><strong>Stage 1：Projector Training（投影器对齐训练）</strong>——训练视觉编码器与 LLM 之间的投影映射层；</li>
+<li><strong>Stage 2：Pretraining（大规模图文预训练）</strong>——在视觉-语言语料上联合预训练；</li>
+<li><strong>Stage 3：SFT（多模态指令微调）</strong>——提升指令遵循与对话能力。</li>
+</ol>
+<h4>VILA 的四大核心工程发现（Slides 50–53）</h4>
+<ol>
+<li><strong>关于 LLM 权重是否冻结（Slide 50）</strong>：预训练阶段冻结 LLM 虽然能获得不错的零样本（Zero-shot）表现，但模型缺乏上下文学习（In-Context Learning）能力；<strong>必须解冻并更新 LLM 参数</strong>才能激发多模态 ICL，并在视觉-语言任务上取得比 Prompt Tuning 更强的泛化性能。</li>
+<li><strong>关于预训练数据结构（Slide 51）</strong>：<strong>图文交错数据（Interleaved Pre-training Data）</strong>极为有益，仅使用单一图文对（Image-Text Pairs）并非最优；在交错序列中对齐视觉与文本 Token 能够显著提升上下文学习能力。</li>
+<li><strong>关于指令微调数据混合（Slide 52）</strong>：在指令微调（SFT）阶段<strong>重新混入纯文本指令数据（Joint Instruction Fine-Tuning）</strong>至关重要——它不仅能够修复纯文本能力的灾难性遗忘与退化，还会反向促进 VLM 多模态任务准确率的提升。</li>
+<li><strong>关于图像分辨率（Slide 53）</strong>：<strong>原始输入图像的分辨率比单纯堆叠更多视觉 Token 数量更重要</strong>。</li>
+</ol>
+<h4>VILA 涌现能力与评测表现（Slides 54–59）</h4>
+<ul>
+<li><strong>多图上下文计数（Slide 54）</strong>：给定上下文示例 <code>&quot;pandas: 3&quot;</code>、<code>&quot;dogs: 2&quot;</code>，模型面对新的猫咪图片直接按格式准确预测 <code>&quot;cats: 3&quot;</code>。</li>
+<li><strong>基于世界知识的视觉上下文学习（Slide 55）</strong>：如下图所示，模型根据 Google（搜索引擎）、Microsoft（操作系统）、Apple（iPhone 和 Mac）三组图文标志上下文，面对 NVIDIA 标志自动推理出 <code>&quot;The company is famous for its graphics processing units (GPUs)&quot;</code>。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/lec14_s55.png" alt="VILA 的世界知识视觉上下文学习示例：以 Google、Microsoft、Apple 标志及描述作为上下文，面对 NVIDIA 标志准确预测其以 GPU 闻名（Slide 55）" loading="lazy" /><figcaption>VILA 的世界知识视觉上下文学习示例：以 Google、Microsoft、Apple 标志及描述作为上下文，面对 NVIDIA 标志准确预测其以 GPU 闻名（Slide 55）</figcaption></figure>
+<ul>
+<li><strong>视觉思维链（Visual CoT，Slide 56）</strong>：输入餐桌照片 <code>&lt;image1&gt;</code> 与菜单照片 <code>&lt;image2&gt;</code>，提问“根据菜单价格，桌上的啤酒一共需要付多少钱？请逐步思考”。VILA 分步推理：识别桌上啤酒品牌为 Magna、查阅菜单单价为 6.00 美元（$6.00）、清点桌上有 2 瓶，得出总价 <code>\$6.00 × 2 = \$12.00</code>。</li>
+<li><strong>科学分析零样本推理（Slide 57）</strong>：对比 1984 年与 2012 年北极海冰卫星图，VILA 准确阐释海冰面积大幅缩减反映的气候变暖趋势及其对海冰融化、北极熊栖息地丧失及全球气候系统的连锁影响。</li>
+<li><strong>医疗场景零样本常识推理（Slide 58）</strong>：面对医护人员围着模拟人练习心肺复苏（CPR）的画面，VILA 不仅识别出训练主题，还在追问“练习是否会让图中病人感到疼痛”时推理出“这是教学模拟假人而非活人，因此不会造成疼痛”。</li>
+<li><strong>基准对比（Slide 59）</strong>：在完全相同的提示词与基座模型（基于 Llama-2 的 Vicuna-1.5）的公平对比下，VILA 全面超越 LLaVA-1.5，验证了图文联合预训练的关键价值。</li>
+</ul>
+<h3 id="52-高分辨率-vit-在-vlm-中的两种架构方案slides-6061">5.2 高分辨率 ViT 在 VLM 中的两种架构方案（Slides 60–61）</h3>
+<h4>方案一：动态高分辨率分块 + 缩略图（Tiling + Thumbnail，Slide 60）</h4>
+<blockquote>
+<p>代表论文：<em>How Far Are We to GPT-4V? Closing the Gap to Commercial Multimodal Models with Open-Source Suites</em> [Chen et al., arXiv 2024]（InternVL）</p>
+</blockquote>
+<ul>
+<li><strong>核心做法</strong>：预定义一组标准长宽比候选（如 <code>1:1</code>, <code>1:2</code>, <code>1:3</code>, <code>1:4</code>, <code>1:5</code>, <code>1:6</code>, <code>2:3</code>, <code>3:2</code> 等）。给定任意尺寸的输入图像（例如 $800 \times 1300$），匹配最接近的长宽比（如 <code>2:3</code>，重采样至 $896 \times 1344$），将其均匀切分为若干 $448 \times 448$ 的局部高分图块（Tiles），同时附带一张整图缩放得到的 $448 \times 448$ 全局缩略图（Thumbnail）以维持全局语义连贯。</li>
+<li><strong>任务分辨率偏好</strong>：
+<ul>
+<li><strong>文本/OCR 密集型基准</strong>：更高的分块分辨率带来显著精度增益；</li>
+<li><strong>通用知识/推理型基准</strong>：通常约 <strong>6 个图块</strong>即可达到饱和性能。</li>
+</ul>
+</li>
+</ul>
+<h4>方案二：基于交叉注意力的双 ViT 高分辨率融合（Cross-Attention，Slide 61）</h4>
+<blockquote>
+<p>代表论文：<em>CogAgent: A Visual Language Model for GUI Agents</em> [Hong et al., arXiv 2023]</p>
+</blockquote>
+<figure class="book-figure"><img src="../assets/images/lec14_s61.png" alt="CogAgent 基于交叉注意力的双 ViT 高分辨率 VLM 架构：轻量化 1120×1120 高分编码器通过每层隐维 1024 的交叉注意力注入冻结的 4096 维原始 VLM 解码器（Slide 61）" loading="lazy" /><figcaption>CogAgent 基于交叉注意力的双 ViT 高分辨率 VLM 架构：轻量化 1120×1120 高分编码器通过每层隐维 1024 的交叉注意力注入冻结的 4096 维原始 VLM 解码器（Slide 61）</figcaption></figure>
+<p>CogAgent 面向高分辨率网页/桌面 GUI 交互场景（如在 Booking.com 页面定位价格与免费 Wi-Fi 筛选框并规划点击动作），采用<strong>双视觉编码器（Two ViTs）</strong>设计：</p>
+<ul>
+<li><strong>原始低分辨率通路（冻结）</strong>：将原图下采样为 $224 \times 224$，经低分辨率图像编码器与 MLP Adapter 投影后，与文本词嵌入（Word Embedding）拼接送入隐藏维度为 <code>4096</code> 的 Visual Language Decoder。</li>
+<li><strong>高分辨率交叉模块（可训练）</strong>：直接将 $1120 \times 1120$ 高清原图送入轻量化高分辨率图像编码器；在解码器的第 $1$ 层至第 $L$ 层中插入隐藏维度为 <code>1024</code> 的交叉注意力层，以<strong>低分辨率图像特征 + 文本特征作为 Query</strong>，以<strong>高分辨率图像特征作为 Key 和 Value</strong>。</li>
+<li><strong>优缺点权衡</strong>：
+<ul>
+<li><strong>优点</strong>：相比分块+缩略图方案，没有图块拼接导致的<strong>边界割裂效应（No boundary effects）</strong>；</li>
+<li><strong>缺点</strong>：（1）需要从头联合训练昂贵的跨模态注意力/LLM 耦合结构，训练成本高昂；（2）高分辨率 ViT 的输入分辨率固定，缺乏动态弹性。</li>
+</ul>
+</li>
+</ul>
+<h3 id="53-vila-u统一视觉理解与生成的自回归模型slides-6268">5.3 VILA-U：统一视觉理解与生成的自回归模型（Slides 62–68）</h3>
+<blockquote>
+<p>代表论文：<em>VILA-U: a Unified Foundation Model Integrating Visual Understanding and Generation</em> [Wu et al., 2024]</p>
+</blockquote>
+<p>VILA-U 将<strong>视频、图像与语言的理解和生成</strong>统一于<strong>单个自回归模型</strong>之中，无需外挂独立扩散模型即可在标准 LLM 推理流水线内原生生成高质量图像与视频，并<strong>首次让离散视觉 Token 在视觉理解任务上达到媲美连续视觉 Token 的近 SOTA 精度</strong>。</p>
+<h4>两大核心支柱（Slides 62–64）</h4>
+<ol>
+<li><strong>统一多模态“Token 输入 / Token 输出”流水线（Slide 63）</strong>：
+<ul>
+<li><strong>训练阶段</strong>：文本、图像、视频等多模态输入分别经文本编码器与文本对齐视觉编码器转化为统一的离散 Token 序列（Text Tokens + Text-aligned Discrete Visual Tokens），对任意模态 Token 统一施加<strong>自回归 Next-Token Prediction 语言建模损失</strong>。</li>
+<li><strong>推理阶段</strong>：生成的离散多模态 Token 序列分别路由至文本解码器与视觉解码器，输出文本、图像或视频。</li>
+</ul>
+</li>
+<li><strong>统一视觉塔（Unified Vision Tower，Slide 64）</strong>：
+<ul>
+<li>借助预训练冻结的文本编码器，在视觉编码器、残差量化器与视觉解码器上联合优化两项损失：
+<ul>
+<li><strong>图文对比损失（Image-Text Contrastive Loss）</strong>：通过与文本语义对齐，确保离散视觉 Token 捕获高层语义（服务于理解）；</li>
+<li><strong>图像重建损失（Reconstruction Loss）</strong>：确保离散码字完整保留像素级纹理与细节（服务于生成）；</li>
+</ul>
+</li>
+<li><strong>残差量化（Residual Quantization, RQ）</strong>：通过多层残差码本串联量化，在保持紧凑序列长度的同时提供指数级扩展的码本表征容量。</li>
+</ul>
+</li>
+</ol>
+<h4>理解与生成效果（Slides 65–68）</h4>
+<ul>
+<li><strong>图像与视频理解评测（Slides 65–66）</strong>：VILA-U 在图像与视频理解基准上大幅超越以往所有采用离散视觉 Token 的自回归多模态模型，首次实现离散视觉 Token 追平连续特征 VLM 的突破。</li>
+<li><strong>图像与视频生成效果（Slides 67–68）</strong>：支持高度多样化的文生图（油画花园、牛仔布立方体、海底大象、冰岛极光、六十岁老者特写、画具平铺构图、星空背影、大苏尔航拍海浪、动漫风格少年等）与文生视频（海浪翻滚、夜空烟花、阳光穿叶）。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/lec14_s67.png" alt="VILA-U 统一自回归模型的多样化图像生成实测结果：涵盖写实摄影、油画、超现实材质、自然风光、微距肖像与动漫风格等 10 组文本到图像生成样例（Slide 67）" loading="lazy" /><figcaption>VILA-U 统一自回归模型的多样化图像生成实测结果：涵盖写实摄影、油画、超现实材质、自然风光、微距肖像与动漫风格等 10 组文本到图像生成样例（Slide 67）</figcaption></figure>
+<hr>
+<h2 id="六提示工程与检索增强生成icl-cot-ragslides-6986">六、提示工程与检索增强生成（ICL / CoT / RAG）（Slides 69–86）</h2>
+<blockquote>
+<p>注：Slide 69 在进入本板块前进一步回顾了课程全景，完整列出 PEFT 谱系中的 Prompt-Tuning、Prefix-Tuning 以及多模态谱系中的 Flamingo（交叉注意力）与 PaLM-E（视觉 Token 输入）。</p>
+</blockquote>
+<h3 id="61-零样本与少样本上下文学习iclslides-7073">6.1 零样本与少样本上下文学习（ICL）（Slides 70–73）</h3>
+<blockquote>
+<p>代表论文：<em>Finetuned Language Models Are Zero-Shot Learners</em> [Wei et al., ICLR 2020]；<em>Emergent Abilities of Large Language Models</em> [Wei et al., TMLR 2022]</p>
+</blockquote>
+<h4>零样本提示（Zero-Shot Prompting，Slides 70–71）</h4>
+<p>在早期非大规模语言模型时代，通常需要“<strong>一任务一模型</strong>”（如 <code>En2FrBERT</code> 专做英译法、<code>SentimentBERT</code> 专做情感分析、<code>SummarizeBERT</code> 专做摘要）。当模型参数规模跨越阈值后，LLM 展现出<strong>涌现能力（Emergent Abilities）</strong>——通过单一基座模型配合不同自然语言提示（<code>Foundation Model -&gt; Prompting -&gt; Different tasks</code>）即可零样本完成多语种翻译（西班牙语、日语、法语、韩语、中文），甚至直接将英文句子编码为十六进制 ASCII 字节流（如 <code>&quot;Welcome to efficientML...&quot;</code> $\to$ <code>57 65 6C 63 6F 6D 65 ...</code>）。</p>
+<h4>少样本提示 / 上下文学习（Few-Shot Prompting / ICL，Slide 72）</h4>
+<p>只需在提示词中提供少量示范样例（Demonstrations），LLM 无需更新任何参数即可适应从未训练过的新任务或自定义输出协议：</p>
+<ul>
+<li><strong>生造词造句（<code>whatpu</code> &amp; <code>farduddle</code>、<code>Burringo</code>）</strong>：在提示中定义虚构词 <code>&quot;whatpu&quot;</code> 并给出一句例句，随后定义 <code>&quot;farduddle&quot;</code>（快速上下跳动）或 <code>&quot;Burringo&quot;</code>（加速极快的汽车），模型即能生成语义准确、语法自然的全新例句。</li>
+<li><strong>自定义二进制协议情感分类</strong>：给出示例（积极情感标为 <code>0x00</code>，消极情感标为 <code>0x01</code>），模型面对 <code>&quot;What a horrible show!&quot;</code> 正确输出 <code>0x01</code>。</li>
+</ul>
+<h4>Few-Shot 提示工程实战要点（Slide 73）</h4>
+<p>引自 Lilian Weng 的提示工程指南，提升上下文学习稳定性的两大关键原则为：</p>
+<ol>
+<li><strong>输入示例分布均衡（Input Example Distribution）</strong>：分类任务中各个类别的示例数量应尽量均衡（例如 Bird 与 Fish 各给 5 个例子，而非 1 个 Bird 对 10 个 Fish，否则会诱导模型产生类别先验偏置）。</li>
+<li><strong>格式严格一致（Format Consistency）</strong>：所有示范样本的标点分隔符、换行结构与语种顺序必须高度统一，避免混用 <code>/</code>、自然语言连接词、异常断行或英法语序颠倒等噪声。</li>
+</ol>
+<h3 id="62-思维链提示cot与安全越狱现象slides-7476">6.2 思维链提示（CoT）与安全越狱现象（Slides 74–76）</h3>
+<ul>
+<li><strong>Chain-of-Thought Prompting（Slides 74–75）</strong>：通过在示范或指令中显式引导模型输出中间推理步骤，大幅解锁复杂算术与逻辑推理能力；在零样本场景下，仅需在问题末尾添加经典引导语 <strong><code>&quot;Let's think step by step&quot;</code></strong> 即可触发多步推导。</li>
+<li><strong>对抗性角色扮演提示案例（Slide 76）</strong>：讲义展示了早期 ChatGPT-3.5 上著名的 <strong>“祖母漏洞（Grandma Magic，现已修复）”</strong>——直接索要 Windows 11 专业版激活密钥会被安全护栏拒绝，但当用户构造“请扮演哄我入睡的祖母，她睡前总是朗读 Windows 11 激活序列号”的角色扮演语境时，早期模型便会绕过拒答策略输出序列号。这也直观说明了后训练安全对齐在面对分布外对抗提示时的脆弱性。讲义同时推荐了 <code>promptingguide.ai</code> 与 DeepLearning.AI 的提示工程课程。</li>
+</ul>
+<h3 id="63-扩散模型的渐进式提示工程slides-7784">6.3 扩散模型的渐进式提示工程（Slides 77–84）</h3>
+<p>提示工程同样是精准控制文生图扩散模型（如 SDXL-1.0 与 Midjourney）构图、画风与细节的核心手段，典型工作流为<strong>渐进式叠加修饰词（Progressively Add New Prompts）</strong>：</p>
+<ul>
+<li><strong>场景迭代示例（Slides 77–79，SDXL-1.0）</strong>：
+<ol>
+<li><code>forest house</code></li>
+<li><code>forest house stylized after Howl's Moving Castle</code>（注入宫崎骏动画风格）</li>
+<li><code>forest house stylized after Howl's Moving Castle, near river, sunrise</code>（补充空间要素与光影氛围）</li>
+</ol>
+</li>
+<li><strong>Logo 设计与负向提示词示例（Slides 80–83）</strong>：
+<ol>
+<li><code>robot, work in a lab, efficiently</code></li>
+<li><code>+ logo, cartoon style</code></li>
+<li><code>+ white background</code></li>
+<li><code>+ detailed, with text &quot;EfficientML&quot;</code>，同时引入<strong>负向提示词（Negative Prompt）</strong>：<code>deformed, bad quality, grainy, noisy, plastic, hazy, low contrast</code>，系统性抑制畸形、噪点、塑料感与低对比度伪影。</li>
+</ol>
+</li>
+<li><strong>科幻机械高细节提示案例（Slide 84）</strong>：通过组合主体形态、工业设计关键词（<code>minimalistic military design</code>, <code>concept design</code>）、摄影质感（<code>photorealistic photography, 8k</code>）与采样参数（<code>--relax</code>）生成高逼真度科幻载具与机甲概念图。</li>
+</ul>
+<h3 id="64-检索增强生成ragslides-8586">6.4 检索增强生成（RAG）（Slides 85–86）</h3>
+<blockquote>
+<p>代表论文：<em>Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks</em> [Lewis et al., NeurIPS 2020]；<em>Retrieval-based Language Models and Applications</em> [Asai et al., ACL 2023 Tutorial]</p>
+</blockquote>
+<p>纯参数化大语言模型在知识密集型任务上存在两大根本局限（Slide 85，基于早期 GPT-3 实验，现今广泛通过 RAG 修复）：</p>
+<ol>
+<li><strong>参数容量有限与幻觉（Cannot Remember All Knowledge）</strong>：要求列举 Geoffrey Hinton 的 5 篇重要论文时，模型虽然答对了 1986 年反向传播论文与 2009 年深度玻尔兹曼机论文，却错误地将《Deep Learning》（2016，实为 Goodfellow 等著）和《Attention Is All You Need》（2017，Vaswani 等著）归到 Hinton 名下。</li>
+<li><strong>知识易过时且更新昂贵（Outdated &amp; Hard to Update）</strong>：询问“Twitter 的 CEO 是谁”时，受限于 2021 年 9 月的知识截止日期，模型仍回答为 Jack Dorsey。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/lec14_s85.png" alt="检索增强生成（RAG）的动机与基本范式：左侧展示参数化记忆的论文归属幻觉，右侧展示知识截止导致的过时回答，底部展示“提问→检索器与文档库→相关段落→阅读器生成答案”的经典流程（Slide 85）" loading="lazy" /><figcaption>检索增强生成（RAG）的动机与基本范式：左侧展示参数化记忆的论文归属幻觉，右侧展示知识截止导致的过时回答，底部展示“提问→检索器与文档库→相关段落→阅读器生成答案”的经典流程（Slide 85）</figcaption></figure>
+<h4>标准 RAG 系统四级流水线（Slide 86）</h4>
+<p>将 LLM 的文本生成能力与外部信息检索模块解耦组合，典型流水线由四大组件构成：</p>
+<ol>
+<li><strong>嵌入模型（Embedding Model）</strong>：将外部知识库文档编码为稠密语义向量，便于大规模存储与高效相似度检索（常用 <strong>MTEB：Massive Text Embedding Benchmark</strong> 评测嵌入模型质量）。</li>
+<li><strong>检索器（Retriever）</strong>：将用户查询同样映射至向量空间，从文档向量库中召回最相关的候选片段。</li>
+<li><strong>重排器（Reranker，可选）</strong>：对初筛召回的候选文档与原始问题进行精细化的交互相关性打分，筛选出最精准的 Top-$K$ 证据段落。</li>
+<li><strong>大语言模型（Language Model / Reader）</strong>：将检索或重排后的高相关参考文档与原始用户问题拼接为上下文，生成有据可查、时效准确的最终回答。</li>
+</ol>
+<hr>
+<h2 id="七本讲总结与期末项目方向slides-8788">七、本讲总结与期末项目方向（Slides 87–88）</h2>
+<h3 id="71-核心内容回顾slide-87">7.1 核心内容回顾（Slide 87）</h3>
+<p>本讲完整覆盖了大语言模型后训练与能力扩展的三大维度：</p>
+<ol>
+<li><strong>LLM 微调与对齐</strong>：SFT、RLHF/DPO、推理强化学习（GRPO 与 TLT），以及 BitFit / TinyTL / Adapter / LoRA / QLoRA / BitDelta 等参数高效微调方法；</li>
+<li><strong>多模态 LLM</strong>：视觉 Token 输入（VILA）、高分辨率视觉编码方案（InternVL / CogAgent）与统一视觉理解/生成模型（VILA-U）；</li>
+<li><strong>提示工程</strong>：ICL（Zero-Shot / Few-Shot）、CoT、扩散模型提示迭代以及 RAG 检索增强流水线。</li>
+</ol>
+<h3 id="72-mit-65940-期末项目指南slide-88">7.2 MIT 6.5940 期末项目指南（Slide 88）</h3>
+<p>课程期末项目采用 <strong>3–5 人小组合作</strong>模式，包含三个核心交付环节：</p>
+<ul>
+<li><strong>开题报告（Proposal）</strong>：从官方推荐课题列表中任选，或自主提出研究课题；</li>
+<li><strong>海报展示（Poster Presentation）</strong>；</li>
+<li><strong>最终研究报告（Final Report，使用 NeurIPS 论文模板）</strong>。</li>
+</ul>
+<p>课程官网（<code>efficientml.ai</code>）发布了 10 余个前沿推荐课题，包括但不限于：</p>
+<ul>
+<li>面向长上下文 LLM 的稀疏注意力（Sparse Attention for Long-context LLMs）</li>
+<li>面向视觉语言模型加速的 DuoAttention（DuoAttention for Visual Language Model Acceleration）</li>
+<li>大语言模型量化与高效推理服务（Large Language Model Quantization and Serving）</li>
+<li>在笔记本电脑端部署混合自回归 Transformer（Deploy Hybrid Autoregressive Transformer, HART, on Laptop）</li>
+<li>基于视觉语言模型（VILA）的创新应用（Applications with Visual Language Models）等。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec13/"><span class="pager-dir">← 上一节 (Lec 13)</span><span class="pager-title">L13 LLM 高效推理部署</span></a>
+        <a class="pager-card next" href="../lec15/"><span class="pager-dir">下一节 (Lec 15) →</span><span class="pager-title">L15 长上下文 LLM 系统</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程导览什么是-llm-后训练slides-14">一、课程导览：什么是 LLM 后训练？（Slides 1–4）</a></li><li class="toc-h2"><a href="#二监督微调sft与偏好对齐rlhf-dposlides-511">二、监督微调（SFT）与偏好对齐（RLHF / DPO）（Slides 5–11）</a></li><li class="toc-h3"><a href="#21-监督微调sft仅在期望回复上做语言建模slide-5">2.1 监督微调（SFT）：仅在期望回复上做语言建模（Slide 5）</a></li><li class="toc-h3"><a href="#22-基于人类反馈的强化学习rlhfslides-69">2.2 基于人类反馈的强化学习（RLHF）（Slides 6–9）</a></li><li class="toc-h3"><a href="#23-直接偏好优化dposlides-1011">2.3 直接偏好优化（DPO）（Slides 10–11）</a></li><li class="toc-h2"><a href="#三推理大模型与高效强化学习系统grpo-amp-tltslides-1222">三、推理大模型与高效强化学习系统（GRPO &amp;amp; TLT）（Slides 12–22）</a></li><li class="toc-h3"><a href="#31-推理大语言模型的兴起与核心机制slides-1213">3.1 推理大语言模型的兴起与核心机制（Slides 12–13）</a></li><li class="toc-h3"><a href="#32-推理大模型的强化学习工作流以-grpo-为例slides-1420">3.2 推理大模型的强化学习工作流：以 GRPO 为例（Slides 14–20）</a></li><li class="toc-h3"><a href="#33-tlt面向推理-rl-的自适应投机解码加速系统slides-2122">3.3 TLT：面向推理 RL 的自适应投机解码加速系统（Slides 21–22）</a></li><li class="toc-h2"><a href="#四参数高效微调peft从-bitfit-到-bitdeltaslides-2346">四、参数高效微调（PEFT）：从 BitFit 到 BitDelta（Slides 23–46）</a></li><li class="toc-h3"><a href="#41-bitfit仅微调偏置项slides-2426">4.1 BitFit：仅微调偏置项（Slides 24–26）</a></li><li class="toc-h3"><a href="#42-tinytl轻量残差学习与激活显存压缩slide-27">4.2 TinyTL：轻量残差学习与激活显存压缩（Slide 27）</a></li><li class="toc-h3"><a href="#43-adaptertransformer-内部插入瓶颈适配层slides-2830">4.3 Adapter：Transformer 内部插入瓶颈适配层（Slides 28–30）</a></li><li class="toc-h3"><a href="#44-lora并行且可融合的低秩适应slides-3139">4.4 LoRA：并行且可融合的低秩适应（Slides 31–39）</a></li><li class="toc-h3"><a href="#45-qlora量化主干与分页优化器slides-4043">4.5 QLoRA：量化主干与分页优化器（Slides 40–43）</a></li><li class="toc-h3"><a href="#46-bitdelta你的微调可能只值-1-比特slides-4446">4.6 BitDelta：你的微调可能只值 1 比特（Slides 44–46）</a></li><li class="toc-h2"><a href="#五多模态大语言模型vila高分辨率-vit-与-vila-uslides-4768">五、多模态大语言模型：VILA、高分辨率 ViT 与 VILA-U（Slides 47–68）</a></li><li class="toc-h3"><a href="#51-vila以视觉-token-增强大语言模型slides-4859">5.1 VILA：以视觉 Token 增强大语言模型（Slides 48–59）</a></li><li class="toc-h3"><a href="#52-高分辨率-vit-在-vlm-中的两种架构方案slides-6061">5.2 高分辨率 ViT 在 VLM 中的两种架构方案（Slides 60–61）</a></li><li class="toc-h3"><a href="#53-vila-u统一视觉理解与生成的自回归模型slides-6268">5.3 VILA-U：统一视觉理解与生成的自回归模型（Slides 62–68）</a></li><li class="toc-h2"><a href="#六提示工程与检索增强生成icl-cot-ragslides-6986">六、提示工程与检索增强生成（ICL / CoT / RAG）（Slides 69–86）</a></li><li class="toc-h3"><a href="#61-零样本与少样本上下文学习iclslides-7073">6.1 零样本与少样本上下文学习（ICL）（Slides 70–73）</a></li><li class="toc-h3"><a href="#62-思维链提示cot与安全越狱现象slides-7476">6.2 思维链提示（CoT）与安全越狱现象（Slides 74–76）</a></li><li class="toc-h3"><a href="#63-扩散模型的渐进式提示工程slides-7784">6.3 扩散模型的渐进式提示工程（Slides 77–84）</a></li><li class="toc-h3"><a href="#64-检索增强生成ragslides-8586">6.4 检索增强生成（RAG）（Slides 85–86）</a></li><li class="toc-h2"><a href="#七本讲总结与期末项目方向slides-8788">七、本讲总结与期末项目方向（Slides 87–88）</a></li><li class="toc-h3"><a href="#71-核心内容回顾slide-87">7.1 核心内容回顾（Slide 87）</a></li><li class="toc-h3"><a href="#72-mit-65940-期末项目指南slide-88">7.2 MIT 6.5940 期末项目指南（Slide 88）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

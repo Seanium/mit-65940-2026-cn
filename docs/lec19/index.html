@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 19：分布式训练 I——数据并行、集合通信与 ZeRO 显存切分 · 讲义精译版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="Ring AllReduce、梯度压缩（DGC）、ZeRO-1/2/3 与大 Batch 线性学习率缩放" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec19/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link active" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 19 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 19：分布式训练 I——数据并行、集合通信与 ZeRO 显存切分</h1>
+        <p class="chapter-subtitle">Ring AllReduce、梯度压缩（DGC）、ZeRO-1/2/3 与大 Batch 线性学习率缩放</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec19/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 MIT 6.5940（TinyML and Efficient AI Computing）第 19 讲 <strong>Distributed Training（Part I）</strong> 的完整中文讲义，主讲人为 MIT 副教授、NVIDIA 杰出科学家韩松（Song Han），对应原版讲义 <code>Lec19-Distributed-Training-I.pdf</code>（共 103 页）。全讲系统梳理了大模型时代分布式训练的动机、四大并行范式（数据并行、流水线并行、张量并行、序列并行）、参数服务器与集合通信原语（Ring All-Reduce 与 Recursive Halving All-Reduce）、ZeRO-1/2/3 与 FSDP 显存切分机制，以及 GPipe、Megatron-LM、DeepSpeed Ulysses 与 Ring Attention 的核心工作原理。</p>
+<h2 id="课程大纲slides-13">课程大纲（Slides 1–3）</h2>
+<p>本讲围绕「理解分布式训练的工作机制并提升训练效率」展开，包含以下 8 个部分：</p>
+<ol>
+<li>背景与动机（Background and motivation）</li>
+<li>分布式训练的并行化方法总览（Parallelization methods for distributed training）</li>
+<li>数据并行（Data parallelism）</li>
+<li>通信原语（Communication primitives）</li>
+<li>降低数据并行的显存开销：ZeRO-1 / 2 / 3 与 FSDP（Reducing memory in data parallelism: ZeRO-1 / 2 / 3 and FSDP）</li>
+<li>流水线并行（Pipeline parallelism）</li>
+<li>张量并行（Tensor parallelism）</li>
+<li>序列并行（Sequence parallelism）</li>
+</ol>
+<hr>
+<h2 id="一背景与动机slides-410">一、背景与动机（Slides 4–10）</h2>
+<h3 id="11-模型规模持续膨胀从视觉到自然语言处理">1.1 模型规模持续膨胀：从视觉到自然语言处理</h3>
+<p>在计算机视觉与自然语言处理两大领域，更强的模型性能始终伴随着更高的计算与参数成本：</p>
+<ul>
+<li><strong>视觉模型演进（Slide 4，图表引自 Once-for-All 项目主页）</strong>：随着 ImageNet Top-1 准确率从约 70% 提升至 80% 以上，模型的参数量（从 2M 到 64M）与计算量（MACs 从不足 1B 增长至近 9B）显著攀升，涵盖 MobileNetV2、ShuffleNet、IGCV3-D、MobileNetV1、InceptionV3、DenseNet-121/169/264、ResNet-50/101、ResNeXt-50/101、DPN-92 与 Xception 等典型架构。</li>
+<li><strong>NLP 模型规模呈指数级增长（Slide 5，风格改编自 Microsoft Turing Project，数据参考 Lambda Labs《Demystifying GPT-3》）</strong>：从 2017 年至 2021 年，NLP 模型参数量跃升超过三个数量级：
+<ul>
+<li><strong>Transformer（2017）</strong>：0.05B（5000 万参数）</li>
+<li><strong>GPT（2018）</strong>：0.11B</li>
+<li><strong>BERT（2018）</strong>：0.34B</li>
+<li><strong>GPT-2（2019）</strong>：1.5B</li>
+<li><strong>Megatron-LM（2019）</strong>：8.3B</li>
+<li><strong>T-NLG（2020）</strong>：17B</li>
+<li><strong>GPT-3（2020）</strong>：175B（图表中标注为 170B；具体规模为 <strong>1750 亿模型参数</strong>、<strong>800 万网页</strong>语料、约 <strong>300 万 GPU 小时</strong>训练算力）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="12-单卡训练的时间瓶颈与分布式训练的必要性">1.2 单卡训练的时间瓶颈与分布式训练的必要性</h3>
+<p>大模型的训练耗时已远超单张 GPU 的承受极限（Slide 6，基于 NVIDIA A100 实测与估算）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型</th>
+<th style="text-align:center">参数量（M）</th>
+<th style="text-align:center">训练时间（A100 GPU 小时）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">ResNet-50</td>
+<td style="text-align:center">26</td>
+<td style="text-align:center">31</td>
+</tr>
+<tr>
+<td style="text-align:left">ResNet-101</td>
+<td style="text-align:center">45</td>
+<td style="text-align:center">44</td>
+</tr>
+<tr>
+<td style="text-align:left">BERT-Base</td>
+<td style="text-align:center">108</td>
+<td style="text-align:center">84</td>
+</tr>
+<tr>
+<td style="text-align:left">Turing-NLG 17B</td>
+<td style="text-align:center">17,000</td>
+<td style="text-align:center">待公布（TBA）</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-3 175B</td>
+<td style="text-align:center">175,000</td>
+<td style="text-align:center">3,100,000</td>
+</tr>
+</tbody>
+</table></div>
+<p>如果不采用分布式训练，仅用单张 GPU 训练 GPT-3 需要耗费 <strong>355 年</strong>！</p>
+<p>Slide 7 用一则研发对话形象说明了训练周期过长的痛点：老板问「上个月你做了什么？」，回答「把模型训练了 1 个 epoch」；老板再问「那下个月计划是什么？」，回答「再训练 1 个 epoch」。因此（Slide 8）：</p>
+<ul>
+<li><strong>开发者与研究者的时间远比硬件更宝贵</strong>。</li>
+<li>如果一项训练任务原本需要 <strong>10 个 GPU 天</strong>，通过分布式训练并行化，在 <strong>1024 张 GPU</strong> 上理想情况下仅需 <strong>14 分钟</strong>即可完成，从而极大地加速研发与实验迭代周期。</li>
+</ul>
+<h3 id="13-大规模分布式训练实例summit-超算上的-tsm-视频训练">1.3 大规模分布式训练实例：SUMMIT 超算上的 TSM 视频训练</h3>
+<p><strong>硬件平台：SUMMIT 超级计算机（Slide 9）</strong> 单节点配置如下：</p>
+<ul>
+<li><strong>CPU</strong>：2 颗 16 核 IBM POWER9（通过双路 NVLink 互联，单侧带宽 25 GB/s）</li>
+<li><strong>GPU</strong>：6 张 NVIDIA Tesla V100</li>
+<li><strong>内存（RAM）</strong>：512 GB DDR4</li>
+<li><strong>存储系统</strong>：250 PB</li>
+<li><strong>节点间网络互联</strong>：双轨 EDR InfiniBand，带宽 200 Gbit/s</li>
+</ul>
+<p><strong>训练任务：TSM（Temporal Shift Module for Efficient Video Understanding，Lin et al. 2019）视频识别模型（Slide 10）</strong>：</p>
+<ul>
+<li><strong>模型配置</strong>：8 帧输入的 ResNet-50 TSM 视频识别网络（通过对特征张量 $[T, C, H, W]$ 沿时间维 $T$ 将部分通道向前/向后平移、边界补零与截断，在不增加计算量的前提下实现时序建模）。</li>
+<li><strong>数据集</strong>：Kinetics（24 万段训练视频，累计约 <strong>660 小时</strong>视频）训练 <strong>100 个 epoch</strong>。</li>
+</ul>
+<p>不同集群规模下的训练耗时与精度对比如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">集群配置</th>
+<th style="text-align:center">训练时间</th>
+<th style="text-align:center">Top-1 准确率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">1 个 SUMMIT 节点（6 张 GPU）</td>
+<td style="text-align:center">49 小时 50 分钟</td>
+<td style="text-align:center">74.1%</td>
+</tr>
+<tr>
+<td style="text-align:left">128 个 SUMMIT 节点（768 张 GPU）</td>
+<td style="text-align:center">28 分钟</td>
+<td style="text-align:center">74.1%</td>
+</tr>
+<tr>
+<td style="text-align:left">256 个 SUMMIT 节点（1536 张 GPU）</td>
+<td style="text-align:center"><strong>14 分钟（211× 加速）</strong></td>
+<td style="text-align:center">74.0%</td>
+</tr>
+</tbody>
+</table></div>
+<p>借助 1536 张 GPU 的分布式训练，该任务的训练时间实现了超过 <strong>200 倍加速</strong>——从接近 2 天缩短至 14 分钟，同时几乎无损保持精度（74.1% → 74.0%）。</p>
+<hr>
+<h2 id="二分布式训练的并行化方法总览slides-1131">二、分布式训练的并行化方法总览（Slides 11–31）</h2>
+<p>分布式训练主要包含四种核心并行化维度（Slide 12）：</p>
+<ol>
+<li><strong>数据并行（Data Parallelism, DP）</strong></li>
+<li><strong>流水线并行（Pipeline Parallelism, PP）</strong></li>
+<li><strong>张量并行（Tensor Parallelism, TP）</strong></li>
+<li><strong>序列并行（Sequence Parallelism, SP）</strong></li>
+</ol>
+<h3 id="21-数据并行slides-1315">2.1 数据并行（Slides 13–15）</h3>
+<ul>
+<li><strong>切分对象</strong>：切分训练数据（Split the data）。</li>
+<li><strong>模型放置</strong>：所有设备（GPU 1, GPU 2, …, GPU $N$）保存<strong>完全相同的完整模型副本（Same model across devices）</strong>，各自处理不同的数据子集。</li>
+</ul>
+<h3 id="22-流水线并行slides-1621">2.2 流水线并行（Slides 16–21）</h3>
+<ul>
+<li>图示引自 CMU 15-849（Jia, 2022）。</li>
+<li><strong>切分对象</strong>：<strong>切分模型（Split the model）</strong>——按网络层将模型划分为多个阶段（Stages），依次放置于 GPU 1, GPU 2, …, GPU $N$ 上。</li>
+<li><strong>数据放置</strong>：仅维护<strong>单份数据流（Single copy of data）</strong>，数据按流水线依次流经各个 GPU 上的模型子段。</li>
+</ul>
+<h3 id="23-张量并行slides-2228">2.3 张量并行（Slides 22–28）</h3>
+<ul>
+<li><strong>切分对象</strong>：在网络层内部对权重张量与激活进行切分，然后同步结果（<strong>Split the activations then sync</strong>）。</li>
+<li>每张 GPU（例如 GPU 1、GPU 2、GPU 3）同时承担同一层的部分通道/神经元计算，并在关键同步点汇总激活，以继续推进至下一层计算。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/lec19_s24.png" alt="Lecture 19 Slide 24：张量并行（Tensor Parallelism）在网络第一层的并行计算示意——将单层神经元/激活划分给 GPU 1、GPU 2、GPU 3 并行计算，并在层末同步。" loading="lazy" /><figcaption>Lecture 19 Slide 24：张量并行（Tensor Parallelism）在网络第一层的并行计算示意——将单层神经元/激活划分给 GPU 1、GPU 2、GPU 3 并行计算，并在层末同步。</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/lec19_s27.png" alt="Lecture 19 Slide 27：张量并行在深层网络中的连续推进示意——逐层在多张 GPU 上切分激活并执行同步，直至输出最终结果。" loading="lazy" /><figcaption>Lecture 19 Slide 27：张量并行在深层网络中的连续推进示意——逐层在多张 GPU 上切分激活并执行同步，直至输出最终结果。</figcaption></figure>
+<h3 id="24-序列并行slides-2931">2.4 序列并行（Slides 29–31）</h3>
+<p>针对长文本训练，Transformer 激活张量的形状为：</p>
+<p>\[
+[\text{Batch Size},\ \text{Tokens},\ \text{Hidden Dimension}]
+\]</p>
+<ul>
+<li><strong>数据并行（Data Parallelism）</strong>：沿 <strong>Batch 维度</strong>切分数据（Splits Batch）。</li>
+<li><strong>序列并行（Sequence Parallelism）</strong>：沿 <strong>Tokens（序列长度）维度</strong>切分数据（Splits Tokens），专门应对长上下文场景（其中 Tokens 长度可超过 <strong>100K</strong>），将同一长序列的不同片段分配至 GPU 1, GPU 2, …, GPU $N$ 上协同训练。</li>
+</ul>
+<hr>
+<h2 id="三数据并行与参数服务器架构slides-3242">三、数据并行与参数服务器架构（Slides 32–42）</h2>
+<h3 id="31-参数服务器parameter-server框架slide-33">3.1 参数服务器（Parameter Server）框架（Slide 33）</h3>
+<p>参考 <em>Scaling Distributed Machine Learning with the Parameter Server</em>（Mu Li et al., 2014），架构图示引自 <em>Deep Gradient Compression</em>（Lin et al., 2018）。参数服务器架构将集群划分为两类不同角色：</p>
+<ul>
+<li><strong>参数服务器（Parameter Server, PS）</strong>：整个训练过程的中心控制器，负责接收来自各工作节点的梯度 $\Delta W$，执行聚合与参数更新，并将聚合后的最新结果发回各工作节点。</li>
+<li><strong>工作节点（Worker Nodes）</strong>：配备硬件加速器与数据集存储的计算节点，负责在各自切分得到的数据分片上计算局部梯度，并将其发送给参数服务器。</li>
+</ul>
+<h3 id="32-参数服务器数据并行的五步工作流slides-3441">3.2 参数服务器数据并行的五步工作流（Slides 34–41）</h3>
+<p>整个基础设施由「参数服务器（维护全局神经网络模型与聚合梯度）」和「工作节点池（每个节点持有本地数据分片、本地模型副本与本地梯度）」组成，每轮迭代循环执行以下 5 个步骤：</p>
+<ol>
+<li><strong>复制/拉取模型（Replicate / Pull）</strong>：将参数服务器上的最新模型权重复制并拉取至每个工作节点，形成本地模型副本（Slide 35）。</li>
+<li><strong>切分训练数据（Split Training Data）</strong>：将训练数据集<strong>随机且均匀地（Randomly but Evenly）</strong>切分并分发至各个工作节点（Slide 36）。</li>
+<li><strong>计算梯度（Compute Gradients）</strong>：各工作节点基于本地模型副本和本地数据分片，独立执行前向与反向传播，计算本地梯度（Slide 37）。</li>
+<li><strong>聚合与同步梯度（Aggregate and Synchronize Gradients / Push &amp; Sum）</strong>：各工作节点将本地梯度推送（Push）至参数服务器，由参数服务器完成求和/平均聚合（Slide 38）。</li>
+<li><strong>执行梯度下降更新参数（Update Model Weights）</strong>：参数服务器利用聚合后的全局梯度执行优化器更新步骤，刷新全局模型权重（Slide 39），随后回到第 1 步拉取最新权重并重复迭代（Slides 40–41）。</li>
+</ol>
+<p>概括为完整流水链路：<strong>Replicate → Split Data → Compute Gradients → Push &amp; Sum → Update</strong>。</p>
+<h3 id="33-单节点训练与分布式训练算法对比slide-42">3.3 单节点训练与分布式训练算法对比（Slide 42）</h3>
+<p><strong>单节点训练（Single Node Training）</strong>：</p>
+<p>对迭代轮次 $i = 0, \dots, T$：</p>
+<ol>
+<li>从数据集中采样批次数据 $x^{(i)}, y^{(i)}$；</li>
+<li>计算梯度：$\nabla w^{(i)} = f(x^{(i)}, y^{(i)}; w^{(i)})$；</li>
+<li>执行梯度下降步：$w^{(i+1)} = w^{(i)} - \eta \nabla w^{(i)}$（原讲义简写为就地更新 $w^{(i)} = w^{(i)} - \eta \nabla w^{(i)}$）。</li>
+</ol>
+<p><strong>分布式训练（Distributed Training，含参数服务器与 $N$ 个工作节点 $j$）</strong>：</p>
+<p>对迭代轮次 $i = 0, \dots, T$：</p>
+<ol>
+<li><strong>同步步骤 1</strong>：从参数服务器复制/拉取最新模型权重（原讲义文字笔误作 <code>Replicate / pull gradients from parameter server</code>，实际语义为拉取全局权重参数 $w^{(i)}$）；</li>
+<li>各节点 $j$ 从数据集中采样本地批次 $x^{(i,j)}, y^{(i,j)}$；</li>
+<li>各节点 $j$ 计算本地梯度：$\nabla w^{(i,j)} = f(x^{(i,j)}, y^{(i,j)}; w^{(i,j)})$；</li>
+<li><strong>同步步骤 2</strong>：将本地梯度 $\nabla w^{(i,j)}$ 推送（Push）至参数服务器并汇总求和/平均得到全局梯度 $\nabla w^{(i)}$；</li>
+<li>在参数服务器上执行参数更新：$w^{(i,j)} = w^{(i,j)} - \eta \nabla w^{(i)}$。</li>
+</ol>
+<p>可以看到，分布式数据并行相比单节点训练引入了<strong>两次跨节点同步步骤（Two synchronization steps）</strong>——参数拉取与梯度推送聚合。</p>
+<hr>
+<h2 id="四通信原语与集合通信算法slides-4366">四、通信原语与集合通信算法（Slides 43–66）</h2>
+<h3 id="41-基础通信原语分类slides-4447">4.1 基础通信原语分类（Slides 44–47）</h3>
+<p>分布式训练中的通信操作（底层通常由 Socket / MPI / Gloo / NCCL 实现）按参与节点拓扑可分为三类：</p>
+<ol>
+<li><strong>一对一通信（One-to-One，Slide 44）</strong>：
+<ul>
+<li><strong>Send &amp; Recv</strong>：将数据从一个进程直接传输到另一个进程（例如节点 <code>n0 -&gt; n3</code>），是最基础的分布式通信原语。</li>
+</ul>
+</li>
+<li><strong>一对多通信（One-to-Many，Slides 45–46）</strong>：
+<ul>
+<li><strong>Scatter（分发）</strong>：由根节点（如节点 0）将一个大张量切分为不同片段，分别发送给其他所有工作节点。</li>
+<li><strong>Gather（收集）</strong>：根节点从所有其他工作节点接收张量并拼接。例如各节点持有 <code>[1]</code>, <code>[2]</code>, <code>[3]</code>, <code>[4]</code>，经 Gather 后根节点得到 <code>[1, 2, 3, 4]</code>。</li>
+<li><strong>Reduce（归约）</strong>：与 Gather 类似，但在聚合过程中执行求和或求平均运算。例如 <code>[1]</code>, <code>[2]</code>, <code>[3]</code>, <code>[4]</code> 经 Reduce（求和）后根节点得到 <code>[1 + 2 + 3 + 4] = [10]</code>。</li>
+<li><strong>Broadcast（广播）</strong>：根节点将完全相同的张量副本发送给其他所有工作节点。</li>
+</ul>
+</li>
+<li><strong>多对多通信（Many-to-Many，Slide 47）</strong>：
+<ul>
+<li><strong>All-Reduce（全归约）</strong>：对所有工作节点的数据执行 Reduce，并使<strong>每个工作节点都获得最终的归约结果</strong>。</li>
+<li><strong>All-Gather（全收集）</strong>：对所有工作节点的数据执行 Gather，并使<strong>每个工作节点都获得完整的拼接结果</strong>。</li>
+</ul>
+</li>
+</ol>
+<h3 id="42-参数服务器中的通信模式与带宽瓶颈slides-4853">4.2 参数服务器中的通信模式与带宽瓶颈（Slides 48–53）</h3>
+<p>设集群中有 $N$ 个训练工作节点（Workers）：</p>
+<ul>
+<li><strong>所用通信原语（Slide 50）</strong>：
+<ul>
+<li><strong>Replicate &amp; Pull</strong>：对应 <strong>Broadcast</strong>（参数服务器向所有 $N$ 个工作节点广播参数）。</li>
+<li><strong>Push &amp; Sum</strong>：对应 <strong>Reduce</strong>（将所有 $N$ 个工作节点的梯度归约平均至参数服务器）。</li>
+</ul>
+</li>
+<li><strong>单节点带宽需求（Slide 52）</strong>：
+<ul>
+<li><strong>Replicate &amp; Pull</strong>：每个 Worker 的带宽需求为 $O(1)$，而中心 Parameter Server 的带宽需求为 $O(N)$。</li>
+<li><strong>Push &amp; Sum</strong>：每个 Worker 的带宽需求为 $O(1)$，而中心 Parameter Server 的带宽需求为 $O(N)$。</li>
+</ul>
+</li>
+<li><strong>核心瓶颈（Slide 53）</strong>：中心参数服务器的通信带宽需求随工作节点数量 $N$ <strong>线性增长</strong>，当集群规模扩大时，参数服务器会迅速成为严重瓶颈。</li>
+<li><strong>破局思路</strong>：能否在<strong>没有中心服务器</strong>的情况下完成梯度聚合？答案正是 <strong>All-Reduce</strong>！</li>
+</ul>
+<h3 id="43-四种分布式聚合方案的演进与对比slides-5457">4.3 四种分布式聚合方案的演进与对比（Slides 54–57）</h3>
+<ol>
+<li>
+<p><strong>朴素串行 All-Reduce（Sequential All-Reduce，Slide 54）</strong>：</p>
+<ul>
+<li>每一步以一个节点 $i$ 为目标执行一次独立的 Reduce（步骤 1 归约至节点 0，步骤 2 归约至节点 1，…，步骤 $N$ 归约至节点 $N-1$）。</li>
+<li>伪代码：<pre><code class="hljs language-text">For i := 0 to N:
+    Allreduce(work[i])   # 讲义中指依次对各目标节点执行单次 Reduce
+</code></pre>
+</li>
+<li>复杂度：<strong>时间 $O(N)$，单节点峰值带宽 $O(N)$，总带宽 $O(N)$</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>环形 All-Reduce（Ring All-Reduce，Slide 55）</strong>：</p>
+<ul>
+<li>将所有工作节点组织为逻辑环，每一步中每个节点仅向相邻节点执行一次点对点发送（Send）和接收合并（Recv &amp; Merge）。</li>
+<li>伪代码：<pre><code class="hljs language-text">For i := 0 to N:
+    send(src=i, dst=(i+1)%N, data=worker[i])
+    obj = recv(src=(i+1)%N, dst=i)
+    worker[i] = merge(obj, worker[i])
+</code></pre>
+</li>
+<li>复杂度：<strong>时间 $O(N)$，单节点峰值带宽降至 $O(1)$（显著优化），总带宽 $O(N)$</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>朴素并行 All-Reduce（Parallel Reduce，Slide 56）</strong>：</p>
+<ul>
+<li>在单一时间步内同时并行发起所有 $N$ 个目标节点的 Reduce 操作。</li>
+<li>伪代码：<pre><code class="hljs language-text">Parallel for i := 0 to N:
+    Allreduce(work[i])
+</code></pre>
+</li>
+<li>复杂度：<strong>时间降至 $O(1)$（显著优化），单节点峰值带宽 $O(N)$，总带宽恶化至 $O(N^2)$</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>四种方案综合对比（Slide 57）</strong>：</p>
+</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">分布式聚合方案</th>
+<th style="text-align:center">通信时间（步数）</th>
+<th style="text-align:center">单节点峰值带宽</th>
+<th style="text-align:center">集群总带宽</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Parameter Server（参数服务器）</td>
+<td style="text-align:center">$O(1)$</td>
+<td style="text-align:center">$O(N)$</td>
+<td style="text-align:center">$O(N)$</td>
+</tr>
+<tr>
+<td style="text-align:left">All-Reduce - Sequential（串行）</td>
+<td style="text-align:center">$O(N)$</td>
+<td style="text-align:center">$O(N)$</td>
+<td style="text-align:center">$O(N)$</td>
+</tr>
+<tr>
+<td style="text-align:left">All-Reduce - Ring（环形）</td>
+<td style="text-align:center">$O(N)$</td>
+<td style="text-align:center"><strong>$O(1)$</strong></td>
+<td style="text-align:center">$O(N)$</td>
+</tr>
+<tr>
+<td style="text-align:left">All-Reduce - Parallel（全并行）</td>
+<td style="text-align:center"><strong>$O(1)$</strong></td>
+<td style="text-align:center">$O(N)$</td>
+<td style="text-align:center">$O(N^2)$</td>
+</tr>
+</tbody>
+</table></div>
+<p>自然引出下一个问题：能否结合 Ring 的低单节点带宽优势与 Parallel 的低步数延迟优势？</p>
+<h3 id="44-递归减半-all-reducerecursive-halving-all-reduceslides-5866">4.4 递归减半 All-Reduce（Recursive Halving All-Reduce，Slides 58–66）</h3>
+<p>源自 Thakur, Rabenseifner &amp; Gropp（2005）<em>Optimization of collective communication operations in MPICH</em>。以 8 个节点（编号 1 至 8）为例，演示超立方体风格的倍距配对交换过程：</p>
+<ul>
+<li><strong>初始状态（Slides 58–59）</strong>：每个节点仅持有自身局部数据（以不同颜色标识）。</li>
+<li><strong>Step 1（Slides 60–61）</strong>：每个节点与偏移量为 <strong>1</strong>（offset = 1）的相邻节点配对交换并归约：<code>(1↔2), (3↔4), (5↔6), (7↔8)</code>。完成后每对节点持有 2 个节点的聚合数据。</li>
+<li><strong>Step 2（Slides 62–63）</strong>：每个节点与偏移量为 <strong>2</strong>（offset = 2）的邻居配对交换并归约：<code>(1↔3), (2↔4), (5↔7), (6↔8)</code>。完成后每组 4 个节点持有 4 个节点的聚合数据。</li>
+<li><strong>Step 3（Slides 64–66）</strong>：每个节点与偏移量为 <strong>4</strong>（offset = 4）的邻居配对交换并归约：<code>(1↔5), (2↔6), (3↔7), (4↔8)</code>。完成后所有 8 个节点均持有全部 8 个节点的完整归约结果。</li>
+</ul>
+<p><strong>核心结论（Slide 66）</strong>：对于 $N$ 个工作节点，递归减半/倍增 All-Reduce 仅需 <strong>$\log_2(N)$ 步</strong>即可完成全部聚合，且每一步每个节点只与一个对端通信。</p>
+<hr>
+<h2 id="五降低数据并行的显存开销zero-1-2-3-与-fsdpslides-6773">五、降低数据并行的显存开销：ZeRO-1 / 2 / 3 与 FSDP（Slides 67–73）</h2>
+<h3 id="51-数据并行的显存冗余危机slides-6869">5.1 数据并行的显存冗余危机（Slides 68–69）</h3>
+<p>以训练超大模型 <strong>GPT-3 175B</strong> 为例：仅以 FP16（每参数 2 字节）存储模型权重就需要：</p>
+<p>\[
+175\text{B} \times 2\text{ Bytes} = 350\text{ GB} > 80\text{ GB（NVIDIA A100 单卡显存上限）}
+\]</p>
+<p>即便是最顶级的 GPU 也无法装下仅模型权重本身；更何况训练过程还必须额外存储<strong>梯度（Gradients）</strong>与<strong>优化器状态（Optimizer States）</strong>。</p>
+<p>在朴素数据并行（Baseline DP）中，$N$ 张 GPU 各自完整保存一份模型权重、梯度和优化器状态，导致严重的 $N$ 倍显存冗余，训练大模型时极易触发显存溢出（OOM）。</p>
+<p>设 $N$ 为 GPU 数量，$\Psi$ 为模型参数量，在混合精度（FP16 权重与梯度 + FP32 Adam 优化器）训练配置下，每参数显存开销构成为：</p>
+<ul>
+<li><strong>模型权重（Weights）</strong>：2 字节（FP16）</li>
+<li><strong>梯度（Gradients）</strong>：2 字节（FP16）</li>
+<li><strong>优化器状态（Optimizer States）</strong>：$K = 12$ 字节（来自 ZeRO 论文定义：FP32 主权重副本 4 字节 + FP32 一阶动量 4 字节 + FP32 二阶方差 4 字节）</li>
+</ul>
+<p>因此，朴素数据并行下每张 GPU 的静态模型状态显存占用为：</p>
+<p>\[
+M_{\text{Baseline}} = (2 + 2 + 12)\Psi = 16\Psi\text{ Bytes}
+\]</p>
+<p>即使在拥有 80 GB 显存的 A100/H100 上，朴素数据并行可训练的最大模型规模也仅为 $80\text{ GB} / 16\text{ Bytes} = \mathbf{5.0\text{B}}$，远低于当时 175B 的 SOTA 规模。</p>
+<h3 id="52-deepspeed-zero-三阶段切分与-pytorch-fsdpslides-7073">5.2 DeepSpeed ZeRO 三阶段切分与 PyTorch FSDP（Slides 70–73）</h3>
+<p>源自微软 <em>ZeRO: Memory Optimizations Toward Training Trillion Parameter Models</em>（Rajbhandari et al., 2019），核心思想是通过在数据并行组内的 $N$ 张 GPU 之间<strong>分片（Partition / Shard）</strong>消除冗余状态：</p>
+<ul>
+<li>
+<p><strong>ZeRO-1（Slide 70）</strong>：切分<strong>优化器状态（Optimizer States）</strong>，每张 GPU 仅维护总参数的 $1/N$ 对应的优化器状态。
+\[
+  M_{\text{ZeRO-1}} = \left(2 + 2 + \frac{12}{N}\right)\Psi\text{ Bytes}
+  \]
+当 $N = 64$ 时，每参数约占 $4.2\text{ Bytes}$，80 GB 显存可训练模型上限提升至 $80\text{ GB} / 4.2\text{ Bytes} \approx \mathbf{19\text{B}}$。</p>
+</li>
+<li>
+<p><strong>ZeRO-2（Slide 71）</strong>：切分<strong>优化器状态 + 梯度（Optimizer States &amp; Gradients）</strong>。
+\[
+  M_{\text{ZeRO-2}} = \left(2 + \frac{2}{N} + \frac{12}{N}\right)\Psi\text{ Bytes}
+  \]
+当 $N = 64$ 时，每参数约占 $2.2\text{ Bytes}$，80 GB 显存可训练模型上限提升至 $80\text{ GB} / 2.2\text{ Bytes} \approx \mathbf{36\text{B}}$。</p>
+</li>
+<li>
+<p><strong>ZeRO-3（Slide 72）</strong>：切分<strong>优化器状态 + 梯度 + 模型权重（Optimizer States, Gradients &amp; Weights）</strong>，彻底消除所有模型状态冗余。
+\[
+  M_{\text{ZeRO-3}} = \left(\frac{2}{N} + \frac{2}{N} + \frac{12}{N}\right)\Psi = \frac{16}{N}\Psi\text{ Bytes}
+  \]
+当 $N = 64$ 时，每参数仅占 $0.25\text{ Bytes}$，80 GB 显存可训练模型上限跃升至 $80\text{ GB} / 0.25\text{ Bytes} = \mathbf{320\text{B}}$。</p>
+</li>
+</ul>
+<p><strong>工程实现（Slide 73）</strong>：在 PyTorch 生态中，ZeRO-3 对应的官方实现即为 <strong>FullyShardedDataParallel（简称 FSDP）</strong>。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方案</th>
+<th style="text-align:left">切分内容</th>
+<th style="text-align:center">单卡显存占用（Bytes）</th>
+<th style="text-align:center">$N=64$ 单参数字节数</th>
+<th style="text-align:center">80 GB 单卡可训最大模型（$N=64$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Baseline DP</td>
+<td style="text-align:left">无切分（全量复制）</td>
+<td style="text-align:center">$(2 + 2 + 12)\Psi$</td>
+<td style="text-align:center">$16.0\text{ B}$</td>
+<td style="text-align:center">$5.0\text{B}$</td>
+</tr>
+<tr>
+<td style="text-align:left">ZeRO-1</td>
+<td style="text-align:left">优化器状态</td>
+<td style="text-align:center">$(2 + 2 + 12/N)\Psi$</td>
+<td style="text-align:center">$\approx 4.2\text{ B}$</td>
+<td style="text-align:center">$19\text{B}$</td>
+</tr>
+<tr>
+<td style="text-align:left">ZeRO-2</td>
+<td style="text-align:left">优化器状态 + 梯度</td>
+<td style="text-align:center">$(2 + 2/N + 12/N)\Psi$</td>
+<td style="text-align:center">$\approx 2.2\text{ B}$</td>
+<td style="text-align:center">$36\text{B}$</td>
+</tr>
+<tr>
+<td style="text-align:left">ZeRO-3 / FSDP</td>
+<td style="text-align:left">优化器状态 + 梯度 + 模型权重</td>
+<td style="text-align:center">$(2/N + 2/N + 12/N)\Psi$</td>
+<td style="text-align:center">$0.25\text{ B}$</td>
+<td style="text-align:center"><strong>$320\text{B}$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="六流水线并行slides-7480">六、流水线并行（Slides 74–80）</h2>
+<h3 id="61-按层切分模型以突破单卡显存限制slide-75">6.1 按层切分模型以突破单卡显存限制（Slide 75）</h3>
+<p>与数据并行切分数据不同，<strong>流水线并行（Pipeline Parallelism, PP）</strong>按层切分模型并将不同层段放置到不同 GPU 上。以 GPT-3 的 350 GB FP16 权重为例，切分到 8 张 GPU 上后，每卡仅需承载：</p>
+<p>\[
+350\text{ GB} / 8\text{ cards} = 43.75\text{ GB} < 80\text{ GB}
+\]</p>
+<p>从而使超大模型能够在多卡集群上顺利部署与训练。</p>
+<figure class="book-figure"><img src="../assets/images/lec19_s75.png" alt="Lecture 19 Slide 75：流水线并行（Pipeline Parallelism）将 GPT-3 模型按层均匀切分至 8 张 GPU，单卡权重显存由 350 GB 降至 43.75 GB（小于 A100 的 80 GB 显存上限）。" loading="lazy" /><figcaption>Lecture 19 Slide 75：流水线并行（Pipeline Parallelism）将 GPT-3 模型按层均匀切分至 8 张 GPU，单卡权重显存由 350 GB 降至 43.75 GB（小于 A100 的 80 GB 显存上限）。</figcaption></figure>
+<h3 id="62-朴素流水线并行的设备利用率困境slides-7678">6.2 朴素流水线并行的设备利用率困境（Slides 76–78）</h3>
+<p>参考 <em>GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism</em>（Huang et al., 2018），以 4 层网络（分布在 4 张设备上）为例，记 $F_k$ 为第 $k$ 层前向传播、$B_k$ 为第 $k$ 层反向传播：</p>
+<ul>
+<li><strong>执行流程</strong>：依次串行执行 $F_0 \to F_1 \to F_2 \to F_3 \to B_3 \to B_2 \to B_1 \to B_0 \to \text{Update}$。</li>
+<li><strong>严重缺陷（Slides 77–78）</strong>：在任意时刻，<strong>仅有一张设备处于计算状态</strong>，其余 3 张设备全部处于空闲等待（Idle / 气泡 Bubble）状态。在这个 4 层网络的例子中，理论设备利用率仅为 <strong>$25\%$</strong>，资源浪费极为严重！</li>
+</ul>
+<h3 id="63-gpipe微批次micro-batch流水线并行slides-7980">6.3 GPipe：微批次（Micro-Batch）流水线并行（Slides 79–80）</h3>
+<ul>
+<li><strong>核心思想</strong>：将单个大 Batch 拆分为多个更小的 <strong>微批次（Micro-batches）</strong>。例如将形状为 <code>[16, 10, 512]</code> 的输入张量拆分为 4 个 <code>[4, 10, 512]</code> 的微批次。</li>
+<li><strong>可行性动机</strong>：在同一个 Batch 的计算完成并执行 Update 之前，模型权重保持不变，因此可以将不同微批次的前向传播（$F_{k,0}, F_{k,1}, F_{k,2}, F_{k,3}$）和反向传播（$B_{k,3}, B_{k,2}, B_{k,1}, B_{k,0}$）在各阶段之间以流水线方式重叠执行，最后统一聚合梯度并执行一次 Update。</li>
+<li><strong>加速效果（Slide 80）</strong>：在 4 阶段流水线 + 4 微批次的配置下，设备利用率从朴素实现的 <strong>25%</strong> 提升至 <strong>57%</strong>（约 <strong>2.3×–2.5×</strong> 提升）。微批次数量（chunks）越多，流水线气泡占比越小，设备利用率越高。</li>
+</ul>
+<hr>
+<h2 id="七张量并行slides-8190">七、张量并行（Slides 81–90）</h2>
+<h3 id="71-动机与-megatron-lm-细粒度层内切分slides-8283">7.1 动机与 Megatron-LM 细粒度层内切分（Slides 82–83）</h3>
+<p>即便采用微批次优化，流水线并行仍存在不可避免的流水线气泡（GPU 空闲时间）。为了在保持低显存占用的同时进一步压榨算力利用率，<strong>张量并行（Tensor Parallelism, TP）</strong>（源自 <em>Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism</em>, Shoeybi et al., 2019）采用了更细粒度的<strong>层内切分</strong>策略：</p>
+<ul>
+<li>将单个权重张量 $A$ 切分为 $N$ 块 $[A_1, A_2, \dots, A_N]$，在多张 GPU 上并行完成矩阵乘法：
+\[
+  Y = X A = X [A_1, A_2, A_3] = [X A_1, X A_2, X A_3] = [Y_1, Y_2, Y_3]
+  \]</li>
+<li>在 Megatron-LM 计算图中，使用一对共轭算子 $f$ 和 $g$ 来表示前向与反向传播中的同步原语（Identity 与 All-Reduce），使参数和蓝色激活部分高效切分于多张 GPU 之上。</li>
+</ul>
+<h3 id="72-前馈网络ffn的两层交替切分策略slides-8487">7.2 前馈网络（FFN）的两层交替切分策略（Slides 84–87）</h3>
+<p>以具体的连续两层矩阵乘法 <code>[1, 2] @ [2, 6] @ [6, 2]</code> 在 2 张 GPU 上切分为例：</p>
+<ol>
+<li>
+<p><strong>第一层 Linear：按列并行切分（Column Parallel，Slides 84–85）</strong>：</p>
+<ul>
+<li>将第一个权重矩阵 $A \in \mathbb{R}^{2 \times 6}$ 按列切分为 $A_1, A_2 \in \mathbb{R}^{2 \times 3}$。</li>
+<li>使用 <strong>Broadcast</strong> 将输入 $X \in \mathbb{R}^{1 \times 2}$ 复制到所有设备。</li>
+<li>两张 GPU 并行计算局部输出 $Y_1 = X A_1 \in \mathbb{R}^{1 \times 3}$ 和 $Y_2 = X A_2 \in \mathbb{R}^{1 \times 3}$（若中间有逐元素非线性激活函数如 GeLU，可直接在各卡局部独立计算）。</li>
+</ul>
+</li>
+<li>
+<p><strong>第二层 Linear：按行并行切分（Row Parallel，Slide 86）</strong>：</p>
+<ul>
+<li>将第二个权重矩阵 $B \in \mathbb{R}^{6 \times 2}$ 按行切分为 $B_1, B_2 \in \mathbb{R}^{3 \times 2}$。</li>
+<li>两张 GPU 直接接收上一层留在本地的 $Y_1, Y_2$，<strong>无需任何中间通信</strong>，分别计算局部结果 $Z_1 = Y_1 B_1$ 与 $Z_2 = Y_2 B_2$。</li>
+<li>最后通过一次 <strong>All-Reduce（求和）</strong> 将 $Z_1$ 与 $Z_2$ 汇总得到完整的最终输出 $Z = Z_1 + Z_2 \in \mathbb{R}^{1 \times 2}$。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键设计收益（Slide 87）</strong>：第一层 GEMM 按列切分、第二层 GEMM 按行切分，使得第二层可以直接消费第一层的切分输出而省去中间通信。只要通信不成为瓶颈，所有 GPU 均能保持接近 100% 的计算利用率。</p>
+<h3 id="73-自注意力层self-attention的张量并行切分slides-8890">7.3 自注意力层（Self-Attention）的张量并行切分（Slides 88–90）</h3>
+<p>自注意力模块利用多头注意力（Multi-Head Attention）各头相互独立的天然结构，同样采用「先列后行」的配对切分方案：</p>
+<ol>
+<li><strong>QKV 投影层：按列切分（Slide 88）</strong>：
+<ul>
+<li>将 $W_Q, W_K, W_V$ 矩阵沿列维度切分为 $(Q_1, Q_2), (K_1, K_2), (V_1, V_2)$（等价于按注意力头切分）。</li>
+<li>输入 $X$ 通过 Broadcast 分发至各设备，各设备本地并行计算对应的 $(Q'_1, K'_1, V'_1)$ 和 $(Q'_2, K'_2, V'_2)$。</li>
+</ul>
+</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/lec19_s88.png" alt="Lecture 19 Slide 88：张量并行在 Self-Attention 中对 QKV 投影层的按列切分（Column Parallel）示意图——输入 X 广播至各卡，按注意力头并行计算局部 Q'、K'、V'。" loading="lazy" /><figcaption>Lecture 19 Slide 88：张量并行在 Self-Attention 中对 QKV 投影层的按列切分（Column Parallel）示意图——输入 X 广播至各卡，按注意力头并行计算局部 Q'、K'、V'。</figcaption></figure>
+<ol start="2">
+<li>
+<p><strong>局部注意力计算（Slide 89）</strong>：</p>
+<ul>
+<li>各设备直接在本地独立计算各自注意力头的 $\text{Softmax}(Q'_i K'_i{}^\top) V'_i$，输出局部结果 $Y_1, Y_2$，<strong>全程零额外通信</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>输出投影层（Output Projection）：按行切分（Slide 90）</strong>：</p>
+<ul>
+<li>将输出投影矩阵 $B$ 按行切分为 $B_1, B_2$。</li>
+<li>各设备无须同步即可并行计算 $Z_1 = Y_1 B_1$ 与 $Z_2 = Y_2 B_2$，最终仅需一次 <strong>All-Reduce</strong> 即可汇总得到完整输出 $Z = Z_1 + Z_2$。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="八序列并行slides-9196">八、序列并行（Slides 91–96）</h2>
+<h3 id="81-序列并行的核心挑战slide-92">8.1 序列并行的核心挑战（Slide 92）</h3>
+<p>在超长上下文训练中，将输入张量沿序列（Token）维度切分到多张 GPU：</p>
+<ul>
+<li><strong>在全连接层（FC / FFN）中</strong>：不同 Token 之间彼此独立，序列并行在计算行为上<strong>与数据并行完全等价</strong>，无需跨卡通信。</li>
+<li><strong>在注意力层（Attention）中</strong>：每个 Query Token 必须与<strong>全部序列</strong>的 Key 和 Value 计算相似度，而这些 Keys 和 Values 分散在不同的 GPU 上，因此序列并行在 Attention 层的实现极具挑战性。</li>
+</ul>
+<h3 id="82-方案一deepspeed-ulysses在注意力层重切分维度slide-93">8.2 方案一：DeepSpeed Ulysses——在注意力层重切分维度（Slide 93）</h3>
+<p>源自 <em>DeepSpeed Ulysses: System Optimizations for Enabling Training of Extreme Long Sequence Transformer Models</em>（Jacobs et al., 2023）：</p>
+<ul>
+<li><strong>FC 层切分方式</strong>：按 <strong>Token（序列维）</strong>切分——GPU 1 持有 Token 1 的全部头，GPU 2 持有 Token 2 的全部头，GPU 3 持有 Token 3 的全部头。</li>
+<li><strong>进入 Attention 前的重排通信</strong>：通过一次 <strong>All-to-All 集合通信</strong>，将张量布局从「按 Token 切分」转换为「按 <strong>Head（注意力头维）</strong>切分」：
+<ul>
+<li>GPU 1 收集到所有 Token（Token 1, 2, 3）对应的 Head 1 的 $Q, K, V$；</li>
+<li>GPU 2 收集到所有 Token 对应的 Head 2 的 $Q, K, V$；</li>
+<li>GPU 3 收集到所有 Token 对应的 Head 3 的 $Q, K, V$。</li>
+</ul>
+</li>
+<li><strong>局部 Attention 计算与逆重排</strong>：每张 GPU 即可在本地对所负责的注意力头独立计算完整序列的 Attention（无需再通信），计算完成后再通过一次 All-to-All 还原为按 Token 切分，送入后续 FC 层。</li>
+<li><strong>约束条件</strong>：$\#\text{GPUs} = \#\text{Partitions of Sequences} = \#\text{Partitions of Heads}$（并行度受限于注意力头总数）。</li>
+</ul>
+<h3 id="83-方案二ring-attention分块环形传递与计算通信重叠slides-9496">8.3 方案二：Ring Attention——分块环形传递与计算通信重叠（Slides 94–96）</h3>
+<p>源自 <em>Ring Attention with Blockwise Transformers for Near-Infinite Context</em>（Liu et al., 2023）：</p>
+<ul>
+<li>每张 GPU 始终固定持有自身负责的 Query 分块（GPU 1 持有 $Q_1$，GPU 2 持有 $Q_2$，GPU 3 持有 $Q_3$）。</li>
+<li>各卡将自身持有的 $(K, V)$ 分块组成一个环形队列，在<strong>执行当前块注意力计算的同时，异步沿环将 $(K, V)$ 发送给下一张 GPU（Sending keys &amp; values while computing）</strong>：
+<ul>
+<li><strong>第 1 步（Slide 94）</strong>：GPU 1 计算 $(Q_1, KV_1)$，GPU 2 计算 $(Q_2, KV_2)$，GPU 3 计算 $(Q_3, KV_3)$；同时沿环发送本地 $KV$ 块。</li>
+<li><strong>第 2 步（Slide 95）</strong>：GPU 1 计算 $(Q_1, KV_2)$，GPU 2 计算 $(Q_2, KV_3)$，GPU 3 计算 $(Q_3, KV_1)$；同时继续传递 $KV$ 块。</li>
+<li><strong>第 3 步（Slide 96）</strong>：GPU 1 计算 $(Q_1, KV_3)$，GPU 2 计算 $(Q_2, KV_1)$，GPU 3 计算 $(Q_3, KV_2)$。</li>
+</ul>
+</li>
+<li>经过 $N$ 轮环传后，每张 GPU 都完成了本地 $Q_i$ 与全局所有 $KV$ 块的完整注意力计算，同时实现了通信延迟对计算的充分隐藏，并且不再受注意力头数量的限制。</li>
+</ul>
+<hr>
+<h2 id="九课程总结与参考文献slides-97103">九、课程总结与参考文献（Slides 97–103）</h2>
+<h3 id="91-本讲核心要点回顾slides-97102">9.1 本讲核心要点回顾（Slides 97–102）</h3>
+<ol>
+<li><strong>四大并行范式对比（Slide 97）</strong>：
+<ul>
+<li><strong>数据并行与序列并行</strong>：切分数据（分别切分 Batch 维与 Token 维）。</li>
+<li><strong>流水线并行</strong>：按网络层（Layer）切分模型。</li>
+<li><strong>张量并行</strong>：按层内权重张量（Tensor）切分模型。</li>
+</ul>
+</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/lec19_s97.png" alt="Lecture 19 Slide 97：分布式训练四大并行范式全景总结——数据并行/序列并行切分数据、流水线并行按层切分模型、张量并行按张量切分模型。" loading="lazy" /><figcaption>Lecture 19 Slide 97：分布式训练四大并行范式全景总结——数据并行/序列并行切分数据、流水线并行按层切分模型、张量并行按张量切分模型。</figcaption></figure>
+<ol start="2">
+<li><strong>通信原语与高效集合通信（Slides 98–99）</strong>：理解 Send/Recv、Scatter/Gather、Reduce/Broadcast、All-Reduce/All-Gather，以及去中心化的 <strong>Ring All-Reduce</strong>（峰值单卡带宽 $O(1)$）与 <strong>Recursive Halving All-Reduce</strong>（$\log_2 N$ 通信步数）。</li>
+<li><strong>数据并行显存优化（Slide 100）</strong>：<strong>ZeRO-1 / ZeRO-2 / ZeRO-3（及 PyTorch FSDP）</strong> 通过逐级分片优化器状态、梯度与模型权重，在 64 张 80 GB GPU 上将最大可训练模型规模从 5B 提升至 19B / 36B / 320B。</li>
+<li><strong>模型并行工程实现（Slide 101）</strong>：利用 GPipe 微批次机制降低流水线气泡、利用 Megatron-LM「先列后行」张量切分消除冗余通信，以及利用 Ulysses 与 Ring Attention 突破超长序列训练瓶颈。</li>
+</ol>
+<h3 id="92-参考文献slide-103">9.2 参考文献（Slide 103）</h3>
+<ol>
+<li>Lin, J., Gan, C., &amp; Han, S. (2019). <em>TSM: Temporal Shift Module for Efficient Video Understanding</em>. ICCV 2019.</li>
+<li>Li, M., Andersen, D. G., Park, J. W., et al. (2014). <em>Scaling Distributed Machine Learning with the Parameter Server</em>. OSDI 2014.</li>
+<li>Thakur, R., Rabenseifner, R., &amp; Gropp, W. (2005). <em>Optimization of Collective Communication Operations in MPICH</em>. IJHPCA 2005.</li>
+<li>Huang, Y., Cheng, Y., Bapna, A., et al. (2018). <em>GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism</em>. NeurIPS 2019.</li>
+<li>Li, S., Liu, H., Bian, Z., et al. (2021). <em>Colossal-AI: A Unified Deep Learning System For Large-Scale Parallel Training</em>.</li>
+<li>Shoeybi, M., Patwary, M., Puri, R., et al. (2019). <em>Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism</em>.</li>
+<li>Rajbhandari, S., Rasley, J., Ruwase, O., &amp; He, Y. (2019). <em>ZeRO: Memory Optimizations Toward Training Trillion Parameter Models</em>. SC 2020.</li>
+<li>Jacobs, S. A., Tanaka, M., Zhang, C., et al. (2023). <em>DeepSpeed Ulysses: System Optimizations for Enabling Training of Extreme Long Sequence Transformer Models</em>.</li>
+<li>Liu, H., Zaharia, M., &amp; Abbeel, P. (2023). <em>Ring Attention with Blockwise Transformers for Near-Infinite Context</em>. ICLR 2024.</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec18/"><span class="pager-dir">← 上一节 (Lec 18)</span><span class="pager-title">L18 扩散模型加速（下）</span></a>
+        <a class="pager-card next" href="../lec20/"><span class="pager-dir">下一节 (Lec 20) →</span><span class="pager-title">L20 分布式训练（下）</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#课程大纲slides-13">课程大纲（Slides 1–3）</a></li><li class="toc-h2"><a href="#一背景与动机slides-410">一、背景与动机（Slides 4–10）</a></li><li class="toc-h3"><a href="#11-模型规模持续膨胀从视觉到自然语言处理">1.1 模型规模持续膨胀：从视觉到自然语言处理</a></li><li class="toc-h3"><a href="#12-单卡训练的时间瓶颈与分布式训练的必要性">1.2 单卡训练的时间瓶颈与分布式训练的必要性</a></li><li class="toc-h3"><a href="#13-大规模分布式训练实例summit-超算上的-tsm-视频训练">1.3 大规模分布式训练实例：SUMMIT 超算上的 TSM 视频训练</a></li><li class="toc-h2"><a href="#二分布式训练的并行化方法总览slides-1131">二、分布式训练的并行化方法总览（Slides 11–31）</a></li><li class="toc-h3"><a href="#21-数据并行slides-1315">2.1 数据并行（Slides 13–15）</a></li><li class="toc-h3"><a href="#22-流水线并行slides-1621">2.2 流水线并行（Slides 16–21）</a></li><li class="toc-h3"><a href="#23-张量并行slides-2228">2.3 张量并行（Slides 22–28）</a></li><li class="toc-h3"><a href="#24-序列并行slides-2931">2.4 序列并行（Slides 29–31）</a></li><li class="toc-h2"><a href="#三数据并行与参数服务器架构slides-3242">三、数据并行与参数服务器架构（Slides 32–42）</a></li><li class="toc-h3"><a href="#31-参数服务器parameter-server框架slide-33">3.1 参数服务器（Parameter Server）框架（Slide 33）</a></li><li class="toc-h3"><a href="#32-参数服务器数据并行的五步工作流slides-3441">3.2 参数服务器数据并行的五步工作流（Slides 34–41）</a></li><li class="toc-h3"><a href="#33-单节点训练与分布式训练算法对比slide-42">3.3 单节点训练与分布式训练算法对比（Slide 42）</a></li><li class="toc-h2"><a href="#四通信原语与集合通信算法slides-4366">四、通信原语与集合通信算法（Slides 43–66）</a></li><li class="toc-h3"><a href="#41-基础通信原语分类slides-4447">4.1 基础通信原语分类（Slides 44–47）</a></li><li class="toc-h3"><a href="#42-参数服务器中的通信模式与带宽瓶颈slides-4853">4.2 参数服务器中的通信模式与带宽瓶颈（Slides 48–53）</a></li><li class="toc-h3"><a href="#43-四种分布式聚合方案的演进与对比slides-5457">4.3 四种分布式聚合方案的演进与对比（Slides 54–57）</a></li><li class="toc-h3"><a href="#44-递归减半-all-reducerecursive-halving-all-reduceslides-5866">4.4 递归减半 All-Reduce（Recursive Halving All-Reduce，Slides 58–66）</a></li><li class="toc-h2"><a href="#五降低数据并行的显存开销zero-1-2-3-与-fsdpslides-6773">五、降低数据并行的显存开销：ZeRO-1 / 2 / 3 与 FSDP（Slides 67–73）</a></li><li class="toc-h3"><a href="#51-数据并行的显存冗余危机slides-6869">5.1 数据并行的显存冗余危机（Slides 68–69）</a></li><li class="toc-h3"><a href="#52-deepspeed-zero-三阶段切分与-pytorch-fsdpslides-7073">5.2 DeepSpeed ZeRO 三阶段切分与 PyTorch FSDP（Slides 70–73）</a></li><li class="toc-h2"><a href="#六流水线并行slides-7480">六、流水线并行（Slides 74–80）</a></li><li class="toc-h3"><a href="#61-按层切分模型以突破单卡显存限制slide-75">6.1 按层切分模型以突破单卡显存限制（Slide 75）</a></li><li class="toc-h3"><a href="#62-朴素流水线并行的设备利用率困境slides-7678">6.2 朴素流水线并行的设备利用率困境（Slides 76–78）</a></li><li class="toc-h3"><a href="#63-gpipe微批次micro-batch流水线并行slides-7980">6.3 GPipe：微批次（Micro-Batch）流水线并行（Slides 79–80）</a></li><li class="toc-h2"><a href="#七张量并行slides-8190">七、张量并行（Slides 81–90）</a></li><li class="toc-h3"><a href="#71-动机与-megatron-lm-细粒度层内切分slides-8283">7.1 动机与 Megatron-LM 细粒度层内切分（Slides 82–83）</a></li><li class="toc-h3"><a href="#72-前馈网络ffn的两层交替切分策略slides-8487">7.2 前馈网络（FFN）的两层交替切分策略（Slides 84–87）</a></li><li class="toc-h3"><a href="#73-自注意力层self-attention的张量并行切分slides-8890">7.3 自注意力层（Self-Attention）的张量并行切分（Slides 88–90）</a></li><li class="toc-h2"><a href="#八序列并行slides-9196">八、序列并行（Slides 91–96）</a></li><li class="toc-h3"><a href="#81-序列并行的核心挑战slide-92">8.1 序列并行的核心挑战（Slide 92）</a></li><li class="toc-h3"><a href="#82-方案一deepspeed-ulysses在注意力层重切分维度slide-93">8.2 方案一：DeepSpeed Ulysses——在注意力层重切分维度（Slide 93）</a></li><li class="toc-h3"><a href="#83-方案二ring-attention分块环形传递与计算通信重叠slides-9496">8.3 方案二：Ring Attention——分块环形传递与计算通信重叠（Slides 94–96）</a></li><li class="toc-h2"><a href="#九课程总结与参考文献slides-97103">九、课程总结与参考文献（Slides 97–103）</a></li><li class="toc-h3"><a href="#91-本讲核心要点回顾slides-97102">9.1 本讲核心要点回顾（Slides 97–102）</a></li><li class="toc-h3"><a href="#92-参考文献slide-103">9.2 参考文献（Slide 103）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

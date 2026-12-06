@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 03：模型剪枝 I——粒度、重要性准则与结构化/非结构化稀疏 · 讲义精译版 · MIT 6.5940 (2026)</title>
+  <meta name="description" content="Fine-grained / Pattern / N:M（2:4）/ Channel 剪枝与权重幅值/梯度度量" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">MIT 6.5940 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec03/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/mit-65940-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与高效 AI 版图</span></a>
+<div class="sidebar-group-title">模块 I · 压缩与高效设计（L01–L09）</div>
+<a class="nav-link" href="../lec01/"><span class="nav-part">Lec 01</span><span>L01 导论与高效计算全景</span></a>
+<a class="nav-link" href="../lec02/"><span class="nav-part">Lec 02</span><span>L02 神经网络计算基础</span></a>
+<a class="nav-link active" href="../lec03/"><span class="nav-part">Lec 03</span><span>L03 剪枝与稀疏化（上）</span></a>
+<a class="nav-link" href="../lec04/"><span class="nav-part">Lec 04</span><span>L04 剪枝与稀疏加速（下）</span></a>
+<a class="nav-link" href="../lec05/"><span class="nav-part">Lec 05</span><span>L05 模型量化（上）</span></a>
+<a class="nav-link" href="../lec06/"><span class="nav-part">Lec 06</span><span>L06 模型量化（下）</span></a>
+<a class="nav-link" href="../lec07/"><span class="nav-part">Lec 07</span><span>L07 神经架构搜索（上）</span></a>
+<a class="nav-link" href="../lec08/"><span class="nav-part">Lec 08</span><span>L08 神经架构搜索（下）</span></a>
+<a class="nav-link" href="../lec09/"><span class="nav-part">Lec 09</span><span>L09 知识蒸馏与高效结构</span></a>
+<div class="sidebar-group-title">模块 II · 端侧引擎与 LLM 系统（L10–L15）</div>
+<a class="nav-link" href="../lec10/"><span class="nav-part">Lec 10</span><span>L10 MCUNet 与微控制器 AI</span></a>
+<a class="nav-link" href="../lec11/"><span class="nav-part">Lec 11</span><span>L11 TinyEngine 推理引擎</span></a>
+<a class="nav-link" href="../lec12/"><span class="nav-part">Lec 12</span><span>L12 Transformer 与 LLM</span></a>
+<a class="nav-link" href="../lec13/"><span class="nav-part">Lec 13</span><span>L13 LLM 高效推理部署</span></a>
+<a class="nav-link" href="../lec14/"><span class="nav-part">Lec 14</span><span>L14 LLM 后训练与微调</span></a>
+<a class="nav-link" href="../lec15/"><span class="nav-part">Lec 15</span><span>L15 长上下文 LLM 系统</span></a>
+<div class="sidebar-group-title">模块 III · 多模态、扩散与分布式（L16–L20 + Lab）</div>
+<a class="nav-link" href="../lec16/"><span class="nav-part">Lec 16</span><span>L16 视觉 Transformer</span></a>
+<a class="nav-link" href="../lec17/"><span class="nav-part">Lec 17</span><span>L17 扩散模型加速（上）</span></a>
+<a class="nav-link" href="../lec18/"><span class="nav-part">Lec 18</span><span>L18 扩散模型加速（下）</span></a>
+<a class="nav-link" href="../lec19/"><span class="nav-part">Lec 19</span><span>L19 分布式训练（上）</span></a>
+<a class="nav-link" href="../lec20/"><span class="nav-part">Lec 20</span><span>L20 分布式训练（下）</span></a>
+<a class="nav-link" href="../lab1/"><span class="nav-part">Lab 1</span><span>Lab 1 GPU 基础与源码</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Lec 03 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 03：模型剪枝 I——粒度、重要性准则与结构化/非结构化稀疏</h1>
+        <p class="chapter-subtitle">Fine-grained / Pattern / N:M（2:4）/ Channel 剪枝与权重幅值/梯度度量</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://hanlab.mit.edu/courses/2026-fall-65940" target="_blank" rel="noopener">MIT 6.5940 · Prof. Song Han (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec03/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲是 MIT 6.5940（TinyML and Efficient AI Computing，主讲人：Song Han 教授）第一部分“高效推理（Efficient Inference）”的开篇核心课程：<strong>神经网络剪枝与稀疏化（Pruning and Sparsity, Part I）</strong>。课程共 71 页讲义，从底层芯片访存能耗瓶颈出发，系统建立模型剪枝的数学形式化定义、生物神经科学启示与历史演进，并深入剖析<strong>剪枝粒度（Pruning Granularity）</strong>与<strong>剪枝准则（Pruning Criterion）</strong>两大核心设计维度。</p>
+<hr>
+<h2 id="一课程定位与底层动机访存昂贵的硬件现实">一、课程定位与底层动机：访存昂贵的硬件现实</h2>
+<h3 id="11-高效推理模块总览slides-12">1.1 高效推理模块总览（Slides 1–2）</h3>
+<p>本课程第一部分“高效推理（Efficient Inference）”围绕四大核心压缩与加速技术展开：<strong>剪枝（Pruning）</strong>、<strong>量化（Quantization）</strong>、<strong>神经架构搜索（Neural Architecture Search, NAS）</strong>与<strong>知识蒸馏（Knowledge Distillation）</strong>，随后延伸至微控制器级部署（MCUNet）与端侧高效推理引擎（TinyEngine）。</p>
+<figure class="book-figure"><img src="../assets/images/lec03_s02.png" alt="Lecture 3 Slide 2：课程第一部分“高效推理”知识版图与教学进度，展示剪枝、量化、NAS 与知识蒸馏四大支柱" loading="lazy" /><figcaption>Lecture 3 Slide 2：课程第一部分“高效推理”知识版图与教学进度，展示剪枝、量化、NAS 与知识蒸馏四大支柱</figcaption></figure>
+<h3 id="12-访存能耗瓶颈数据搬运远比计算昂贵slides-34">1.2 访存能耗瓶颈：数据搬运远比计算昂贵（Slides 3–4）</h3>
+<p>为何必须压缩神经网络的权重与连接？核心矛盾在于现代计算系统的<strong>访存墙（Memory Wall）</strong>与能耗鸿沟：<strong>更多的数据搬运 $\rightarrow$ 更多的内存访问 $\rightarrow$ 急剧攀升的能耗</strong>。</p>
+<p>根据 Mark Horowitz 在 IEEE ISSCC 2014 经典论文 <em>Computing's Energy Problem (and What We Can Do About it)</em> 给出的 45nm 工艺、0.9V 供电电压下各类基本操作的估算能耗：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">基本操作（45nm, 0.9V）</th>
+<th style="text-align:center">单次操作能耗 [pJ]</th>
+<th style="text-align:center">相对能耗基准（对比 32-bit Int ADD）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">32-bit 整数加法（int ADD）</td>
+<td style="text-align:center">0.1</td>
+<td style="text-align:center">$1\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">32-bit 浮点加法（float ADD）</td>
+<td style="text-align:center">0.9</td>
+<td style="text-align:center">$9\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">32-bit 寄存器堆访问（Register File）</td>
+<td style="text-align:center">1.0</td>
+<td style="text-align:center">$10\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">32-bit 整数乘法（int MULT）</td>
+<td style="text-align:center">3.1</td>
+<td style="text-align:center">$31\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">32-bit 浮点乘法（float MULT）</td>
+<td style="text-align:center">3.7</td>
+<td style="text-align:center">$37\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">32-bit 片上缓存访问（SRAM Cache）</td>
+<td style="text-align:center">5.0</td>
+<td style="text-align:center">$50\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">32-bit 片外主存访问（DRAM Memory）</td>
+<td style="text-align:center"><strong>640.0</strong></td>
+<td style="text-align:center"><strong>$6400\times$（约为 32-bit 整数乘法的 $200\times$）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>一次片外 DRAM 访问消耗的能量约是一次 32 位整数乘法能耗的 <strong>200 倍</strong>、片上 SRAM 访问的 <strong>128 倍</strong>。对于参数量动辄数千万乃至数千亿的深度神经网络而言，倘若模型无法驻留片上 SRAM，频繁从 DRAM 搬运权重将迅速耗尽移动与边缘设备的电池电量。因此，降低模型参数量与访存次数是提升深度学习能效的根本途径。</p>
+<hr>
+<h2 id="二神经网络剪枝概述slides-522">二、神经网络剪枝概述（Slides 5–22）</h2>
+<h3 id="21-剪枝的五大核心问题与数学形式化slides-511">2.1 剪枝的五大核心问题与数学形式化（Slides 5–11）</h3>
+<p>神经网络剪枝（Neural Network Pruning）旨在通过移除冗余的<strong>突触（synapses，即权重连接）</strong>与<strong>神经元（neurons，即节点/通道）</strong>来缩小网络规模。整个剪枝体系可拆解为五个核心问题：</p>
+<ol>
+<li><strong>剪枝入门（Introduction to Pruning）</strong>：什么是剪枝？如何进行数学建模？</li>
+<li><strong>确定剪枝粒度（Pruning Granularity）</strong>：应当以何种稀疏模式（pattern）裁剪网络？</li>
+<li><strong>确定剪枝准则（Pruning Criterion）</strong>：应当裁剪哪些突触或神经元？</li>
+<li><strong>确定剪枝比例（Pruning Ratio）</strong>：每一层的目标稀疏度（如 30%、50%、70%）应当如何设定？</li>
+<li><strong>微调与重训练（Fine-tune/Train Pruned NN）</strong>：如何恢复并提升剪枝后模型的精度？</li>
+</ol>
+<p>本讲重点聚焦前三个问题（概述、粒度、准则），后两个问题与系统硬件支持将在 Lecture 04 中展开。</p>
+<p><strong>数学形式化定义（Slide 6）</strong>：</p>
+<p>常规神经网络训练求解的是无约束（或正则化）权重优化问题：</p>
+<p>\[\arg\min_{\mathbf{W}} L(\mathbf{x}; \mathbf{W})\]</p>
+<p>而神经网络剪枝可形式化为带 $L_0$ 范数稀疏约束的优化问题：</p>
+<p>\[\arg\min_{\mathbf{W}_P} L(\mathbf{x}; \mathbf{W}_P) \quad \text{subject to} \quad \|\mathbf{W}_P\|_0 \le N\]</p>
+<p>其中：</p>
+<ul>
+<li>$L$ 表示神经网络训练的目标损失函数；</li>
+<li>$\mathbf{x}$ 表示输入数据；</li>
+<li>$\mathbf{W}$ 表示原始稠密权重，$\mathbf{W}_P$ 表示剪枝后的稀疏权重；</li>
+<li>$\|\mathbf{W}_P\|_0$ 计算 $\mathbf{W}_P$ 中<strong>非零元素的个数</strong>；</li>
+<li>$N$ 表示目标保留的非零参数上限（讲义 Slide 6 正文亦记作 $\|\mathbf{W}_P\|_0 < N$，图示框内为 $\|\mathbf{W}_P\|_0 \le N$）。</li>
+</ul>
+<h3 id="22-神经科学启示人脑中的突触剪枝slide-12">2.2 神经科学启示：人脑中的突触剪枝（Slide 12）</h3>
+<p>剪枝并非纯粹的工程技巧，而是生物大脑发育的普遍规律。神经科学家 Peter Huttenlocher（1931–2013，<em>Nature</em> 2013；Drachman DA, <em>Neurology</em> 2004）的研究表明，人类大脑皮层神经元的突触密度随年龄呈现先激增后大幅裁剪的趋势：</p>
+<ul>
+<li><strong>新生儿（Newborn）</strong>：平均每个神经元约有 <strong>2,500 个突触</strong>；</li>
+<li><strong>2–4 岁幼儿期</strong>：突触快速增殖至峰值，平均每个神经元约有 <strong>15,000 个突触</strong>；</li>
+<li><strong>青春期至成年（Adolescence $\rightarrow$ Adult）</strong>：经过大规模突触修剪，稳定在每个神经元约 <strong>7,000 个突触</strong>（约裁剪了一半以上的冗余连接）。</li>
+</ul>
+<h3 id="23-剪枝流程精度曲线与经典模型压缩效果slides-1319">2.3 剪枝流程、精度曲线与经典模型压缩效果（Slides 13–19）</h3>
+<p>自 Yann LeCun 等人提出 <em>Optimal Brain Damage</em>（NeurIPS 1989）以及 Song Han 等人提出 <em>Learning Both Weights and Connections for Efficient Neural Network</em>（NeurIPS 2015）以来，现代深度学习剪枝形成了经典的三步管线：</p>
+<ol>
+<li><strong>训练连接性（Train Connectivity）</strong>：先正常训练原始稠密网络，学习重要连接；</li>
+<li><strong>裁剪连接（Prune Connections）</strong>：依据重要性准则将不重要的低幅值连接置零；</li>
+<li><strong>重训练权重（Train Weights / Fine-tuning）</strong>：固定稀疏拓扑结构，对剩余非零权重进行微调以恢复精度。进一步地，将第 2、3 步循环交替执行即构成<strong>迭代剪枝与微调（Iterative Pruning and Fine-tuning）</strong>。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/lec03_s16.png" alt="Lecture 3 Slide 16：神经网络剪枝三步管线与精度损失-剪枝率对比曲线（单纯剪枝 vs 剪枝+微调），附剪枝前后权重直方图分布演变" loading="lazy" /><figcaption>Lecture 3 Slide 16：神经网络剪枝三步管线与精度损失-剪枝率对比曲线（单纯剪枝 vs 剪枝+微调），附剪枝前后权重直方图分布演变</figcaption></figure>
+<p>从 Slide 14–17 的实验曲线与权重分布直方图可以观察到三个关键现象：</p>
+<ul>
+<li><strong>仅做一次性剪枝（Pruning）</strong>：当剪枝率达到 50% 以上时精度开始下滑，超过 60%–70% 后出现断崖式掉点；</li>
+<li><strong>剪枝后微调（Pruning + Fine-tuning）</strong>：在高达约 <strong>80%</strong> 的参数被剪除时仍可维持近乎 $0\%$ 的精度损失；同时权重直方图经历了从“零点单峰高斯分布”$\rightarrow$“剪枝后中心被挖空的双峰分布”$\rightarrow$“微调后更平缓的双峰分布”的演变；</li>
+<li><strong>迭代剪枝与微调（Iterative Pruning and Fine-tuning）</strong>：相比一次性剪枝微调，能将无损剪枝率进一步推高至约 <strong>90%</strong>。</li>
+</ul>
+<p>在经典视觉卷积网络上，非结构化细粒度剪枝取得了显著的参数量与乘加运算（MACs）压缩效果（Slide 18）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">神经网络模型</th>
+<th style="text-align:center">剪枝前参数量</th>
+<th style="text-align:center">剪枝后参数量</th>
+<th style="text-align:center">参数量压缩比</th>
+<th style="text-align:center">MACs 缩减比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>AlexNet</strong></td>
+<td style="text-align:center">61 M</td>
+<td style="text-align:center">6.7 M</td>
+<td style="text-align:center">$9\times$</td>
+<td style="text-align:center">$3\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>VGG-16</strong></td>
+<td style="text-align:center">138 M</td>
+<td style="text-align:center">10.3 M</td>
+<td style="text-align:center">$12\times$</td>
+<td style="text-align:center">$5\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GoogLeNet</strong></td>
+<td style="text-align:center">7 M</td>
+<td style="text-align:center">2.0 M</td>
+<td style="text-align:center">$3.5\times$</td>
+<td style="text-align:center">$5\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ResNet-50</strong></td>
+<td style="text-align:center">26 M</td>
+<td style="text-align:center">7.47 M</td>
+<td style="text-align:center">$3.4\times$</td>
+<td style="text-align:center">$6.3\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SqueezeNet</strong></td>
+<td style="text-align:center">1 M</td>
+<td style="text-align:center">0.38 M</td>
+<td style="text-align:center">$3.2\times$</td>
+<td style="text-align:center">$3.5\times$</td>
+</tr>
+</tbody>
+</table></div>
+<p>剪枝不仅适用于 CNN，同样适用于循环神经网络。Slide 19 展示了对图像描述模型 <strong>NeuralTalk LSTM</strong> 进行高比例剪枝的定性对比结果：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">图像场景</th>
+<th style="text-align:left">原始基线模型输出（Baseline）</th>
+<th style="text-align:left">剪枝后模型输出（Pruned）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">篮球运动员</td>
+<td style="text-align:left"><em>&quot;a basketball player in a white uniform is playing with a ball.&quot;</em></td>
+<td style="text-align:left"><strong>Pruned 90%</strong>：<em>&quot;a basketball player in a white uniform is playing with a basketball.&quot;</em></td>
+</tr>
+<tr>
+<td style="text-align:left">草地棕狗</td>
+<td style="text-align:left"><em>&quot;a brown dog is running through a grassy field.&quot;</em></td>
+<td style="text-align:left"><strong>Pruned 90%</strong>：<em>&quot;a brown dog is running through a grassy area.&quot;</em></td>
+</tr>
+<tr>
+<td style="text-align:left">海浪冲浪</td>
+<td style="text-align:left"><em>&quot;a man is riding a surfboard on a wave.&quot;</em></td>
+<td style="text-align:left"><strong>Pruned 90%</strong>：<em>&quot;a man in a wetsuit is riding a wave on a beach.&quot;</em></td>
+</tr>
+<tr>
+<td style="text-align:left">绿茵足球</td>
+<td style="text-align:left"><em>&quot;a soccer player in red is running in the field.&quot;</em></td>
+<td style="text-align:left"><strong>Pruned 95%</strong>：<em>&quot;a man in a red shirt and black and white black shirt is running through a field.&quot;</em></td>
+</tr>
+</tbody>
+</table></div>
+<p>可见在 <strong>90% 剪枝率</strong>下，LSTM 生成的图像描述语义与基线几乎无损（甚至更贴切）；而推进到 <strong>95% 极端剪枝率</strong>时，开始出现轻微的重复词退化现象。</p>
+<h3 id="24-研究热潮与工业界稀疏硬件支持slides-2022">2.4 研究热潮与工业界稀疏硬件支持（Slides 20–22）</h3>
+<p>回顾剪枝与稀疏神经网络的学术发表趋势（Slide 20，数据来源：<code>mit-han-lab/pruning-sparsity-publications</code>）：自 1989 年 LeCun 等人发表 <em>Optimal Brain Damage</em> 后，该领域历经二十余年缓慢积累；直到 2015 年 <em>Deep Compression<em>（</em>Learning Both Weights and Connections</em>）与 2016 年 <em>EIE</em>（高效稀疏推理引擎）相继问世，相关论文数量呈指数级爆发，到 2022 年已突破每年 <strong>3,200 篇</strong>。</p>
+<figure class="book-figure"><img src="../assets/images/lec03_s20.png" alt="Lecture 3 Slide 20：1989–2022 年剪枝与稀疏神经网络论文发表趋势及里程碑文献（OBD、Deep Compression、EIE）" loading="lazy" /><figcaption>Lecture 3 Slide 20：1989–2022 年剪枝与稀疏神经网络论文发表趋势及里程碑文献（OBD、Deep Compression、EIE）</figcaption></figure>
+<p>学术突破迅速转化为工业界硬件原生支持（Slides 21–22）：</p>
+<ul>
+<li><strong>通用 GPU 稀疏加速</strong>：NVIDIA Ampere 架构（如 A100 GPU）原生引入 <strong>2:4 结构化稀疏（2:4 Sparsity）</strong>支持，可带来 <strong>$2\times$ 峰值算力提升</strong>，并在 BERT 推理上实现 <strong>$1.5\times$ 实测加速</strong>；</li>
+<li><strong>专用稀疏硬件加速器</strong>：学术界与工业界相继推出面向稀疏计算的定制芯片架构，包括 <strong>EIE</strong> [Han et al., ISCA 2016]、<strong>ESE</strong> [Han et al., FPGA 2017]、<strong>SpArch</strong> [Zhang et al., HPCA 2020] 与 <strong>SpAtten</strong> [Wang et al., HPCA 2021] 等；</li>
+<li>结合稀疏算法与硬件协同设计，可在几乎不损失精度的前提下将模型复杂度降低 <strong>$5\times$ 至 $50\times$</strong>。</li>
+</ul>
+<hr>
+<h2 id="三剪枝粒度pruning-granularityslides-2343">三、剪枝粒度（Pruning Granularity，Slides 23–43）</h2>
+<p>剪枝可以在从<strong>非结构化（Unstructured / Irregular）</strong>到<strong>结构化（Structured / Regular）</strong>的不同粒度上执行。</p>
+<h3 id="31-二维权重矩阵的两种极端slides-2527">3.1 二维权重矩阵的两种极端（Slides 25–27）</h3>
+<p>以简单的二维权重矩阵（如全连接层）为例：</p>
+<ul>
+<li><strong>细粒度/非结构化剪枝（Fine-grained / Unstructured）</strong>：
+<ul>
+<li><strong>优点</strong>：剪枝索引位置选择极其灵活，能在更高稀疏度下保住模型精度；</li>
+<li><strong>缺点</strong>：非零元素分布不规则，导致访存不连续与索引存储开销，难以在常规硬件上直接加速。</li>
+</ul>
+</li>
+<li><strong>粗粒度/结构化剪枝（Coarse-grained / Structured）</strong>：
+<ul>
+<li><strong>优点</strong>：直接剪除整行或整列，剪枝后退化为一个更小的稠密矩阵，无需特殊稀疏格式即可直接在 GPU/CPU 上加速；</li>
+<li><strong>缺点</strong>：索引选择的自由度受限（本质上是细粒度剪枝可行解空间的真子集），同等精度下压缩率较低。</li>
+</ul>
+</li>
+</ul>
+<h3 id="32-四维卷积张量的五级粒度谱系slides-2831-35-40">3.2 四维卷积张量的五级粒度谱系（Slides 28–31, 35, 40）</h3>
+<p>卷积层的权重是一个四维张量 $[c_o, c_i, k_h, k_w]$，其中 $c_i$ 为输入通道数（input channels），$c_o$ 为输出通道/卷积核组数（output channels / filters），$k_h$ 与 $k_w$ 分别为卷积核的高度与宽度（讲义中以 $c_i=2, c_o=3, k_h=3, k_w=3$ 为例演示）。四维结构提供了丰富的粒度选择（Mao et al., CVPR-W <em>Exploring the granularity of sparsity in convolutional neural networks</em>），按<strong>不规则（Irregular）$\rightarrow$ 规则（Regular）</strong>依次排列为：</p>
+<ol>
+<li><strong>细粒度剪枝（Fine-grained Pruning）</strong>：任意移除单个标量权重元素；</li>
+<li><strong>模式化剪枝（Pattern-based Pruning）</strong>：在局部小窗口内遵循固定稀疏图案（讲义形象地比喻为 <em>&quot;like Tetris :)&quot;</em>，例如空间 $3\times 3$ 卷积核内的固定掩码或 N:M 稀疏）；</li>
+<li><strong>向量级剪枝（Vector-level Pruning）</strong>：以 1D 向量（例如沿 $k_w$、$k_h$ 或 $c_i$ 方向的一条子向量）为单位整条裁剪；</li>
+<li><strong>卷积核级剪枝（Kernel-level Pruning）</strong>：以完整的 $k_h \times k_w$ 二维卷积核为单位裁剪；</li>
+<li><strong>通道级剪枝（Channel-level Pruning）</strong>：裁剪整个输入通道或整个输出滤波器（3D Filter $[c_i, k_h, k_w]$）。</li>
+</ol>
+<h3 id="33-典型剪枝粒度案例深度剖析slides-3243">3.3 典型剪枝粒度案例深度剖析（Slides 32–43）</h3>
+<h4>1. 细粒度剪枝（Fine-grained Pruning，Slides 32–34）</h4>
+<ul>
+<li>具备最高的索引灵活性，能精准剔除冗余单点权重，因此通常能获得最高的模型压缩比（如 AlexNet $9\times$、VGG-16 $12\times$、GoogLeNet $3.5\times$、ResNet-50 $3.4\times$）；</li>
+<li>可在定制稀疏加速器（如 EIE）上获得显著加速，但很难在传统商用 GPU 上直接兑现理论加速比。</li>
+</ul>
+<h4>2. 模式化剪枝：N:M 稀疏与 NVIDIA 2:4 硬件加速（Slides 36–39）</h4>
+<ul>
+<li><strong>定义</strong>：N:M 稀疏（N:M Sparsity）是指在每连续的 $M$ 个元素中固定裁剪其中的 $N$ 个元素（讲义 Slide 36 原文表述为 <em>&quot;in each contiguous M elements, N of them is pruned&quot;</em>；在经典 <strong>2:4 稀疏</strong>场景下，每 4 个连续元素中有 2 个为零、2 个非零，恰好对应 <strong>50% 稀疏度</strong>）。</li>
+<li><strong>硬件原生支持</strong>：NVIDIA Ampere GPU 架构及 TensorRT 原生支持 2:4 稀疏，可提供最高约 <strong>$2\times$ 加速</strong>。</li>
+<li><strong>紧凑压缩格式（Slide 38）</strong>：稠密矩阵经 2:4 稀疏化后，在显存与计算单元中存储为压缩矩阵，由两部分组成：
+<ol>
+<li><strong>非零值（non-zero values）</strong>：容量缩减为原稠密矩阵的 50%；</li>
+<li><strong>2-bit 索引元数据（2-bit indices）</strong>：每个非零元素仅需 2 bit 编码其在 4 元素组内的相对位置（<code>00</code>、<code>01</code>、<code>10</code>、<code>11</code>）。</li>
+</ol>
+</li>
+<li><strong>精度保持</strong>：在分类、检测、NLP 等多种任务上，2:4 稀疏通常能够良好维持原模型精度。</li>
+</ul>
+<h4>3. 通道剪枝（Channel Pruning，Slides 41–43）</h4>
+<ul>
+<li><strong>优势（Pro）</strong>：直接减少各层通道数量（例如某网络各层按不同稀疏度 0.5 / 0.3 / 0.7 / 0.2 / 0.3 裁剪通道），最终得到一个通道数更少的标准稠密网络，<strong>无需特殊硬件即可获得直接推理加速</strong>；</li>
+<li><strong>劣势（Con）</strong>：压缩比通常小于细粒度剪枝。</li>
+<li><strong>非均匀裁剪优于均匀缩放（Slides 42–43）</strong>：不同网络层的冗余度差异显著。相比对所有层施加统一稀疏度（例如统一为 0.3 的 <strong>Uniform Shrink / Uniform Scaling</strong>），为各层分配差异化稀疏度的通道剪枝表现更优。借助自动化模型压缩方法 <strong>AMC（AutoML for Model Compression, He et al., ECCV 2018）</strong> 搜索各层最优稀疏率，在 ImageNet 精度-移动端延迟（Latency）权衡曲线上显著超越均匀缩放（具体分层稀疏率搜索方法将在下一讲深入讨论）。</li>
+</ul>
+<hr>
+<h2 id="四剪枝准则pruning-criterionslides-4469">四、剪枝准则（Pruning Criterion，Slides 44–69）</h2>
+<p>确定了剪枝粒度后，核心问题变为：<strong>应当移除哪些突触（权重）或神经元（通道）？</strong>核心原则非常直白：被移除的参数/神经元越不重要，剪枝后模型保留的性能就越好。</p>
+<h3 id="41-突触剪枝准则selection-of-synapses-to-pruneslides-4659">4.1 突触剪枝准则（Selection of Synapses to Prune，Slides 46–59）</h3>
+<p>考虑单个神经元计算 $y = f\left(\sum_i w_i x_i + b\right)$，以 $f(\cdot) = \text{ReLU}(\cdot)$、$\mathbf{W} = [10, -8, 0.1]$ 为例：</p>
+<p>\[y = \text{ReLU}(10x_0 - 8x_1 + 0.1x_2)\]</p>
+<p>若必须剪除其中一个权重，直观上 $w_2 = 0.1$ 对输出贡献最小，应优先移除。基于这一直觉，课程介绍了三类经典的突触剪枝准则：</p>
+<h4>1. 基于幅值的剪枝（Magnitude-based Pruning，Slides 47–50）</h4>
+<p>幅值剪枝是最经典的启发式准则（Han et al., NeurIPS 2015；Wen et al., NeurIPS 2016），认为绝对值越大的权重越重要。设原权重矩阵为 $\mathbf{W} = \begin{bmatrix} 3 & -2 \\ 1 & -5 \end{bmatrix}$，目标剪枝率 50%：</p>
+<ul>
+<li><strong>逐元素 $L_1$ 幅值（Element-wise $L_1$-norm）</strong>：
+\[\text{Importance} = |W|\]
+重要性矩阵为 $\begin{bmatrix} 3 & 2 \\ 1 & 5 \end{bmatrix}$，剪除最小的两个元素后得 $\mathbf{W}_P = \begin{bmatrix} 3 & 0 \\ 0 & -5 \end{bmatrix}$。</li>
+<li><strong>按行结构化 $L_1$ 范数（Row-wise $L_1$-norm）</strong>：对参数结构集合 $S$ 定义
+\[\text{Importance} = \sum_{i \in S} |w_i|\]
+第 0 行重要性为 $|3|+|-2|=5$，第 1 行重要性为 $|1|+|-5|=6$，剪除第 0 行得 $\mathbf{W}_P = \begin{bmatrix} 0 & 0 \\ 1 & -5 \end{bmatrix}$。</li>
+<li><strong>按行结构化 $L_2$ 范数（Row-wise $L_2$-norm）</strong>：
+\[\text{Importance} = \sqrt{\sum_{i \in S} |w_i|^2}\]
+第 0 行重要性为 $\sqrt{3^2 + (-2)^2} = \sqrt{13}$，第 1 行重要性为 $\sqrt{1^2 + (-5)^2} = \sqrt{26}$，同样剪除第 0 行得 $\mathbf{W}_P = \begin{bmatrix} 0 & 0 \\ 1 & -5 \end{bmatrix}$。</li>
+<li><strong>广义 $L_p$ 范数推广（Slide 50）</strong>：对于任意参数结构集合 $\mathbf{W}(S)$，统一表示为：
+\[\|\mathbf{W}(S)\|_p = \left(\sum_{i \in S} |w_i|^p\right)^{1/p}\]</li>
+</ul>
+<h4>2. 基于缩放因子的剪枝（Scaling-based Pruning，Slides 51–53）</h4>
+<p>针对卷积层滤波器（输出通道）剪枝，<em>Network Slimming</em> [Liu et al., ICCV 2017] 提出为每个输出通道关联一个可训练的通道缩放因子（Channel Scaling Factor）：</p>
+<ul>
+<li>该缩放因子直接乘在该通道的输出激活特征图上，与网络权重共同参与端到端训练；</li>
+<li>训练后，缩放因子绝对值极小的滤波器及其对应输出通道将被剪除（如讲义示例：Filter 0–4 的缩放因子分别为 <code>1.17, 0.10, 0.29, 0.56, ..., 0.82</code>，因此裁剪掉缩放因子最小的 Filter 1 <code>0.10</code> 和 Filter 2 <code>0.29</code>）；</li>
+<li><strong>零额外参数的工程巧思（Slide 53）</strong>：现代 CNN 普遍在卷积后接入批归一化（Batch Normalization, BN）层：
+\[z_o = \gamma \frac{z_i - \mu_{\mathcal{B}}}{\sqrt{\sigma_{\mathcal{B}}^2 + \epsilon}} + \beta\]
+直接复用 BN 层自带的仿射缩放参数 $\gamma$ 即可充当通道重要性度量，无需向网络结构引入任何额外参数。</li>
+</ul>
+<h4>3. 基于二阶导数的剪枝（Second-Order-based Pruning，Slides 54–59）</h4>
+<p>不同于幅值这类启发式准则，<em>Optimal Brain Damage</em>（OBD, LeCun et al., NeurIPS 1989）从优化目标出发，直接<strong>最小化剪枝突触所引入的损失函数误差</strong>。</p>
+<p>将剪枝权重 $\mathbf{W}_P = \mathbf{W} - \delta\mathbf{W}$ 引起的损失函数变化 $\delta L$ 进行泰勒级数展开：</p>
+<p>\[\delta L = L(\mathbf{x}; \mathbf{W}) - L(\mathbf{x}; \mathbf{W}_P = \mathbf{W} - \delta\mathbf{W}) = \sum_i g_i \delta w_i + \frac{1}{2}\sum_i h_{ii} \delta w_i^2 + \frac{1}{2}\sum_{i \neq j} h_{ij} \delta w_i \delta w_j + O(\|\delta\mathbf{W}\|^3)\]</p>
+<p>其中梯度 $g_i = \frac{\partial L}{\partial w_i}$，海森矩阵（Hessian Matrix）元素 $h_{ij} = \frac{\partial^2 L}{\partial w_i \partial w_j}$。（注：若定义误差增量 $\Delta L = L(\mathbf{x};\mathbf{W}_P)-L(\mathbf{x};\mathbf{W})$，则一阶项带负号 $-\sum g_i\delta w_i$、二阶项为正；因后续假设网络已收敛使得一阶项消去，最终二阶显著性表达式完全等价。）</p>
+<p>OBD 引入了<strong>三项核心假设</strong>以简化求解：</p>
+<ol>
+<li><strong>局部二次假设（Nearly Quadratic）</strong>：目标函数 $L$ 在当前点附近近似为二次函数，忽略三阶及以上高阶余项 $O(\|\delta\mathbf{W}\|^3)$；</li>
+<li><strong>训练收敛假设（Converged）</strong>：神经网络已完成训练并收敛至局部极小点，梯度 $g_i \approx 0$，忽略一阶项；</li>
+<li><strong>参数独立假设（Diagonal Approximation）</strong>：删除不同参数所导致的误差彼此独立，忽略海森矩阵非对角交叉项 $h_{ij}\ (i \neq j)$。</li>
+</ol>
+<p>在此三项假设下，删除单个权重 $w_i$（即令 $\delta w_i = w_i$ 使 $w_i \to 0$）引起的误差变化近似为：</p>
+<p>\[\delta L_i = L(\mathbf{x}; \mathbf{W}) - L(\mathbf{x}; \mathbf{W}_P|_{w_i=0}) \approx \frac{1}{2} h_{ii} w_i^2, \quad \text{其中 } h_{ii} = \frac{\partial^2 L}{\partial w_i^2}\]</p>
+<p>由于网络处于局部极小值，海森对角元 $h_{ii}$ 非负，因此每个权重的重要性（显著性）定义为：</p>
+<p>\[\text{importance}_{w_i} = |\delta L_i| = \frac{1}{2} h_{ii} w_i^2\]</p>
+<p>移除 $|\delta L_i|$ 最小的突触即可使损失函数扰动最小。但 OBD 面临显著的工程瓶颈：<strong>海森矩阵 $\mathbf{H}$ 的计算开销极大</strong>，难以直接扩展至超大规模深度模型。</p>
+<hr>
+<h3 id="42-神经元与通道剪枝准则selection-of-neurons-to-pruneslides-6069">4.2 神经元与通道剪枝准则（Selection of Neurons to Prune，Slides 60–69）</h3>
+<p>在全连接层中移除神经元（Neuron Pruning），等价于移除权重矩阵对应的整行/整列；在卷积层中则对应通道剪枝（Channel Pruning）。因此从本质上看，<strong>神经元剪枝就是粗粒度的权重剪枝</strong>（Slide 60）。</p>
+<h4>1. 基于零激活比例的剪枝（Percentage-of-Zero-Based Pruning / APoZ，Slides 61–63）</h4>
+<p><em>Network Trimming</em> [Hu et al., ArXiv 2017] 提出了一种数据驱动的神经元评估准则：</p>
+<ul>
+<li><strong>核心观察</strong>：ReLU 激活函数会将负值截断为 0，从而在输出特征图中产生大量零值；</li>
+<li><strong>APoZ 定义</strong>：统计验证集上每个通道输出激活中零元素所占的平均比例——<strong>平均零激活比例（Average Percentage of Zeros, APoZ）</strong>；</li>
+<li><strong>判定原则</strong>：<strong>APoZ 越小，说明该神经元/通道被激活得越频繁，其重要性越高</strong>；反之，长期输出 0 的通道冗余度高，应优先剪除。</li>
+</ul>
+<p><strong>讲义算例（Slides 61–63）</strong>：假设一批次输出激活的尺寸为 $\text{Batch}=2, \text{Channel}=3, \text{Height}=4, \text{Width}=4$，每个通道包含总元素数 $2 \times 4 \times 4 = 32$：</p>
+<ul>
+<li><strong>Channel 0</strong>：样本 1 有 5 个零、样本 2 有 6 个零 $\implies \text{APoZ}_0 = \frac{5 + 6}{2 \cdot 4 \cdot 4} = \frac{11}{32}$；</li>
+<li><strong>Channel 1</strong>：样本 1 有 5 个零、样本 2 有 7 个零 $\implies \text{APoZ}_1 = \frac{5 + 7}{2 \cdot 4 \cdot 4} = \frac{12}{32}$；</li>
+<li><strong>Channel 2</strong>：样本 1 有 6 个零、样本 2 有 8 个零 $\implies \text{APoZ}_2 = \frac{6 + 8}{2 \cdot 4 \cdot 4} = \frac{14}{32}$。</li>
+</ul>
+<p>因此，Channel 2 的 APoZ 最大（零值最多、最不重要），应当最先被裁剪。</p>
+<h4>2. 基于回归重建的剪枝（Regression-based Pruning，Slides 64–69）</h4>
+<p>相比直接优化整个端到端目标函数 $L(\mathbf{x}; \mathbf{W})$，<em>Channel Pruning for Accelerating Very Deep Neural Networks</em> [He et al., ICCV 2017] 将问题解耦为<strong>逐层最小化该层输出特征图的重建误差（Reconstruction Error）</strong>。</p>
+<figure class="book-figure"><img src="../assets/images/lec03_s66.png" alt="Lecture 3 Slide 66：基于回归的通道剪枝示意图，通过优化裁剪后的输入激活与权重，最小化原始输出 Z 与近似输出 Ẑ 之间的误差" loading="lazy" /><figcaption>Lecture 3 Slide 66：基于回归的通道剪枝示意图，通过优化裁剪后的输入激活与权重，最小化原始输出 Z 与近似输出 Ẑ 之间的误差</figcaption></figure>
+<p>设某层输入激活矩阵为 $\mathbf{X} \in \mathbb{R}^{b \times c_i}$，权重转置矩阵为 $\mathbf{W}^T \in \mathbb{R}^{c_i \times c_o}$，原始输出 $\mathbf{Z} \in \mathbb{R}^{b \times c_o}$ 可按输入通道拆解为 $c_i$ 个秩-1 贡献项之和：</p>
+<p>\[\mathbf{Z} = \mathbf{X}\mathbf{W}^T = \sum_{c=0}^{c_i - 1} \mathbf{X}_c \mathbf{W}_c^T\]</p>
+<p>引入长度为 $c_i$ 的通道选择系数向量 $\boldsymbol{\beta}$（其中 $\beta_c = 0$ 表示裁剪第 $c$ 个输入通道），令 $N_c$ 为保留的非零通道上限，则回归剪枝问题可严格形式化为：</p>
+<p>\[\arg\min_{\mathbf{W}, \boldsymbol{\beta}} \|\mathbf{Z} - \hat{\mathbf{Z}}\|_F^2 = \left\| \mathbf{Z} - \sum_{c=0}^{c_i - 1} \beta_c \mathbf{X}_c \mathbf{W}_c^T \right\|_F^2 \quad \text{subject to} \quad \|\boldsymbol{\beta}\|_0 \le N_c\]</p>
+<figure class="book-figure"><img src="../assets/images/lec03_s69.png" alt="Lecture 3 Slide 69：回归剪枝的通道求和分解公式与交替求解策略（固定 W 求 β，固定 β 求 W）" loading="lazy" /><figcaption>Lecture 3 Slide 69：回归剪枝的通道求和分解公式与交替求解策略（固定 W 求 β，固定 β 求 W）</figcaption></figure>
+<p>该联合非凸优化问题采用<strong>两步交替求解法</strong>：</p>
+<ol>
+<li><strong>固定 $\mathbf{W}$，求解 $\boldsymbol{\beta}$</strong>：执行通道选择（通常将 $L_0$ 约束松弛为 $L_1$ 正则的 LASSO 回归求解稀疏 $\boldsymbol{\beta}$）；</li>
+<li><strong>固定 $\boldsymbol{\beta}$，求解 $\mathbf{W}$</strong>：在选定的活跃通道子集上，通过线性最小二乘更新保留权重 $\mathbf{W}$，以最小化输出重建误差 $\|\mathbf{Z} - \hat{\mathbf{Z}}\|_F^2$。</li>
+</ol>
+<hr>
+<h2 id="五本讲总结与下节预告slides-7071">五、本讲总结与下节预告（Slides 70–71）</h2>
+<h3 id="51-本讲核心内容回顾">5.1 本讲核心内容回顾</h3>
+<ul>
+<li><strong>什么是剪枝</strong>：通过移除冗余突触与神经元，以带 $L_0$ 稀疏约束的优化降低模型参数量、计算量与访存能耗；</li>
+<li><strong>剪枝粒度谱系</strong>：从细粒度非结构化、模式化（含 NVIDIA 2:4 稀疏）、向量级、卷积核级到通道级，权衡压缩率与硬件加速效率；</li>
+<li><strong>剪枝准则</strong>：涵盖权重幅值（$L_1/L_2/L_p$）、BN 缩放因子、二阶泰勒展开（OBD）、零激活比例（APoZ）与逐层回归重建误差最小化。</li>
+</ul>
+<h3 id="52-下一讲lecture-04预告">5.2 下一讲（Lecture 04）预告</h3>
+<ul>
+<li>如何为每一层确定最优剪枝比例（含敏感度分析与自动化搜索 AMC）；</li>
+<li>如何高效训练/微调剪枝后的稀疏网络；</li>
+<li>不同剪枝粒度在系统软件与底层硬件上的加速支持。</li>
+</ul>
+<h3 id="53-课程参考文献slide-71">5.3 课程参考文献（Slide 71）</h3>
+<ol>
+<li><em>Model Compression and Hardware Acceleration for Neural Networks: A Comprehensive Survey</em> [Deng et al., IEEE 2020]</li>
+<li><em>Computing's Energy Problem (and What We Can Do About it)</em> [Horowitz, M., IEEE ISSCC 2014]</li>
+<li><em>Optimal Brain Damage</em> [LeCun et al., NeurIPS 1989]</li>
+<li><em>Learning Both Weights and Connections for Efficient Neural Network</em> [Han et al., NeurIPS 2015]</li>
+<li><em>Efficient Methods and Hardware for Deep Learning</em> [Han S., Stanford University]</li>
+<li><em>Peter Huttenlocher (1931–2013)</em> [Walsh, C. A., Nature 2013]</li>
+<li><em>Exploring the granularity of sparsity in convolutional neural networks</em> [Mao et al., CVPR-W]</li>
+<li><em>Accelerating Inference with Sparsity Using the NVIDIA Ampere Architecture and NVIDIA TensorRT</em></li>
+<li><em>AMC: AutoML for Model Compression and Acceleration on Mobile Devices</em> [He et al., ECCV 2018]</li>
+<li><em>Learning Structured Sparsity in Deep Neural Networks</em> [Wen et al., NeurIPS 2016]</li>
+<li><em>Learning Efficient Convolutional Networks through Network Slimming</em> [Liu et al., ICCV 2017]</li>
+<li><em>Pruning Convolutional Filters with First Order Taylor Series Ranking</em> [Wang M.]</li>
+<li><em>Importance Estimation for Neural Network Pruning</em> [Molchanov et al., CVPR 2019]</li>
+<li><em>Network Trimming: A Data-Driven Neuron Pruning Approach towards Efficient Deep Architectures</em> [Hu et al., ArXiv 2017]</li>
+<li><em>Pruning Convolutional Neural Networks for Resource Efficient Inference</em> [Molchanov et al., ICLR 2017]</li>
+<li><em>Channel Pruning for Accelerating Very Deep Neural Networks</em> [He et al., ICCV 2017]</li>
+<li><em>ThiNet: A Filter Level Pruning Method for Deep Neural Network Compression</em> [Luo et al., ICCV 2017]</li>
+<li><em>SparseGPT: Massive Language Models Can be Accurately Pruned in One-Shot</em> [Elias Frantar, Dan Alistarh, ArXiv 2023]</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec02/"><span class="pager-dir">← 上一节 (Lec 02)</span><span class="pager-title">L02 神经网络计算基础</span></a>
+        <a class="pager-card next" href="../lec04/"><span class="pager-dir">下一节 (Lec 04) →</span><span class="pager-title">L04 剪枝与稀疏加速（下）</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程定位与底层动机访存昂贵的硬件现实">一、课程定位与底层动机：访存昂贵的硬件现实</a></li><li class="toc-h3"><a href="#11-高效推理模块总览slides-12">1.1 高效推理模块总览（Slides 1–2）</a></li><li class="toc-h3"><a href="#12-访存能耗瓶颈数据搬运远比计算昂贵slides-34">1.2 访存能耗瓶颈：数据搬运远比计算昂贵（Slides 3–4）</a></li><li class="toc-h2"><a href="#二神经网络剪枝概述slides-522">二、神经网络剪枝概述（Slides 5–22）</a></li><li class="toc-h3"><a href="#21-剪枝的五大核心问题与数学形式化slides-511">2.1 剪枝的五大核心问题与数学形式化（Slides 5–11）</a></li><li class="toc-h3"><a href="#22-神经科学启示人脑中的突触剪枝slide-12">2.2 神经科学启示：人脑中的突触剪枝（Slide 12）</a></li><li class="toc-h3"><a href="#23-剪枝流程精度曲线与经典模型压缩效果slides-1319">2.3 剪枝流程、精度曲线与经典模型压缩效果（Slides 13–19）</a></li><li class="toc-h3"><a href="#24-研究热潮与工业界稀疏硬件支持slides-2022">2.4 研究热潮与工业界稀疏硬件支持（Slides 20–22）</a></li><li class="toc-h2"><a href="#三剪枝粒度pruning-granularityslides-2343">三、剪枝粒度（Pruning Granularity，Slides 23–43）</a></li><li class="toc-h3"><a href="#31-二维权重矩阵的两种极端slides-2527">3.1 二维权重矩阵的两种极端（Slides 25–27）</a></li><li class="toc-h3"><a href="#32-四维卷积张量的五级粒度谱系slides-2831-35-40">3.2 四维卷积张量的五级粒度谱系（Slides 28–31, 35, 40）</a></li><li class="toc-h3"><a href="#33-典型剪枝粒度案例深度剖析slides-3243">3.3 典型剪枝粒度案例深度剖析（Slides 32–43）</a></li><li class="toc-h2"><a href="#四剪枝准则pruning-criterionslides-4469">四、剪枝准则（Pruning Criterion，Slides 44–69）</a></li><li class="toc-h3"><a href="#41-突触剪枝准则selection-of-synapses-to-pruneslides-4659">4.1 突触剪枝准则（Selection of Synapses to Prune，Slides 46–59）</a></li><li class="toc-h3"><a href="#42-神经元与通道剪枝准则selection-of-neurons-to-pruneslides-6069">4.2 神经元与通道剪枝准则（Selection of Neurons to Prune，Slides 60–69）</a></li><li class="toc-h2"><a href="#五本讲总结与下节预告slides-7071">五、本讲总结与下节预告（Slides 70–71）</a></li><li class="toc-h3"><a href="#51-本讲核心内容回顾">5.1 本讲核心内容回顾</a></li><li class="toc-h3"><a href="#52-下一讲lecture-04预告">5.2 下一讲（Lecture 04）预告</a></li><li class="toc-h3"><a href="#53-课程参考文献slide-71">5.3 课程参考文献（Slide 71）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>
