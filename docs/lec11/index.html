@@ -73,223 +73,326 @@
           <a href="../guide/lec11/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲对应 MIT 6.5940（Fall 2026）第 11 讲 <strong>TinyEngine and Parallel Processing</strong>（主讲：韩松教授 / MIT HAN Lab，共 79 页讲义）。课程围绕<strong>边缘与微控制器（MCU）上的神经网络部署</strong>展开，系统串联了三大主题：边缘 AI 与微控制器的硬件约束、面向 CPU/GPU 的底层并行计算优化技术（循环重排、分块、展开、SIMD、多线程与 CUDA/Tensor Core），以及 TinyEngine 推理引擎的核心算子与内存优化方法（Im2col 与隐式 GEMM、原地深度卷积、NHWC/NCHW 数据排布选择与 Winograd 卷积）。</p>
+      <article class="prose"><p>本讲聚焦边缘设备与微控制器（MCU）上的神经网络高效部署，系统涵盖边缘 AI 的硬件资源约束、面向 CPU/GPU 的底层并行计算技术（循环优化、SIMD 向量化、多线程与 CUDA / Tensor Core 编程），以及 TinyEngine 推理引擎的核心算子与内存优化方法（Im2col 卷积、原地深度卷积、数据排布选择与 Winograd 卷积）。</p>
 <hr>
-<h2 id="本讲学习路线图slides-12">本讲学习路线图（Slides 1–2）</h2>
-<p>本讲旨在回答“如何将神经网络高效部署到资源受限的边缘设备（尤其是微控制器）上”，具体涵盖以下三部分内容：</p>
+<h2 id="课程导览与讲义大纲">课程导览与讲义大纲</h2>
+<h3 id="slide-01-课程封面tinyengine-与并行处理">Slide 01 · 课程封面：TinyEngine 与并行处理</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-01.jpg" alt="Slide 01：TinyEngine 与并行处理封面" loading="lazy" /><figcaption>Slide 01：TinyEngine 与并行处理封面</figcaption></figure>
+<ul>
+<li><strong>课程名称</strong>：MIT 6.5940：TinyML 与高效深度学习计算（TinyML and Efficient Deep Learning Computing），课程主页 <code>https://efficientml.ai</code>。</li>
+<li><strong>本讲标题</strong>：EfficientML.ai 第 11 讲 —— <strong>TinyEngine 与并行处理</strong>（TinyEngine and Parallel Processing）。</li>
+<li><strong>主讲人</strong>：<strong>韩松</strong>（Song Han），MIT 副教授（Associate Professor, MIT）、NVIDIA 杰出科学家（Distinguished Scientist, NVIDIA），Twitter / X 账号 <code>@SongHan_MIT</code>。</li>
+<li><strong>封面插图说明</strong>：左上角为 MIT HAN Lab 标识；右侧为由 SANA 生成的青蓝色数据中心机柜长廊视觉图，呼应本讲从底层并行计算架构到端侧推理引擎的主题。</li>
+</ul>
+<h3 id="slide-02-本讲计划在边缘设备上部署神经网络">Slide 02 · 本讲计划：在边缘设备上部署神经网络</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-02.jpg" alt="Slide 02：本讲学习计划" loading="lazy" /><figcaption>Slide 02：本讲学习计划</figcaption></figure>
+<p>本讲核心目标为<strong>在边缘设备上部署神经网络</strong>（Deploy Neural Networks on Edge Devices），分为三大板块：</p>
 <ol>
-<li><strong>边缘 AI 及其重要性（Introduction to Edge AI）</strong>：
+<li><strong>边缘 AI 及其重要性</strong>（Edge AI and why they are essential）：
 <ul>
 <li>微控制器（Microcontroller, MCU）的关键特征与硬件组成；</li>
-<li>在微控制器上部署神经网络的核心挑战。</li>
+<li>为何在微控制器上部署神经网络极具挑战。</li>
 </ul>
 </li>
-<li><strong>并行计算技术（Parallel Computing Techniques）</strong>：
+<li><strong>并行计算技术</strong>（Parallel computing techniques）：
 <ul>
-<li>循环优化（Loop Reordering、Loop Tiling、Loop Unrolling）、SIMD 向量化编程、多线程（Pthreads / OpenMP）与 CUDA / Tensor Core 编程。</li>
+<li>循环优化（Loop optimization）、多线程（Multithreading）、SIMD 编程（SIMD programming）与 CUDA 编程（CUDA programming）。</li>
 </ul>
 </li>
-<li><strong>推理阶段算子与内存优化（Inference Optimizations）</strong>：
+<li><strong>推理阶段优化</strong>（Inference optimizations）：
 <ul>
-<li>Im2col 卷积、原地深度卷积（In-place Depth-wise Convolution）、针对不同卷积类型的数据排布选择（NHWC / NCHW）以及 Winograd 快速卷积。</li>
+<li>Im2col 卷积（Im2col convolution）、原地深度卷积（In-place depth-wise convolution）、内存数据排布（Memory layout）与 Winograd 卷积（Winograd convolution）。</li>
 </ul>
 </li>
 </ol>
 <hr>
-<h2 id="一边缘-ai-导论与硬件资源约束slides-37">一、边缘 AI 导论与硬件资源约束（Slides 3–7）</h2>
-<h3 id="11-无处不在的边缘设备slide-4">1.1 无处不在的边缘设备（Slide 4）</h3>
-<p>边缘计算设备已深度渗透至日常生产与生活的各个角落，涵盖智能手机、汽车电子、机器人、办公设备、医疗器械、移动无线电收发器、自动售货机与各类智能家电，支撑起<strong>智慧零售（Smart Retail）</strong>、<strong>个性化医疗（Personalized Healthcare）</strong>、<strong>精准农业（Precision Agriculture）</strong>与<strong>智能家居（Smart Home）</strong>等核心应用场景。</p>
-<h3 id="12-核心挑战跨越数个数量级的资源鸿沟slides-56">1.2 核心挑战：跨越数个数量级的资源鸿沟（Slides 5–6）</h3>
-<p>从云端 AI 到移动端 AI，再到微控制器级 Tiny AI，硬件的内存容量、存储空间与算力呈现出剧烈的断崖式下降：</p>
-<figure class="book-figure"><img src="../assets/images/lec11_s05.png" alt="Slide 5：云端 AI（NVIDIA H100）、移动端 AI（Apple M2 Ultra、Qualcomm Snapdragon 8 Gen 2）与微型 AI（STM32F746NG MCU）在内存、存储与算力上的跨数量级对比" loading="lazy" /><figcaption>Slide 5：云端 AI（NVIDIA H100）、移动端 AI（Apple M2 Ultra、Qualcomm Snapdragon 8 Gen 2）与微型 AI（STM32F746NG MCU）在内存、存储与算力上的跨数量级对比</figcaption></figure>
+<h2 id="一边缘-ai-导论与微控制器资源约束">一、边缘 AI 导论与微控制器资源约束</h2>
+<h3 id="slide-03-第一部分边缘-ai-导论">Slide 03 · 第一部分：边缘 AI 导论</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-03.jpg" alt="Slide 03：第一部分 边缘 AI 导论" loading="lazy" /><figcaption>Slide 03：第一部分 边缘 AI 导论</figcaption></figure>
+<p>章节过渡页：<strong>边缘 AI 导论</strong>（Introduction to Edge AI），引出边缘设备的普及现状、计算与存储资源鸿沟以及现代存储层次结构。</p>
+<h3 id="slide-04-无处不在的边缘设备">Slide 04 · 无处不在的边缘设备</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-04.jpg" alt="Slide 04：无处不在的边缘设备与典型场景" loading="lazy" /><figcaption>Slide 04：无处不在的边缘设备与典型场景</figcaption></figure>
+<ul>
+<li><strong>核心观点</strong>：边缘设备无处不在，支撑着日常生活中的广泛应用场景，典型设备包括：
+<ul>
+<li>智能手机（Smartphones）</li>
+<li>汽车电子（Vehicles）</li>
+<li>机器人（Robots）</li>
+<li>办公设备（Office machines）</li>
+<li>医疗器械（Medical devices）</li>
+<li>移动无线电收发器（Mobile radio transceivers）</li>
+<li>自动售货机（Vending machines）</li>
+<li>家用电器（Home appliances）</li>
+</ul>
+</li>
+<li><strong>配图展示</strong>：
+<ul>
+<li>上半部分右侧展示智能音箱（Amazon Alexa）、搭载心率波形显示屏幕的嵌入式微控制器开发板，以及用于汽车安全气囊与车身控制的英飞凌（Infineon）车规级微控制器芯片（XC2387 / XC2365）。</li>
+<li>下半部分列出四大典型行业落地场景：<strong>智慧零售</strong>（Smart Retail）、<strong>个性化医疗</strong>（Personalized Healthcare）、<strong>精准农业</strong>（Precision Agriculture）与<strong>智能家居</strong>（Smart Home）。</li>
+</ul>
+</li>
+<li><strong>参考来源</strong>：Microcontroller、Infineon’s microcontroller、Amazon Alexa、Caliber Interconnect。</li>
+</ul>
+<h3 id="slide-05-核心挑战边缘设备的极端资源受限">Slide 05 · 核心挑战：边缘设备的极端资源受限</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-05.jpg" alt="Slide 05：云端 AI、移动端 AI 与微型 AI 硬件资源对比" loading="lazy" /><figcaption>Slide 05：云端 AI、移动端 AI 与微型 AI 硬件资源对比</figcaption></figure>
+<p>从云端 AI（Cloud AI）经由移动端 AI（Mobile AI）演进至微控制器级微型 AI（Tiny AI），设备的内存容量、外存空间与峰值算力均呈现跨越多个数量级的急剧收窄：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">计算层级</th>
-<th style="text-align:left">代表硬件</th>
-<th style="text-align:left">内存（Memory）</th>
-<th style="text-align:left">存储（Storage）</th>
-<th style="text-align:left">峰值算力（Computing Power）</th>
+<th style="text-align:left">指标</th>
+<th style="text-align:left">云端 AI：NVIDIA H100</th>
+<th style="text-align:left">移动端 AI（桌面/笔电）：Apple M2 Ultra</th>
+<th style="text-align:left">移动端 AI（手机）：Qualcomm S8Gen2</th>
+<th style="text-align:left">微型 AI（微控制器）：STM32F746NG</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>Cloud AI</strong></td>
-<td style="text-align:left">NVIDIA H100</td>
+<td style="text-align:left"><strong>内存</strong>（Memory）</td>
 <td style="text-align:left">80 GB</td>
-<td style="text-align:left">~TB / PB</td>
-<td style="text-align:left">1,979 TOPS</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Mobile AI（桌面/笔电）</strong></td>
-<td style="text-align:left">Apple M2 Ultra</td>
 <td style="text-align:left">64–192 GB</td>
-<td style="text-align:left">~GB / TB</td>
-<td style="text-align:left">31.6 TOPS</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Mobile AI（手机）</strong></td>
-<td style="text-align:left">Qualcomm Snapdragon 8 Gen 2</td>
 <td style="text-align:left">8–24 GB</td>
-<td style="text-align:left">~GB</td>
-<td style="text-align:left">36 TOPS</td>
+<td style="text-align:left"><strong>320 KB</strong></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>Tiny AI（微控制器）</strong></td>
-<td style="text-align:left">STM32F746NG</td>
-<td style="text-align:left"><strong>320 KB</strong></td>
+<td style="text-align:left"><strong>存储</strong>（Storage）</td>
+<td style="text-align:left">~TB / PB</td>
+<td style="text-align:left">~GB / TB</td>
+<td style="text-align:left">~GB</td>
 <td style="text-align:left"><strong>1 MB</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>算力</strong>（Computing power）</td>
+<td style="text-align:left">1,979 TOPS</td>
+<td style="text-align:left">31.6 TOPS</td>
+<td style="text-align:left">36 TOPS</td>
 <td style="text-align:left"><strong>462 MOPS</strong></td>
 </tr>
 </tbody>
 </table></div>
-<p>进一步将基于 Arm Cortex-M7 内核的 <strong>STM32F746 MCU</strong> 与 <strong>Apple MacBook Pro（M1 Ultra）</strong> 的硬件微架构参数逐项对比（Slide 6），可见两者在存储与内存容量上的差距高达 <strong>21 万倍至 840 万倍</strong>，且 MCU 既无独立 GPU/NPU，也没有操作系统（Bare-metal 裸机运行）：</p>
+<ul>
+<li><strong>图示说明</strong>：顶部箭头依次从数据中心 GPU 服务器节点（NVIDIA H100）指向笔记本/平板电脑（Apple M2 Ultra）和智能手机（Qualcomm Snapdragon 8 Gen 2），最终指向指甲盖大小的微控制器芯片（STM32F746NG）。</li>
+<li><strong>参考标注</strong>：NVIDIA H100 <code>[1]</code>、Apple M2 Ultra <code>[2]</code>、S8Gen2 <code>[3]</code>、STM32F746NG <code>[4]</code>。</li>
+</ul>
+<h3 id="slide-06-计算资源逐项对比stm32f746-mcu-vs-apple-macbook-pro">Slide 06 · 计算资源逐项对比：STM32F746 MCU vs. Apple MacBook Pro</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-06.jpg" alt="Slide 06：STM32F746 MCU 与 Apple MacBook Pro M1 Ultra 参数对比" loading="lazy" /><figcaption>Slide 06：STM32F746 MCU 与 Apple MacBook Pro M1 Ultra 参数对比</figcaption></figure>
+<p>将基于 Arm Cortex-M7 内核的 <strong>STM32F746 微控制器</strong> 与搭载 <strong>M1 Ultra 的 Apple MacBook Pro</strong> 的完整微架构与存储规格逐项对比如下：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">硬件指标</th>
-<th style="text-align:left">STM32F746 MCU（Arm Cortex-M7）</th>
+<th style="text-align:left">硬件参数</th>
+<th style="text-align:left">STM32F746 MCU</th>
 <th style="text-align:left">Apple MacBook Pro（M1 Ultra）</th>
-<th style="text-align:left">差距倍数</th>
+<th style="text-align:left">差距倍数（Difference Ratio）</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left">CPU 核心数</td>
+<td style="text-align:left">CPU 核心数（# CPU Core）</td>
 <td style="text-align:left">1</td>
 <td style="text-align:left">20</td>
 <td style="text-align:left">20×</td>
 </tr>
 <tr>
-<td style="text-align:left">最大 CPU 主频</td>
+<td style="text-align:left">最大 CPU 主频（Max. CPU Clock Rate）</td>
 <td style="text-align:left">216 MHz</td>
 <td style="text-align:left">3,200 MHz</td>
 <td style="text-align:left">15×</td>
 </tr>
 <tr>
-<td style="text-align:left">GPU 核心数</td>
+<td style="text-align:left">GPU 核心数（# GPU Cores）</td>
 <td style="text-align:left">N/A</td>
 <td style="text-align:left">64</td>
 <td style="text-align:left">—</td>
 </tr>
 <tr>
-<td style="text-align:left">神经网络引擎核心数</td>
+<td style="text-align:left">神经网络引擎核心数（# Neural Engine Cores）</td>
 <td style="text-align:left">N/A</td>
 <td style="text-align:left">32</td>
 <td style="text-align:left">—</td>
 </tr>
 <tr>
-<td style="text-align:left">L1 缓存容量</td>
+<td style="text-align:left">L1 缓存容量（L1 Cache Size）</td>
 <td style="text-align:left">8 KB</td>
 <td style="text-align:left">320 KB</td>
 <td style="text-align:left">40×</td>
 </tr>
 <tr>
-<td style="text-align:left">L2 缓存容量</td>
+<td style="text-align:left">L2 缓存容量（L2 Cache Size）</td>
 <td style="text-align:left">N/A</td>
 <td style="text-align:left">48 MB</td>
 <td style="text-align:left">—</td>
 </tr>
 <tr>
-<td style="text-align:left">L3 缓存容量</td>
+<td style="text-align:left">L3 缓存容量（L3 Cache Size）</td>
 <td style="text-align:left">N/A</td>
 <td style="text-align:left">96 MB</td>
 <td style="text-align:left">—</td>
 </tr>
 <tr>
-<td style="text-align:left">内存容量（SRAM / DRAM）</td>
+<td style="text-align:left">内存容量（Memory Capacity）</td>
 <td style="text-align:left"><strong>320 KB</strong></td>
 <td style="text-align:left"><strong>64 GB</strong></td>
 <td style="text-align:left"><strong>210,000×</strong></td>
 </tr>
 <tr>
-<td style="text-align:left">存储容量（Flash / SSD）</td>
+<td style="text-align:left">存储容量（Storage Capacity）</td>
 <td style="text-align:left"><strong>1 MB</strong></td>
 <td style="text-align:left"><strong>8 TB</strong></td>
 <td style="text-align:left"><strong>8,400,000×</strong></td>
 </tr>
 <tr>
-<td style="text-align:left">操作系统</td>
-<td style="text-align:left">N/A（裸机）</td>
+<td style="text-align:left">操作系统（Operating System）</td>
+<td style="text-align:left">N/A（无操作系统/裸机）</td>
 <td style="text-align:left">macOS</td>
 <td style="text-align:left">—</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="13-现代计算平台的存储层次slide-7">1.3 现代计算平台的存储层次（Slide 7）</h3>
-<p>以典型笔记本/个人电脑为例，存储器遵循“<strong>容量越大、速度越慢、单位成本越低（Larger, Slower, Cheaper）</strong>”的金字塔层次：</p>
+<ul>
+<li><strong>核心洞察</strong>：MCU 的计算核心数量、主频与缓存差距在几十倍量级，但<strong>内存与存储容量的差距达到 21 万倍至 840 万倍</strong>，且缺乏独立 GPU、NPU 与操作系统虚拟内存管理，这正是微控制器上部署神经网络的首要瓶颈。</li>
+<li><strong>参考来源</strong>：STM32 F4 microcontroller、Apple M1、Apple MacBook Pro。</li>
+</ul>
+<h3 id="slide-07-存储层次结构">Slide 07 · 存储层次结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-07.jpg" alt="Slide 07：现代计算平台存储层次金字塔" loading="lazy" /><figcaption>Slide 07：现代计算平台存储层次金字塔</figcaption></figure>
+<p>以笔记本电脑和个人计算机（Laptops, Personal Computers）为例，现代计算机体系结构采用金字塔形的<strong>存储层次结构</strong>（Memory Hierarchy），自顶向下呈现“<strong>容量更大、速度更慢、单位成本更低</strong>（Larger, Slower, Cheaper）”的规律：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">存储层级</th>
-<th style="text-align:left">典型容量</th>
-<th style="text-align:left">访问延迟</th>
+<th style="text-align:left">存储层级（自顶向下）</th>
+<th style="text-align:left">典型容量（Size）</th>
+<th style="text-align:left">访问延迟（Latency）</th>
 <th style="text-align:left">相对延迟倍数</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>L1 Cache</strong></td>
+<td style="text-align:left"><strong>CPU</strong></td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>寄存器</strong>（Registers）</td>
+<td style="text-align:left">极小</td>
+<td style="text-align:left">最低（周期级）</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L1 缓存</strong>（L1 Cache）</td>
 <td style="text-align:left">320 KB</td>
 <td style="text-align:left">0.5 ns</td>
 <td style="text-align:left">1×</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>L2 Cache</strong></td>
+<td style="text-align:left"><strong>L2 缓存</strong>（L2 Cache）</td>
 <td style="text-align:left">48 MB</td>
 <td style="text-align:left">7 ns</td>
 <td style="text-align:left">14× L1</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>主存（DRAM）</strong></td>
+<td style="text-align:left"><strong>主存</strong>（Memory, DRAM）</td>
 <td style="text-align:left">64 GB</td>
 <td style="text-align:left">100 ns</td>
 <td style="text-align:left">14× L2，200× L1</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>外存（Storage）</strong></td>
+<td style="text-align:left"><strong>外存</strong>（Storage, SSD or HDD）</td>
 <td style="text-align:left">8 TB</td>
-<td style="text-align:left">1 ms<button type="button" class="fn-ref" id="fnref-1" data-fn="1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 注：原版 Slide 7 表格中将最底层 Storage 延迟标注为 <code>1ms</code>，同时其右侧标注了相对比例 <code>10x DRAM, 140x L2, 2000x L1</code>（按数值比例推算对应 $1\,\mu\text{s} = 1000\,\text{ns}$ 级 NVMe/极速缓存访问，而传统闪存/磁盘随机访问在 $0.1\text{--}1\,\text{ms}$ 量级）。此处完整保留讲义原貌并作量级说明。</span></td>
+<td style="text-align:left">1 ms</td>
 <td style="text-align:left">10× DRAM，140× L2，2000× L1</td>
 </tr>
 </tbody>
 </table></div>
-<p>正因越低层存储器的访问延迟越高（数据搬运远比算术运算昂贵），<strong>最大化缓存局部性、减少缓存缺失（Cache Miss）</strong>成为高性能计算与端侧推理优化的第一原则。</p>
-<hr>
-<h2 id="二并行计算技术slides-852">二、并行计算技术（Slides 8–52）</h2>
-<p>为了提升计算速度并降低访存开销，本节依次剖析四大核心并行计算技术（Slides 9, 13, 21, 25, 31, 38）：</p>
 <ul>
-<li><strong>循环优化（Loop Optimization）</strong>：提升数据局部性并降低循环分支开销，包括循环重排（Reordering）、循环分块（Tiling）与循环展开（Unrolling）；</li>
-<li><strong>SIMD 编程（Single Instruction, Multiple Data）</strong>：单指令同时对多个数据元素执行相同运算；</li>
-<li><strong>多线程（Multithreading）</strong>：在单进程内利用多核 CPU 并发执行多个线程；</li>
-<li><strong>CUDA 编程（CUDA Programming）</strong>：利用 GPU 的高吞吐计算引擎与 Tensor Core 加速矩阵计算。</li>
+<li><strong>图示解读</strong>：金字塔顶端为 CPU 与寄存器，向下依次为 L1 Cache、L2 Cache、中间省略号（如 L3 Cache）、主存 DRAM 与底部的 SSD/HDD 外存。左侧向下箭头标注“Larger, Slower, Cheaper”。由于底层访存延迟比顶层高出数个数量级，减少数据搬运、提升缓存命中率是所有底层性能优化的出发点。</li>
+<li><strong>数据注记</strong>：原幻灯片在 Storage 一行标注访问延迟为 <code>1ms</code>，其右侧相对倍数标注为 <code>10x DRAM, 140x L2, 2000x L1</code>（按 100 ns 的 10 倍对应 $1\,\mu\text{s}$ 级高速存储/缓存访问，传统 SSD/HDD 随机访问处于亚毫秒至毫秒级）。</li>
+<li><strong>参考来源</strong>：<em>Latency Numbers Every Programmer Should Know</em>。</li>
 </ul>
 <hr>
-<h3 id="21-循环重排loop-reorderingslides-1012">2.1 循环重排（Loop Reordering，Slides 10–12）</h3>
-<p>在现代 CPU 中，内存以<strong>缓存行（Cache Line）</strong>为单位批量载入缓存，一次缓存缺失（Cache Miss）的数据搬运开销远高于浮点乘加。考虑行主序（Row-Major Order）存储的 $N \times N$ 矩阵乘法 $C = A \times B$：</p>
+<h2 id="二并行计算技术循环优化">二、并行计算技术：循环优化</h2>
+<h3 id="slide-08-第二部分并行计算技术">Slide 08 · 第二部分：并行计算技术</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-08.jpg" alt="Slide 08：第二部分 并行计算技术" loading="lazy" /><figcaption>Slide 08：第二部分 并行计算技术</figcaption></figure>
+<p>章节过渡页：<strong>第二部分：并行计算技术</strong>（Section 2: Parallel Computing Techniques），正式进入面向 CPU 与 GPU 的底层计算加速方法论。</p>
+<h3 id="slide-09-并行计算技术总览聚焦循环重排">Slide 09 · 并行计算技术总览：聚焦循环重排</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-09.jpg" alt="Slide 09：并行计算技术路线图——循环重排" loading="lazy" /><figcaption>Slide 09：并行计算技术路线图——循环重排</figcaption></figure>
+<p>本页给出并行计算技术的完整清单，并加粗高亮当前进入的第一个子主题 —— <strong>循环重排</strong>：</p>
 <ul>
-<li>
-<p><strong>朴素循环顺序 $(i, j, k)$</strong>：</p>
+<li><strong>循环优化</strong>（Loop optimization）：优化数据局部性并降低分支控制开销：
+<ul>
+<li><strong>循环重排</strong>（Loop reordering，<strong>本节焦点</strong>）：通过调整循环嵌套的迭代顺序优化数据局部性。</li>
+<li>循环分块（Loop tiling）：通过划分循环迭代空间减少访存次数。</li>
+<li>循环展开（Loop unrolling）：以增大二进制代码体积为代价降低分支控制开销。</li>
+</ul>
+</li>
+<li><strong>SIMD 编程</strong>（Single Instruction, Multiple Data）：用单条指令同时对多个数据点执行相同运算。</li>
+<li><strong>多线程</strong>（Multithreading）：在单个进程内并发执行多个线程。</li>
+<li><strong>CUDA 编程</strong>（CUDA programming）：利用 GPU 加速并行计算。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
+</ul>
+<h3 id="slide-10-循环重排提升数据局部性">Slide 10 · 循环重排：提升数据局部性</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-10.jpg" alt="Slide 10：循环重排原理与朴素矩阵乘法访存模式" loading="lazy" /><figcaption>Slide 10：循环重排原理与朴素矩阵乘法访存模式</figcaption></figure>
+<ul>
+<li><strong>优化缓存的数据局部性</strong>（Improve data locality of caches）：
+<ul>
+<li>数据搬运（即缓存缺失，cache miss）的代价远高于算术计算本身；</li>
+<li>处理器每次以一整块连续内存为单位抓取数据进入缓存，即<strong>缓存行</strong>（cache line）。</li>
+</ul>
+</li>
+<li><strong>通过循环重排降低缓存缺失</strong>（Reduce cache miss by loop reordering）：
+<ul>
+<li>改变循环迭代变量的嵌套顺序；</li>
+<li>例如将 <code>(i, j, k)</code> 重排为 <code>(i, k, j)</code>。</li>
+</ul>
+</li>
+<li><strong>朴素矩阵乘法代码与图示分析</strong>：</li>
+</ul>
 <pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
     <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
         <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
             C[i][j] += A[i][k] * B[k][j]
 </code></pre>
-<p>在最内层循环随 <code>k</code> 递增时，<code>A[i][k]</code> 沿行连续访问（良好空间局部性），但 <code>B[k][j]</code> 沿列跳跃访问（相邻迭代地址跨步为 $N$ 个元素），导致<strong>极差的数据局部性</strong>与频繁的缓存缺失。</p>
+<ul>
+<li><strong>访存轨迹对比</strong>（假设矩阵按<strong>行主序</strong> row-major order 存储）：
+<ul>
+<li>矩阵 $A$：内层 <code>k</code> 递增时，访问顺序沿行连续推进（$a_{00} \to a_{01} \to a_{02} \to \dots$），红色锯齿箭头呈水平扫描，具有<strong>良好的数据局部性</strong>（Good data locality）。</li>
+<li>矩阵 $B$：内层 <code>k</code> 递增时，访问顺序沿列跳跃前进（$b_{00} \to b_{10} \to b_{20} \to \dots$），红色锯齿箭头呈垂直扫描，相邻访问在内存中跨步高达一整行，导致<strong>极差的数据局部性</strong>（Poor data locality!）与频繁的缓存行浪费。</li>
+</ul>
 </li>
-<li>
-<p><strong>重排循环顺序 $(i, k, j)$</strong>：</p>
+<li><strong>参考文献</strong>：<em>MCUNet: Tiny Deep Learning on IoT Devices</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>Loop reordering example code</em>。</li>
+</ul>
+<h3 id="slide-11-循环重排从-i-j-k-到-i-k-j">Slide 11 · 循环重排：从 (i, j, k) 到 (i, k, j)</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-11.jpg" alt="Slide 11：将循环顺序从 (i, j, k) 重排为 (i, k, j) 的局部性对比" loading="lazy" /><figcaption>Slide 11：将循环顺序从 (i, j, k) 重排为 (i, k, j) 的局部性对比</figcaption></figure>
+<p>本页左右对照展示将循环顺序从 <code>(i, j, k)</code> 重排为 <code>(i, k, j)</code> 后的访存行为变化（假设矩阵按行主序存储）：</p>
+<ul>
+<li><strong>重排前</strong>（左图，顺序 <code>i, j, k</code>）：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+    <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+            C[i][j] += A[i][k] * B[k][j]
+</code></pre>
+<p>矩阵 $A$ 沿行访问（良好局部性），矩阵 $B$ 沿列跳跃访问（极差局部性）。</p>
+<ul>
+<li><strong>重排后</strong>（右图，顺序 <code>i, k, j</code>）：</li>
+</ul>
 <pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
     <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
         <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
             C[i][j] += A[i][k] * B[k][j]
 </code></pre>
-<p>将 <code>k</code> 移到外层、<code>j</code> 置于最内层后：<code>A[i][k]</code> 在整个内层 <code>j</code> 循环中保持不变（可缓存在寄存器中），而 <code>B[k][j]</code> 与 <code>C[i][j]</code> 均沿行连续访问，大幅提升了缓存行利用率。</p>
-</li>
+<p>将 <code>k</code> 提到中间层、<code>j</code> 置于最内层后：内层 <code>j</code> 遍历过程中，<code>A[i][k]</code> 保持标量固定不变，而矩阵 $B$ 的 <code>B[k][j]</code> 与输出矩阵 $C$ 的 <code>C[i][j]</code> 均沿行连续扫描（$b_{00} \to b_{01} \to b_{02} \to \dots$），红色箭头在 $A$ 与 $B$ 上全部呈现水平顺序访问，实现<strong>双端良好的数据局部性</strong>（Good data locality）。</p>
+<ul>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>Loop reordering example code</em>。</li>
 </ul>
-<p><strong>实测代码与加速效果（Slide 12，Intel Xeon 4114）</strong>：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-comment">// 未经循环重排的朴素实现 (i, j, k)</span>
-<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">MatmulOperator::naive_mat_mul</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-keyword">struct</span> matmul_params *params)</span> </span>{
+<h3 id="slide-12-循环重排矩阵乘法代码与实测加速">Slide 12 · 循环重排：矩阵乘法代码与实测加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-12.jpg" alt="Slide 12：循环重排 C++ 代码实现与 12 倍实测加速" loading="lazy" /><figcaption>Slide 12：循环重排 C++ 代码实现与 12 倍实测加速</figcaption></figure>
+<p>本页在 <strong>Intel Xeon 4114</strong> CPU 上对比了朴素实现与循环重排实现的 C++ 代码及端到端运行耗时：</p>
+<ul>
+<li><strong>未使用循环重排</strong>（<code>naive_mat_mul</code>）：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">MatmulOperator::naive_mat_mul</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-keyword">struct</span> matmul_params *params)</span>
+</span>{
     <span class="hljs-type">int</span> i, j, k;
     <span class="hljs-comment">// ... Get A[][], B[][], C[][] from params</span>
     <span class="hljs-keyword">for</span> (i = <span class="hljs-number">0</span>; i &lt; C-&gt;row; i++)
@@ -300,9 +403,12 @@
             C[i][j] = acc;
         }
 }
-
-<span class="hljs-comment">// 经循环重排后的实现 (i, k, j) —— 在 Intel Xeon 4114 上获得 12x 加速</span>
-<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">MatmulOperator::mat_mul_reordering</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-keyword">struct</span> matmul_params *params)</span> </span>{
+</code></pre>
+<ul>
+<li><strong>使用循环重排</strong>（<code>mat_mul_reordering</code>）：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">MatmulOperator::mat_mul_reordering</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-keyword">struct</span> matmul_params *params)</span>
+</span>{
     <span class="hljs-type">int</span> i, j, k;
     <span class="hljs-comment">// ... Get A[][], B[][], C[][] from params</span>
     <span class="hljs-keyword">for</span> (i = <span class="hljs-number">0</span>; i &lt; C-&gt;row; i++) {
@@ -314,22 +420,92 @@
     }
 }
 </code></pre>
-<p>仅通过调换两层循环顺序，就在 Intel Xeon 4114 上实现了 <strong>12× 加速</strong>。</p>
-<hr>
-<h3 id="22-循环分块loop-tilingslides-1420">2.2 循环分块（Loop Tiling，Slides 14–20）</h3>
-<p>即使采用了 <code>(i, k, j)</code> 顺序，当矩阵规模远大于缓存容量时（例如整个 $B$ 矩阵远超 L1/L2 Cache），外层 <code>i</code> 进入下一行之前，早前载入缓存的 $B$ 元素已被逐出（Evicted），导致复用失败、缓存缺失飙升。</p>
-<p><strong>循环分块（Tiling / Blocking）</strong>通过切分循环迭代空间，使当前块内访问的工作集完全驻留在缓存中直到复用完毕（Slides 15–18）：</p>
-<ol>
-<li><strong>未分块 <code>(i, k, j)</code></strong>：每次复用 $B$ 之前需遍历的 $B$ 元素数量为 $N^2$。</li>
-<li><strong>仅对 <code>j</code> 维分块（步长 $T_j = \text{TILE\_SIZE}$）</strong>：<pre><code class="hljs language-python">Tj = TILE_SIZE
+<ul>
+<li><strong>实测结果</strong>（Intel Xeon 4114 终端输出）：
+<ul>
+<li>未使用循环重排：<code>naive_mat_mul: 24296 ms</code></li>
+<li>使用循环重排：<code>mat_mul_reordering: 1979 ms</code></li>
+<li><strong>加速效果</strong>：仅通过交换两行循环顺序并将 <code>A[i][k]</code> 暂存至局部变量，即获得 <strong>12× 加速</strong>。</li>
+</ul>
+</li>
+<li><strong>参考来源</strong>：<em>Loop reordering example code</em>。</li>
+</ul>
+<h3 id="slide-13-并行计算技术总览聚焦循环分块">Slide 13 · 并行计算技术总览：聚焦循环分块</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-13.jpg" alt="Slide 13：并行计算技术路线图——循环分块" loading="lazy" /><figcaption>Slide 13：并行计算技术路线图——循环分块</figcaption></figure>
+<p>副标题为“<strong>提升计算速度并降低内存占用</strong>（To enhance computing speed and reduce memory usage）”，本页高亮第二个子主题 —— <strong>循环分块</strong>：</p>
+<ul>
+<li><strong>循环优化</strong>（Loop optimization）：优化局部性并降低分支开销：
+<ul>
+<li>循环重排（Loop reordering）：通过调整循环顺序优化数据局部性。</li>
+<li><strong>循环分块</strong>（Loop tiling，<strong>本节焦点</strong>）：通过划分循环迭代空间减少访存次数。</li>
+<li>循环展开（Loop unrolling）：以增大二进制体积为代价减少分支开销。</li>
+</ul>
+</li>
+<li><strong>SIMD 编程</strong>：单条指令同时处理多个数据点。</li>
+<li><strong>多线程</strong>：单进程内并发执行多个线程。</li>
+<li><strong>CUDA 编程</strong>：利用 GPU 加速计算。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
+</ul>
+<h3 id="slide-14-循环分块当数据规模远超缓存容量">Slide 14 · 循环分块：当数据规模远超缓存容量</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-14.jpg" alt="Slide 14：循环分块的动机——大矩阵引发的缓存逐出" loading="lazy" /><figcaption>Slide 14：循环分块的动机——大矩阵引发的缓存逐出</figcaption></figure>
+<ul>
+<li><strong>当数据规模远大于缓存容量时会发生什么</strong>（What if data is much larger than cache size?）：
+<ul>
+<li>缓存中的数据在被下一次复用之前就被新载入的数据逐出（evicted），导致缓存缺失率上升（cache miss $\uparrow$）。</li>
+<li>例如在已重排的 <code>(i, k, j)</code> 循环中，当矩阵 $B$ 的尺寸远大于缓存容量时，单轮 <code>i</code> 循环遍历完整个 $B$（共访问 $N^2$ 个元素）后，最早进入缓存的 $B$ 的行已被替换掉，下一轮 <code>i+1</code> 必须重新从主存加载。</li>
+</ul>
+</li>
+<li><strong>循环分块如何降低缓存缺失</strong>（How loop tiling reduces cache miss?）：
+<ul>
+<li>切分循环迭代空间（Partition loop iteration space）；</li>
+<li>使当前内层循环访问的数据工作集能够完整装入缓存容量；</li>
+<li>确保数据在被充分复用前始终驻留在缓存中。</li>
+</ul>
+</li>
+<li><strong>图示说明</strong>：右侧展示 <code>(i, k, j)</code> 代码以及 $N \times N$ 的矩阵 $B$，标注此时单轮复用周期内矩阵 $B$ 的访问元素总量为 $N^2$。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+        <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+            C[i][j] += A[i][k] * B[k][j]
+</code></pre>
+<ul>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>Loop tiling example code</em>。</li>
+</ul>
+<h3 id="slide-15-循环分块步骤-1对-j-维度分块">Slide 15 · 循环分块步骤 1：对 j 维度分块</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-15.jpg" alt="Slide 15：循环分块步骤 1——对 j 循环分块" loading="lazy" /><figcaption>Slide 15：循环分块步骤 1——对 j 循环分块</figcaption></figure>
+<p>本页演示循环分块的第一步：<strong>对 <code>j</code> 循环进行分块</strong>（Tile the loop of <code>j</code>）：</p>
+<ul>
+<li><strong>分块前</strong>（左图）：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+        <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+            C[i][j] += A[i][k] * B[k][j]
+</code></pre>
+<p>虚线框覆盖整个 $N \times N$ 矩阵 $B$，访问元素数量为 $N^2$。</p>
+<ul>
+<li><strong>对 <code>j</code> 维度按步长 $T_j = \text{TILE\_SIZE}$ 分块后</strong>（右图）：</li>
+</ul>
+<pre><code class="hljs language-python">Tj = TILE_SIZE
 <span class="hljs-keyword">for</span> j_t <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, Tj):
     <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
         <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
             <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(j_t, j_t + Tj):
                 C[i][j] += A[i][k] * B[k][j]
 </code></pre>
-$B$ 的工作集元素数从 $N^2$ 降至 $N \times \text{TILE\_SIZE}$。</li>
-<li><strong>同时对 <code>k</code> 和 <code>j</code> 维分块（$T_j = T_k = \text{TILE\_SIZE}$）</strong>：<pre><code class="hljs language-python">Tj = Tk = TILE_SIZE
+<p>虚线框缩小为矩阵 $B$ 的一条纵带（高 $N$、宽 $\text{TILE\_SIZE}$），在固定 <code>j_t</code> 的复用区间内，矩阵 $B$ 被访问的元素量从 $N^2$ 降至 $N \times \text{TILE\_SIZE}$。</p>
+<ul>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>Loop tiling example code</em>。</li>
+</ul>
+<h3 id="slide-16-循环分块步骤-2对-k-维度分块">Slide 16 · 循环分块步骤 2：对 k 维度分块</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-16.jpg" alt="Slide 16：循环分块步骤 2——对 k 循环分块" loading="lazy" /><figcaption>Slide 16：循环分块步骤 2——对 k 循环分块</figcaption></figure>
+<p>在 <code>j</code> 分块的基础上继续执行第二步：<strong>对 <code>k</code> 循环进行分块</strong>（Tile the loop of <code>k</code>）：</p>
+<ul>
+<li><strong>变化前</strong>（左图）：仅对 <code>j</code> 分块，此时矩阵 $B$ 的工作集为 $N \times \text{TILE\_SIZE}$，而矩阵 $A$ 的工作集仍为全部 $N^2$。</li>
+<li><strong>对 <code>k</code> 维度按步长 $T_k = \text{TILE\_SIZE}$ 分块后</strong>（右图）：</li>
+</ul>
+<pre><code class="hljs language-python">Tj = Tk = TILE_SIZE
 <span class="hljs-keyword">for</span> k_t <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, Tk):
     <span class="hljs-keyword">for</span> j_t <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, Tj):
         <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
@@ -337,8 +513,22 @@ $B$ 的工作集元素数从 $N^2$ 降至 $N \times \text{TILE\_SIZE}$。</li>
                 <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(j_t, j_t + Tj):
                     C[i][j] += A[i][k] * B[k][j]
 </code></pre>
-$B$ 的工作集进一步从 $N \times \text{TILE\_SIZE}$ 降至 $\text{TILE\_SIZE}^2$；$A$ 的工作集从 $N^2$ 降至 $N \times \text{TILE\_SIZE}$。</li>
-<li><strong>对 <code>i, k, j</code> 三维全分块（$T_i = T_k = T_j = \text{TILE\_SIZE}$）</strong>：<pre><code class="hljs language-python">Tj = Tk = Ti = TILE_SIZE
+<ul>
+<li><strong>工作集缩减效果</strong>（底部矩阵红框对比）：
+<ul>
+<li>矩阵 $B$ 访问元素量：$N \times \text{TILE\_SIZE} \to \text{TILE\_SIZE}^2$（从整条纵带收缩为一个 $\text{TILE\_SIZE} \times \text{TILE\_SIZE}$ 的方块）；</li>
+<li>矩阵 $A$ 访问元素量：$N^2 \to N \times \text{TILE\_SIZE}$（收缩为高 $N$、宽 $\text{TILE\_SIZE}$ 的纵带）。</li>
+</ul>
+</li>
+<li><strong>参考来源</strong>：<em>Loop tiling example code</em>。</li>
+</ul>
+<h3 id="slide-17-循环分块步骤-3对-i-维度分块">Slide 17 · 循环分块步骤 3：对 i 维度分块</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-17.jpg" alt="Slide 17：循环分块步骤 3——对 i 循环分块" loading="lazy" /><figcaption>Slide 17：循环分块步骤 3——对 i 循环分块</figcaption></figure>
+<p>继续执行第三步：<strong>对 <code>i</code> 循环进行分块</strong>（Tile the loop of <code>i</code>），使三维循环全部完成分块：</p>
+<ul>
+<li><strong>对 <code>i</code> 维度按步长 $T_i = \text{TILE\_SIZE}$ 分块后</strong>（右图）：</li>
+</ul>
+<pre><code class="hljs language-python">Tj = Tk = Ti = TILE_SIZE
 <span class="hljs-keyword">for</span> i_t <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, Ti):
     <span class="hljs-keyword">for</span> k_t <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, Tk):
         <span class="hljs-keyword">for</span> j_t <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, Tj):
@@ -347,10 +537,47 @@ $B$ 的工作集进一步从 $N \times \text{TILE\_SIZE}$ 降至 $\text{TILE\_SI
                     <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(j_t, j_t + Tj):
                         C[i][j] += A[i][k] * B[k][j]
 </code></pre>
-此时在最内三层循环块中，$A$、$B$、$C$ 各自访问的元素数均由 $N^2$ 缩减为 $\text{TILE\_SIZE}^2$。只要根据缓存大小选取合适的 <code>TILE_SIZE</code>（使三个子块可共同装入缓存），即可大幅削减缓存缺失。</li>
-</ol>
-<h4>多级分块（Multilevel Tiling，Slide 19）</h4>
-<p>当矩阵维数 $N$ 极大时，尽管最内层访问 $B$ 的 $\text{TILE\_SIZE}^2$ 个元素可驻留 L1 Cache，但沿 <code>j_t</code> 横向扫过整行子带时，L2 Cache 面临的 $B$ 工作集仍高达 $N \times \text{TILE\_SIZE}$。为此可针对 L1/L2 多级缓存嵌套分块：</p>
+<ul>
+<li><strong>工作集缩减效果</strong>（底部矩阵红框对比）：
+<ul>
+<li>矩阵 $A$ 访问元素量由 $N \times \text{TILE\_SIZE} \to \text{TILE\_SIZE}^2$，同样收缩为一个 $\text{TILE\_SIZE} \times \text{TILE\_SIZE}$ 的子块。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>Loop tiling example code</em>。</li>
+</ul>
+<h3 id="slide-18-循环分块总结三矩阵工作集同步收缩">Slide 18 · 循环分块总结：三矩阵工作集同步收缩</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-18.jpg" alt="Slide 18：三维循环分块前后工作集对比总结" loading="lazy" /><figcaption>Slide 18：三维循环分块前后工作集对比总结</figcaption></figure>
+<p>本页对比了未分块的三重循环与完整三维分块的六重循环：</p>
+<ul>
+<li><strong>原始循环</strong>（左）：<code>i -&gt; k -&gt; j</code> 三重嵌套；</li>
+<li><strong>三维分块循环</strong>（右）：外层块循环 <code>i_t -&gt; k_t -&gt; j_t</code>，内层元素循环 <code>i -&gt; k -&gt; j</code>，块大小 $T_i = T_k = T_j = \text{TILE\_SIZE}$。</li>
+<li><strong>活跃访问元素量对比</strong>：
+<ul>
+<li>矩阵 $A$ 访问元素：$N^2 \to \text{TILE\_SIZE}^2$</li>
+<li>矩阵 $B$ 访问元素：$N^2 \to \text{TILE\_SIZE}^2$</li>
+<li>矩阵 $C$ 访问元素：$N^2 \to \text{TILE\_SIZE}^2$</li>
+</ul>
+</li>
+<li><strong>核心结论</strong>：
+<ul>
+<li>分块尺寸（tile size）可根据目标处理器的缓存容量精确设定；</li>
+<li>将活跃数据装入缓存 $\to$ 在缓存内反复复用 $\to$ 大幅降低缓存缺失率（cache miss $\downarrow$）。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>Loop tiling example code</em>。</li>
+</ul>
+<h3 id="slide-19-多级循环分块匹配多级缓存层次">Slide 19 · 多级循环分块：匹配多级缓存层次</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-19.jpg" alt="Slide 19：面向 L1 与 L2 多级缓存的多级循环分块" loading="lazy" /><figcaption>Slide 19：面向 L1 与 L2 多级缓存的多级循环分块</figcaption></figure>
+<p>当矩阵尺寸 $N$ 非常大时，单级分块仍会在外层块切换时引发二级缓存（L2 Cache）缺失，因此需要<strong>多级分块</strong>（Multilevel tiling）来同时匹配多级缓存：</p>
+<ul>
+<li><strong>左图（单级分块的问题）</strong>：
+<ul>
+<li>最内三层循环（红框）访问矩阵 $B$ 的工作集为 $\text{TILE\_SIZE}^2$（适配 L1 Cache）；</li>
+<li>但往外一层遍历完整个 <code>j_t</code> 循环（蓝框）时，访问的矩阵 $B$ 元素量为 $N \times \text{TILE\_SIZE}$ —— 一旦 $N$ 很大，就会超出 L2 Cache 容量引发缓存缺失！</li>
+</ul>
+</li>
+<li><strong>右图（面向多级缓存的二级分块）</strong>：引入二级分块步长 $T_{2j} = \text{TILE2\_SIZE}$，在外层新增 <code>j_t2</code> 循环，内层将 <code>j_t</code> 限定在 <code>[j_t2, j_t2 + T2j)</code> 范围内：</li>
+</ul>
 <pre><code class="hljs language-python">T2j = TILE2_SIZE
 Tj = Tk = Ti = TILE_SIZE
 <span class="hljs-keyword">for</span> j_t2 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, T2j):
@@ -359,21 +586,33 @@ Tj = Tk = Ti = TILE_SIZE
             <span class="hljs-keyword">for</span> j_t1 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(j_t2, j_t2 + T2j, Tj):
                 <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(i_t, i_t + Ti):
                     <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(k_t, k_t + Tk):
-                        <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(j_t1, j_t1 + Tj):
-                            C[i][j] += A[i][k] * B[k][j]
+                        <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(j_t, j_t + Tj):
+                            C[i][j] += A[i][k] * b[k][j]
 </code></pre>
-<p>由此，每个内层子块（$\text{TILE\_SIZE}^2$）驻留 <strong>L1 Cache</strong>，而外层条带块（$\text{TILE2\_SIZE} \times \text{TILE\_SIZE}$）驻留 <strong>L2 Cache</strong>。</p>
-<p><strong>实测代码与加速效果（Slide 20，Intel Xeon 4114）</strong>：</p>
+<p>（注：原幻灯片代码最内层保留了 <code>j_t</code> 与小写 <code>b[k][j]</code> 的笔误写法，逻辑上对应内层块起点 <code>j_t1</code> 与矩阵 <code>B[k][j]</code>。）</p>
+<ul>
+<li><strong>多级缓存映射</strong>：
+<ul>
+<li>矩阵 $B$ 内层工作集：$\text{TILE\_SIZE}^2 \to$ <strong>L1 Cache</strong>；</li>
+<li>矩阵 $B$ 中层工作集：$\text{TILE2\_SIZE} \times \text{TILE\_SIZE} \to$ <strong>L2 Cache</strong>。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>Loop tiling example code</em>。</li>
+</ul>
+<h3 id="slide-20-循环分块矩阵乘法代码与-19-倍实测加速">Slide 20 · 循环分块：矩阵乘法代码与 19 倍实测加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-20.jpg" alt="Slide 20：循环分块 C++ 代码实现与 19 倍实测加速" loading="lazy" /><figcaption>Slide 20：循环分块 C++ 代码实现与 19 倍实测加速</figcaption></figure>
+<p>本页给出分块大小 <code>BLK_SIZE = 32</code> 的矩阵乘法 C++ 实现及在 <strong>Intel Xeon 4114</strong> 上的实测性能：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">define</span> BLK_SIZE 32</span>
-<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">MatmulOperator::mat_mul_tiling</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-keyword">struct</span> matmul_params *params)</span> </span>{
-    <span class="hljs-type">int</span> i, j, k, ti, tk, tj;
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">MatmulOperator::mat_mul_tiling</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-keyword">struct</span> matmul_params *params)</span>
+</span>{
+    <span class="hljs-type">int</span> i, j, k;
     <span class="hljs-comment">// ... Get A[][], B[][], C[][] from params</span>
-    <span class="hljs-keyword">for</span> (ti = <span class="hljs-number">0</span>; ti &lt; C-&gt;row; ti += BLK_SIZE) { <span class="hljs-comment">// Tile i by BLK_SIZE</span>
+    <span class="hljs-keyword">for</span> (ti = <span class="hljs-number">0</span>; ti &lt; C-&gt;row; ti += BLK_SIZE) { <span class="hljs-comment">// ... Tile i by BLK_SIZE</span>
         <span class="hljs-keyword">for</span> (tk = <span class="hljs-number">0</span>; tk &lt; A-&gt;column; tk += BLK_SIZE) {
             <span class="hljs-keyword">for</span> (tj = <span class="hljs-number">0</span>; tj &lt; C-&gt;column; tj += BLK_SIZE) {
                 <span class="hljs-keyword">for</span> (i = ti; i &lt; ti + BLK_SIZE; i++) {
                     <span class="hljs-keyword">for</span> (k = tk; k &lt; tk + BLK_SIZE; k++) {
-                        <span class="hljs-type">float</span> Aik = data_A[i * A-&gt;column + k];
+                        Aik = data_A[i * A-&gt;column + k];
                         <span class="hljs-keyword">for</span> (j = tj; j &lt; tj + BLK_SIZE; j++) {
                             data_C[i * C-&gt;column + j] += Aik * data_B[k * B-&gt;column + j];
                         }
@@ -384,48 +623,111 @@ Tj = Tk = Ti = TILE_SIZE
     }
 }
 </code></pre>
-<p>相比朴素实现，三维循环分块（<code>BLK_SIZE = 32</code>）在 Intel Xeon 4114 上实现了 <strong>19× 加速</strong>。</p>
-<hr>
-<h3 id="23-循环展开loop-unrollingslides-2224">2.3 循环展开（Loop Unrolling，Slides 22–24）</h3>
-<p>除了访存开销，循环本身还带来显著的<strong>控制开销（Loop Control Overheads）</strong>：</p>
 <ul>
-<li>索引变量与指针的算术递增运算（如 <code>i, j, k</code>）；</li>
-<li>循环终止条件比较（如 <code>k &lt; N</code>）；</li>
-<li>条件跳转与分支预测开销。</li>
+<li><strong>实测结果</strong>（Intel Xeon 4114 终端输出）：
+<ul>
+<li>朴素实现：<code>naive_mat_mul: 24296 ms</code></li>
+<li>循环分块实现：<code>mat_mul_tiling: 1269 ms</code></li>
+<li><strong>加速效果</strong>：达到 <strong>19× 加速</strong>（在循环重排 12× 的基础上进一步提速）。</li>
 </ul>
-<p><strong>循环展开</strong>通过将循环体复制多份并增大迭代步长来分摊上述控制开销（代价是增大生成代码的二进制体积，即在<strong>代码体积与控制开销之间权衡</strong>）。例如将 <code>k</code> 维展开 4 倍（Slide 23）：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># 展开前：指针算术 N^3 次，循环判断 N^3 次，最内层代码体积 1x</span>
-<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+</li>
+<li><strong>参考来源</strong>：<em>Loop tiling example code</em>。</li>
+</ul>
+<h3 id="slide-21-并行计算技术总览聚焦循环展开">Slide 21 · 并行计算技术总览：聚焦循环展开</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-21.jpg" alt="Slide 21：并行计算技术路线图——循环展开" loading="lazy" /><figcaption>Slide 21：并行计算技术路线图——循环展开</figcaption></figure>
+<p>本页高亮循环优化的第三个子主题 —— <strong>循环展开</strong>：</p>
+<ul>
+<li><strong>循环优化</strong>（Loop optimization）：优化局部性并降低分支开销：
+<ul>
+<li>循环重排（Loop reordering）：通过调整循环顺序优化数据局部性。</li>
+<li>循环分块（Loop tiling）：通过划分循环迭代空间减少访存次数。</li>
+<li><strong>循环展开</strong>（Loop unrolling，<strong>本节焦点</strong>）：以增大二进制代码体积为代价降低分支控制开销。</li>
+</ul>
+</li>
+<li><strong>SIMD 编程</strong>：单条指令同时处理多个数据点。</li>
+<li><strong>多线程</strong>：单进程内并发执行多个线程。</li>
+<li><strong>CUDA 编程</strong>：利用 GPU 加速计算。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
+</ul>
+<h3 id="slide-22-循环展开降低循环控制与分支开销">Slide 22 · 循环展开：降低循环控制与分支开销</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-22.jpg" alt="Slide 22：循环展开原理——减少循环控制开销" loading="lazy" /><figcaption>Slide 22：循环展开原理——减少循环控制开销</figcaption></figure>
+<ul>
+<li><strong>循环控制的固有开销</strong>（Overheads of loop control）：
+<ul>
+<li>指针与索引的算术递增运算（如 <code>i</code>、<code>j</code>、<code>k</code> 的自增与地址偏移计算）；</li>
+<li>循环终止条件检测（如 <code>k &lt; N</code> 比较指令）；</li>
+<li>分支预测开销（Branch prediction）。</li>
+</ul>
+</li>
+<li><strong>通过循环展开削减开销</strong>（Reducing the overheads by loop unrolling）：
+<ul>
+<li>在单个迭代中将循环体复制执行多次（Replicate the loop body a number of times）；</li>
+<li>本质上是<strong>二进制代码体积增大</strong>与<strong>循环控制开销降低</strong>之间的权衡（Tradeoff between binary size and reduced overheads）。</li>
+</ul>
+</li>
+<li><strong>基础示例</strong>：右侧给出朴素矩阵乘法三重循环作为展开基线：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
     <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
         <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
             C[i][j] += A[i][k] * B[k][j]
-
-<span class="hljs-comment"># k 维 4 倍展开：指针算术降至 1/4 N^3，循环判断降至 1/4 N^3，最内层代码体积增至 4x</span>
-<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+</code></pre>
+<ul>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>Loop unrolling example code</em>。</li>
+</ul>
+<h3 id="slide-23-循环展开示例4-倍展开的定量权衡">Slide 23 · 循环展开示例：4 倍展开的定量权衡</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-23.jpg" alt="Slide 23：对内层 k 循环按 4 倍展开的定量对比" loading="lazy" /><figcaption>Slide 23：对内层 k 循环按 4 倍展开的定量对比</figcaption></figure>
+<p>本页对比了未展开循环与将内层 <code>k</code> 循环<strong>展开 4 倍</strong>（unroll by 4，步长由 1 变为 4）后的变化：</p>
+<ul>
+<li><strong>展开前</strong>（左）：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
     <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
-        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, <span class="hljs-number">4</span>): <span class="hljs-comment"># step 1 -&gt; 4</span>
-            C[i][j] += A[i][k]   * B[k][j]
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+            C[i][j] += A[i][k] * B[k][j]
+</code></pre>
+<ul>
+<li><strong>展开 4 倍后</strong>（右）：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+    <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N, <span class="hljs-number">4</span>):  <span class="hljs-comment"># step 1-&gt;4</span>
+            C[i][j] += A[i][k] * B[k][j]
             C[i][j] += A[i][k+<span class="hljs-number">1</span>] * B[k+<span class="hljs-number">1</span>][j]
             C[i][j] += A[i][k+<span class="hljs-number">2</span>] * B[k+<span class="hljs-number">2</span>][j]
             C[i][j] += A[i][k+<span class="hljs-number">3</span>] * B[k+<span class="hljs-number">3</span>][j]
 </code></pre>
-<p><strong>实测代码与加速效果（Slide 24，Intel Xeon 4114）</strong>：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">MatmulOperator::mat_mul_unrolling</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-keyword">struct</span> matmul_params *params)</span> </span>{
+<ul>
+<li><strong>开销与体积定量变化</strong>：
+<ul>
+<li>指针/索引算术运算次数：$N^3 \to \frac{1}{4}N^3$；</li>
+<li>循环结束条件检测次数：$N^3 \to \frac{1}{4}N^3$；</li>
+<li>最内层循环体的代码体积：$1 \to 4$（扩大为原来的 4 倍）。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>Loop unrolling example code</em>。</li>
+</ul>
+<h3 id="slide-24-循环展开矩阵乘法代码与-285-倍实测加速">Slide 24 · 循环展开：矩阵乘法代码与 2.85 倍实测加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-24.jpg" alt="Slide 24：循环展开 C++ 代码实现与 2.85 倍实测加速" loading="lazy" /><figcaption>Slide 24：循环展开 C++ 代码实现与 2.85 倍实测加速</figcaption></figure>
+<p>本页展示同时对 <code>j</code> 维度展开 8 倍、对 <code>k</code> 维度展开 4 倍的矩阵乘法实现，以及在 <strong>Intel Xeon 4114</strong> 上的实测结果：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">MatmulOperator::mat_mul_unrolling</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-keyword">struct</span> matmul_params *params)</span>
+</span>{
     <span class="hljs-type">int</span> i, j, k;
     <span class="hljs-comment">// ... Get A[][], B[][], C[][] from params</span>
     <span class="hljs-keyword">for</span> (i = <span class="hljs-number">0</span>; i &lt; C-&gt;row; i++) {
         <span class="hljs-keyword">for</span> (j = <span class="hljs-number">0</span>; j &lt; C-&gt;column; j += <span class="hljs-number">8</span>) { <span class="hljs-comment">// unroll j by 8</span>
-            <span class="hljs-type">float</span> acc[<span class="hljs-number">8</span>] = {<span class="hljs-number">0</span>};
+            <span class="hljs-type">float</span> acc[<span class="hljs-number">8</span>] = {<span class="hljs-number">0</span>};              <span class="hljs-comment">// 原图写作 float[8] acc = 0;</span>
             <span class="hljs-keyword">for</span> (k = <span class="hljs-number">0</span>; k &lt; A-&gt;column; k += <span class="hljs-number">4</span>) { <span class="hljs-comment">// unroll k by 4</span>
                 acc[<span class="hljs-number">0</span>] += A[i][k]   * B[k][j];
                 acc[<span class="hljs-number">0</span>] += A[i][k<span class="hljs-number">+1</span>] * B[k<span class="hljs-number">+1</span>][j];
                 acc[<span class="hljs-number">0</span>] += A[i][k<span class="hljs-number">+2</span>] * B[k<span class="hljs-number">+2</span>][j];
                 acc[<span class="hljs-number">0</span>] += A[i][k<span class="hljs-number">+3</span>] * B[k<span class="hljs-number">+3</span>][j];
+
                 acc[<span class="hljs-number">1</span>] += A[i][k]   * B[k][j<span class="hljs-number">+1</span>];
                 acc[<span class="hljs-number">1</span>] += A[i][k<span class="hljs-number">+1</span>] * B[k<span class="hljs-number">+1</span>][j<span class="hljs-number">+1</span>];
                 acc[<span class="hljs-number">1</span>] += A[i][k<span class="hljs-number">+2</span>] * B[k<span class="hljs-number">+2</span>][j<span class="hljs-number">+1</span>];
                 acc[<span class="hljs-number">1</span>] += A[i][k<span class="hljs-number">+3</span>] * B[k<span class="hljs-number">+3</span>][j<span class="hljs-number">+1</span>];
-                <span class="hljs-comment">// ... acc[2] .. acc[7]</span>
+                <span class="hljs-comment">// ...</span>
             }
             C[i][j]   = acc[<span class="hljs-number">0</span>];
             C[i][j<span class="hljs-number">+1</span>] = acc[<span class="hljs-number">1</span>];
@@ -434,87 +736,285 @@ Tj = Tk = Ti = TILE_SIZE
     }
 }
 </code></pre>
-<p>仅应用 <code>j</code> 维 8× 与 <code>k</code> 维 4× 循环展开，在 Intel Xeon 4114 上即比朴素实现获得 <strong>2.85× 加速</strong>。</p>
+<ul>
+<li><strong>实测结果</strong>（Intel Xeon 4114 终端输出）：
+<ul>
+<li>朴素实现：<code>naive_mat_mul: 24296 ms</code></li>
+<li>循环展开实现：<code>mat_mul_unrolling: 8512 ms</code></li>
+<li><strong>加速效果</strong>：达到 <strong>2.85× 加速</strong>。</li>
+</ul>
+</li>
+<li><strong>参考来源</strong>：Code、<em>Loop unrolling example code</em>。</li>
+</ul>
 <hr>
-<h3 id="24-指令集架构与-simd-编程slides-2630">2.4 指令集架构与 SIMD 编程（Slides 26–30）</h3>
-<h4>指令集架构（ISA）与 CISC vs RISC（Slides 26–27）</h4>
-<p><strong>指令集架构（Instruction Set Architecture, ISA）</strong>是软件与硬件之间的契约接口，属于计算机抽象模型的一部分，定义了软件如何控制 CPU，同时规定了处理器“能做什么”以及“如何完成”，也是用户与底层硬件交互的唯一途径。典型基础指令包括 <code>ADD</code>（加法）、<code>COMPARE</code>（比较）、<code>JUMP</code>（无条件跳转）、<code>JUMP IF</code>（条件跳转）、<code>LOAD</code>（从 RAM 加载至 CPU）、<code>STORE</code>（从 CPU 写回 RAM）及 <code>IN/OUT</code>（外设 I/O）。</p>
-<figure class="book-figure"><img src="../assets/images/lec11_s26.png" alt="Slide 26：指令集架构（ISA）作为软硬件接口的核心定义、典型基础指令示例，以及主流处理器架构代表（Apple M2、Intel Skylake、AMD Ryzen、RISC-V）" loading="lazy" /><figcaption>Slide 26：指令集架构（ISA）作为软硬件接口的核心定义、典型基础指令示例，以及主流处理器架构代表（Apple M2、Intel Skylake、AMD Ryzen、RISC-V）</figcaption></figure>
-<p>主流 ISA 分为两大阵营（Slide 27）：</p>
+<h2 id="三并行计算技术指令集架构与-simd-编程">三、并行计算技术：指令集架构与 SIMD 编程</h2>
+<h3 id="slide-25-并行计算技术总览聚焦-simd-编程">Slide 25 · 并行计算技术总览：聚焦 SIMD 编程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-25.jpg" alt="Slide 25：并行计算技术路线图——SIMD 编程" loading="lazy" /><figcaption>Slide 25：并行计算技术路线图——SIMD 编程</figcaption></figure>
+<p>本页高亮第二大并行技术主题 —— <strong>SIMD 编程</strong>：</p>
 <ul>
-<li><strong>CISC（复杂指令集，Complex Instruction Set Computer）</strong>：包含大量专用复杂指令（其中部分在常规程序中较少用到），典型代表为 <strong>Intel x86</strong>。执行 <code>C = A + B</code> 可能只需 1 条指令：<code>add a, b, c</code>。</li>
-<li><strong>RISC（精简指令集，Reduced Instruction Set Computer）</strong>：只高效实现最常用的基础指令（不常用操作通过子程序组合完成），严格遵循 Load-Store 架构，典型代表为 <strong>Arm</strong> 与 <strong>RISC-V</strong>。执行 <code>C = A + B</code> 需 4 条指令：
-<code>load a, reg1;</code> → <code>load b, reg2;</code> → <code>add reg1 + reg2 = reg3;</code> → <code>store reg3, c;</code>。</li>
+<li><strong>循环优化</strong>：循环重排、循环分块、循环展开。</li>
+<li><strong>SIMD 编程</strong>（Single Instruction, Multiple Data programming，<strong>本节焦点</strong>）：单条指令同时对多个数据点执行相同的运算。</li>
+<li><strong>多线程</strong>：单进程内并发执行多个线程。</li>
+<li><strong>CUDA 编程</strong>：利用 GPU 加速计算。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
 </ul>
-<h4>SIMD 向量化编程（Slides 28–30）</h4>
-<p><strong>SIMD（Single Instruction, Multiple Data，单指令多数据）</strong>利用处理器内部的<strong>向量寄存器（Vector Registers）</strong>与<strong>向量运算单元（Vector Operations）</strong>，一条指令同时对多个数据元素执行相同算术或逻辑操作，充分发掘数据级并行（DLP），显著提升吞吐量并降低每操作能耗。</p>
-<p>对比标量（SISD）与 128-bit SIMD：</p>
+<h3 id="slide-26-指令集架构导论isa-的定义与基本指令">Slide 26 · 指令集架构导论：ISA 的定义与基本指令</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-26.jpg" alt="Slide 26：指令集架构（ISA）基础概念与常见指令" loading="lazy" /><figcaption>Slide 26：指令集架构（ISA）基础概念与常见指令</figcaption></figure>
+<p>在深入 SIMD 之前，本页先介绍<strong>指令集架构</strong>（Instruction Set Architecture, ISA）：</p>
 <ul>
-<li><strong>SISD</strong>：单条指令处理 1 对 32-bit 浮点数（<code>a * b</code>），矩阵乘法需 $N^3$ 次标量乘加；</li>
-<li><strong>128-bit SIMD</strong>：单条指令打包处理 4 对 32-bit 浮点数（<code>[a0, a1, a2, a3] * [b0, b1, b2, b3]</code>），算术指令数缩减为 $N^3 / 4$。</li>
-</ul>
-<p>两大主流平台的 128-bit 浮点 SIMD 内建函数（Intrinsics）命名规则（Slide 29）：</p>
+<li><strong>ISA 是软件与硬件之间的接口</strong>（interface between the software and the hardware）：
 <ul>
-<li><strong>x86 SSE</strong>：<code>_mm_load_ps</code> / <code>_mm_mul_ps</code> / <code>_mm_add_ps</code>（<code>mm</code> = multimedia，<code>load/mul/add</code> = 算子类型，<code>ps</code> = packed single-precision 打包单精度浮点）；</li>
-<li><strong>ARM NEON</strong>：<code>vld1q_f32</code> / <code>vmulq_f32</code> / <code>vaddq_f32</code>（<code>v</code> = vector，<code>ld/mul/add</code> = 算子类型，<code>1</code> = 向量数量，<code>q</code> = quadword 128 位四字）。</li>
+<li>属于计算机抽象模型的核心部分，定义了软件如何控制 CPU；</li>
+<li>既规定了处理器“能做什么”，也规定了“如何完成”；</li>
+<li>是用户和软件与底层硬件交互的唯一通道。</li>
 </ul>
-<pre><code class="hljs language-python"><span class="hljs-comment"># SISD 标量点积</span>
-<span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N):
-    C += A[k] * B[k]
+</li>
+<li><strong>典型指令集操作示例</strong>：
+<ul>
+<li><code>ADD</code>：将两个数相加；</li>
+<li><code>COMPARE</code>：比较数值大小；</li>
+<li><code>JUMP</code>：无条件跳转到指定的 RAM 地址；</li>
+<li><code>JUMP IF</code>：条件跳转语句，满足条件时跳转到指定 RAM 地址；</li>
+<li><code>LOAD</code>：将数据从 RAM 加载到 CPU；</li>
+<li><code>STORE</code>：将数据从 CPU 写回 RAM；</li>
+<li><code>IN/OUT</code>：外设输入/输出操作（如显示器）。</li>
+</ul>
+</li>
+<li><strong>图示</strong>：右下角依次展示四种代表性处理器/架构标识 —— Apple M2（Arm 架构）、Intel Skylake（x86 架构）、AMD Ryzen（x86 架构）与开源 RISC-V。</li>
+<li><strong>参考来源</strong>：Instruction set、Instruction set architecture、Apple、Intel Skylake、AMD Ryzen、RISC-V。</li>
+</ul>
+<h3 id="slide-27-指令集架构cisc-与-risc-对比">Slide 27 · 指令集架构：CISC 与 RISC 对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-27.jpg" alt="Slide 27：复杂指令集 CISC 与精简指令集 RISC 对比" loading="lazy" /><figcaption>Slide 27：复杂指令集 CISC 与精简指令集 RISC 对比</figcaption></figure>
+<ul>
+<li><strong>复杂指令集计算机</strong>（Complex Instruction Set Computer, CISC）：
+<ul>
+<li>提供大量专用复杂指令，其中部分指令在实际程序中极少使用；</li>
+<li>典型代表：Intel x86（右上配图为 Intel Core i7 处理器）。</li>
+</ul>
+</li>
+<li><strong>精简指令集计算机</strong>（Reduced Instruction Set Computer, RISC）：
+<ul>
+<li>通过只高效实现程序中最常用的基础指令来简化处理器微架构，非常用复杂操作由子程序（subroutines）组合完成；</li>
+<li>典型代表：Arm、RISC-V（右上配图为 ARM 芯片）。</li>
+</ul>
+</li>
+<li><strong>对比示例：执行加法运算 $C = A + B$</strong>：
+<ul>
+<li><strong>CISC</strong> 可能只需 <strong>1 条指令</strong>：<code>add a, b, c</code>（直接对内存操作数求和并写回）；</li>
+<li><strong>RISC</strong> 遵循 Load-Store 架构，通常需要 <strong>4 条指令</strong>：
+<ol>
+<li><code>load a, reg1</code></li>
+<li><code>load b, reg2</code></li>
+<li><code>add reg1 + reg2 = reg3</code></li>
+<li><code>store reg3, c</code></li>
+</ol>
+</li>
+</ul>
+</li>
+<li><strong>参考来源</strong>：Instruction set architecture、CISC、RISC。</li>
+</ul>
+<h3 id="slide-28-simd-编程单指令多数据范式">Slide 28 · SIMD 编程：单指令多数据范式</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-28.jpg" alt="Slide 28：SIMD 编程原理与 SISD vs SIMD 对比图示" loading="lazy" /><figcaption>Slide 28：SIMD 编程原理与 SISD vs SIMD 对比图示</figcaption></figure>
+<ul>
+<li><strong>SIMD 定义</strong>（Single Instruction Multiple Data）：
+<ul>
+<li>一种将单条指令同时作用于多个数据元素的并行处理范式；</li>
+<li>广泛用于现代处理器以充分挖掘<strong>数据级并行</strong>（data-level parallelism）。</li>
+</ul>
+</li>
+<li><strong>核心硬件特性</strong>：
+<ul>
+<li><strong>向量寄存器</strong>（Vector Registers）：能够同时容纳并处理多个数据元素的专用宽寄存器；</li>
+<li><strong>向量运算</strong>（Vector Operations）：直接对整个向量执行算术与逻辑操作的指令。</li>
+</ul>
+</li>
+<li><strong>SIMD 编程带来的收益</strong>：
+<ul>
+<li>提升计算吞吐量与执行速度（Increase computational throughput and speed）；</li>
+<li>提升能效比（Improve energy efficiency）。</li>
+</ul>
+</li>
+<li><strong>右下角图示对比</strong>（传统指令与 SIMD 指令的差异）：
+<ul>
+<li><strong>SISD</strong>（Single Instruction Single Data）：32-bit 标量寄存器，单次指令仅执行 1 对数据相乘（$a \times b$）；</li>
+<li><strong>SIMD</strong>（Single Instruction Multiple Data）：128-bit 向量寄存器，单次指令同时打包执行 4 对 32-bit 浮点乘法（$[a_0, a_1, a_2, a_3] \times [b_0, b_1, b_2, b_3]$）。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>SIMD programming example code</em>。</li>
+</ul>
+<h3 id="slide-29-simd-编程x86-sse-与-arm-neon-内联函数示例">Slide 29 · SIMD 编程：x86 SSE 与 ARM NEON 内联函数示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-29.jpg" alt="Slide 29：SSE 与 NEON SIMD 内联函数命名规范与代码示例" loading="lazy" /><figcaption>Slide 29：SSE 与 NEON SIMD 内联函数命名规范与代码示例</figcaption></figure>
+<p>本页以 128-bit 向量（每次处理 4 个 FP32 元素）为例，解析 x86 SSE 与 ARM NEON 内联函数（intrinsics）的命名规则与点积写法：</p>
+<ul>
+<li><strong>x86 SSE 内联函数</strong>：<code>_mm_load_ps</code> / <code>_mm_mul_ps</code> / <code>_mm_add_ps</code>
+<ul>
+<li><code>mm</code>：multimedia（多媒体扩展）；</li>
+<li><code>load</code> / <code>mul</code> / <code>add</code>：加载 / 乘法 / 加法；</li>
+<li><code>ps</code>：packed single-precision（打包单精度浮点数，即 4 个 32-bit <code>float</code>）。</li>
+</ul>
+</li>
+<li><strong>ARM NEON 内联函数</strong>：<code>vld1q_f32</code> / <code>vmulq_f32</code> / <code>vaddq_f32</code>
+<ul>
+<li><code>v</code>：vector（向量）；</li>
+<li><code>ld</code> / <code>mul</code> / <code>add</code>：加载 / 乘法 / 加法；</li>
+<li><code>1</code>：向量数量为 1；</li>
+<li><code>q</code>：quadword（四字，即 128-bit 宽寄存器，<code>f32</code> 表示 32-bit 浮点）。</li>
+</ul>
+</li>
+<li><strong>伪代码对比</strong>（右侧）：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// SISD 标量编程</span>
+<span class="hljs-function"><span class="hljs-keyword">for</span> k in <span class="hljs-title">range</span><span class="hljs-params">(<span class="hljs-number">0</span>, N)</span>:
+    C +=</span> A[k] * B[k]
 
-<span class="hljs-comment"># x86 SSE (每次处理 4 个 FP32)</span>
-<span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N / <span class="hljs-number">4</span>):
-    C += _mm_mul_ps(_mm_load_ps(A[k * <span class="hljs-number">4</span>]), _mm_load_ps(B[k * <span class="hljs-number">4</span>]))
+<span class="hljs-comment">// 使用 x86 SSE（每次步进 4 个元素）</span>
+<span class="hljs-function"><span class="hljs-keyword">for</span> k in <span class="hljs-title">range</span><span class="hljs-params">(<span class="hljs-number">0</span>, N/<span class="hljs-number">4</span>)</span>:
+    C +=</span> _mm_mul_ps(_mm_load_ps(A[k*<span class="hljs-number">4</span>]), _mm_load_ps(B[k*<span class="hljs-number">4</span>]))
 
-<span class="hljs-comment"># ARM NEON (每次处理 4 个 FP32)</span>
-<span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, N / <span class="hljs-number">4</span>):
-    C += vmulq_f32(vld1q_f32(A[k * <span class="hljs-number">4</span>]), vld1q_f32(B[k * <span class="hljs-number">4</span>]))
+<span class="hljs-comment">// 使用 ARM NEON（每次步进 4 个元素）</span>
+<span class="hljs-function"><span class="hljs-keyword">for</span> k in <span class="hljs-title">range</span><span class="hljs-params">(<span class="hljs-number">0</span>, N/<span class="hljs-number">4</span>)</span>:
+    C +=</span> <span class="hljs-built_in">vmulq_f32</span>(<span class="hljs-built_in">vld1q_f32</span>(A[k*<span class="hljs-number">4</span>]), <span class="hljs-built_in">vld1q_f32</span>(B[k*<span class="hljs-number">4</span>]))
 </code></pre>
-<p><strong>x86 SSE 与 ARM NEON 矩阵乘法完整实现（Slide 30）</strong>：为使向量加载指令连续读取 <code>B</code> 的列元素，先在 <code>preprocessing()</code> 中将 $B$ 转置为 <code>transpose_tmp</code>：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-comment">// === x86 SSE Intrinsics ===</span>
-<span class="hljs-built_in">preprocessing</span>(); <span class="hljs-comment">// Initialize A, B, C and transpose B as transpose_tmp</span>
+<ul>
+<li><strong>底部算术指令数对比</strong>：
+<ul>
+<li>标量 SISD（32-bit）：矩阵乘法需要 $N^3$ 次算术操作指令；</li>
+<li>128-bit SIMD（每次 4 路并行）：算术操作指令数降至 $N^3 / 4$。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；<em>SIMD programming example code</em>。</li>
+</ul>
+<h3 id="slide-30-simd-编程在-x86-与-arm-上加速矩阵乘法">Slide 30 · SIMD 编程：在 x86 与 ARM 上加速矩阵乘法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-30.jpg" alt="Slide 30：使用 SSE 与 ARM NEON 加速矩阵乘法的完整 C 代码" loading="lazy" /><figcaption>Slide 30：使用 SSE 与 ARM NEON 加速矩阵乘法的完整 C 代码</figcaption></figure>
+<p>为了使 $B$ 的列在内存中连续以便用一条 SIMD 加载指令一次性读取 4 个连续元素，代码先在 <code>preprocessing()</code> 中将矩阵 $B$ <strong>转置为</strong> <code>transpose_tmp</code>，随后分别采用 SSE 与 NEON 实现内积累加，最后将 4 路累加器横向归约求和：</p>
+<ul>
+<li><strong>x86 SSE 实现</strong>：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-built_in">preprocessing</span>(); <span class="hljs-comment">// Initialize A, B, C and transpose B as transpose_tmp</span>
 <span class="hljs-keyword">for</span> (i = <span class="hljs-number">0</span>; i &lt; C-&gt;row; i++)
     <span class="hljs-keyword">for</span> (j = <span class="hljs-number">0</span>; j &lt; C-&gt;column; j++) {
         <span class="hljs-type">float</span> accumulators[<span class="hljs-number">4</span>] = {<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>};
         __m128 *acc = (__m128*)accumulators; <span class="hljs-comment">// initialize four 32-bit accumulators</span>
         <span class="hljs-keyword">for</span> (k = <span class="hljs-number">0</span>; k &lt; A-&gt;column; k += <span class="hljs-number">4</span>) {
             <span class="hljs-comment">// val[0:4] = A[i][k:k+4] * transpose_tmp[j][k:k+4]</span>
-            __m128 val = _mm_mul_ps(_mm_load_ps(&amp;A[i][k]), _mm_load_ps(&amp;transpose_tmp[j][k]));
-            <span class="hljs-comment">// accumulators[0:4] = accumulators[0:4] + val[0:4]</span>
+            __m128 val = _mm_mul_ps(_mm_load_ps(&amp;A[i][k]),
+                                    _mm_load_ps(&amp;transpose_tmp[j][k]));
+            <span class="hljs-comment">// accumulators[0:4] = accumulators[0:4] + val[0:4];</span>
             *acc = _mm_add_ps(*acc, val);
         }
         c[i][j] = accumulators[<span class="hljs-number">0</span>] + accumulators[<span class="hljs-number">1</span>] + accumulators[<span class="hljs-number">2</span>] + accumulators[<span class="hljs-number">3</span>];
     }
-
-<span class="hljs-comment">// === ARM NEON Intrinsics ===</span>
-<span class="hljs-built_in">preprocessing</span>(); <span class="hljs-comment">// Initialize A, B, C and transpose B as transpose_tmp</span>
+</code></pre>
+<ul>
+<li><strong>ARM NEON 实现</strong>：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-built_in">preprocessing</span>(); <span class="hljs-comment">// Initialize A, B, C and transpose B as transpose_tmp</span>
 <span class="hljs-keyword">for</span> (i = <span class="hljs-number">0</span>; i &lt; C-&gt;row; i++)
     <span class="hljs-keyword">for</span> (j = <span class="hljs-number">0</span>; j &lt; C-&gt;column; j++) {
         <span class="hljs-type">float</span> accumulators[<span class="hljs-number">4</span>] = {<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>};
         <span class="hljs-type">float32x4_t</span> *acc = (<span class="hljs-type">float32x4_t</span>*)accumulators; <span class="hljs-comment">// initialize four 32-bit accumulators</span>
         <span class="hljs-keyword">for</span> (k = <span class="hljs-number">0</span>; k &lt; A-&gt;column; k += <span class="hljs-number">4</span>) {
             <span class="hljs-comment">// val[0:4] = A[i][k:k+4] * transpose_tmp[j][k:k+4]</span>
-            <span class="hljs-type">float32x4_t</span> val = <span class="hljs-built_in">vmulq_f32</span>(<span class="hljs-built_in">vld1q_f32</span>(&amp;A[i][k]), <span class="hljs-built_in">vld1q_f32</span>(&amp;transpose_tmp[j][k]));
-            <span class="hljs-comment">// accumulators[0:4] = accumulators[0:4] + val[0:4]</span>
+            <span class="hljs-type">float32x4_t</span> val = <span class="hljs-built_in">vmulq_f32</span>(<span class="hljs-built_in">vld1q_f32</span>(&amp;A[i][k]),
+                                        <span class="hljs-built_in">vld1q_f32</span>(&amp;transpose_tmp[j][k]));
+            <span class="hljs-comment">// accumulators[0:4] = accumulators[0:4] + val[0:4];</span>
             *acc = <span class="hljs-built_in">vaddq_f32</span>(*acc, val);
         }
         c[i][j] = accumulators[<span class="hljs-number">0</span>] + accumulators[<span class="hljs-number">1</span>] + accumulators[<span class="hljs-number">2</span>] + accumulators[<span class="hljs-number">3</span>];
     }
 </code></pre>
+<ul>
+<li><strong>右侧命名速查</strong>：再次对照列出 SSE（<code>_mm_load_ps</code> / <code>_mm_mul_ps</code> / <code>_mm_add_ps</code>）与 NEON（<code>vld1q_f32</code> / <code>vmulq_f32</code> / <code>vaddq_f32</code>）各字段含义。（注：原图代码注释误写为 <code>A[j][k:k+4]</code>，实际代码访问的是转置矩阵 <code>transpose_tmp[j][k]</code>。）</li>
+<li><strong>参考来源</strong>：<em>SIMD programming example code</em>。</li>
+</ul>
 <hr>
-<h3 id="25-多线程共享内存编程multithreadingslides-3237">2.5 多线程共享内存编程（Multithreading，Slides 32–37）</h3>
-<p><strong>多线程（Multithreading）</strong>是指在单个进程内并发执行多个线程。线程是程序执行的最小单元，同一进程内的线程共享地址空间与系统资源，但各自拥有独立的栈（Stack）与程序计数器（Program Counter, PC），可调度到多个 CPU 核心上并行执行（Slide 32）。</p>
-<p>多线程编程带来四大核心优势（Slide 33）：</p>
+<h2 id="四并行计算技术多线程共享内存编程">四、并行计算技术：多线程共享内存编程</h2>
+<h3 id="slide-31-并行计算技术总览聚焦多线程">Slide 31 · 并行计算技术总览：聚焦多线程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-31.jpg" alt="Slide 31：并行计算技术路线图——多线程" loading="lazy" /><figcaption>Slide 31：并行计算技术路线图——多线程</figcaption></figure>
+<p>本页高亮第三大并行技术主题 —— <strong>多线程</strong>：</p>
+<ul>
+<li><strong>循环优化</strong>：循环重排、循环分块、循环展开。</li>
+<li><strong>SIMD 编程</strong>：单条指令同时处理多个数据点。</li>
+<li><strong>多线程</strong>（Multithreading，<strong>本节焦点</strong>）：在单个进程内并发执行多个线程。</li>
+<li><strong>CUDA 编程</strong>：利用 GPU 加速计算。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
+</ul>
+<h3 id="slide-32-多线程基础共享内存编程模型">Slide 32 · 多线程基础：共享内存编程模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-32.jpg" alt="Slide 32：单线程进程与多线程进程的内存结构对比" loading="lazy" /><figcaption>Slide 32：单线程进程与多线程进程的内存结构对比</figcaption></figure>
+<ul>
+<li><strong>基本定义</strong>：
+<ul>
+<li>多线程（Multithreading）是指在<strong>单个进程内并发执行多个线程</strong>；</li>
+<li>线程（Thread）是程序调度的最小执行单元；</li>
+<li>同一进程内的多个线程<strong>共享相同的内存地址空间与系统资源</strong>（代码段 Code、数据段 Data、打开文件 Files），但各自拥有独立的<strong>栈</strong>（Stack）、<strong>寄存器上下文</strong>（Registers）与<strong>程序计数器</strong>（Program Counter）；</li>
+<li>不同线程可以被调度到不同的 CPU 核心上并行运行，从而提升性能并实现多核并行。</li>
+</ul>
+</li>
+<li><strong>底部架构图解读</strong>：左侧“单线程进程（Single-Threaded Process）”仅含 1 组寄存器、1 个栈和 1 条执行流；右侧“多线程进程（Multithreaded Process）”共享顶部的 <code>Code / Data / Files</code>，内部划分为 3 条并行执行流，每条线程独占各自的 <code>Registers</code> 与 <code>Stack</code>。</li>
+<li><strong>参考来源</strong>：<em>What Is Multithreading In OS? Understanding The Details</em>；<em>Multithreading example code</em>。</li>
+</ul>
+<h3 id="slide-33-多线程的四大核心优势">Slide 33 · 多线程的四大核心优势</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-33.jpg" alt="Slide 33：多线程的四大优势与线程时间片调度示意" loading="lazy" /><figcaption>Slide 33：多线程的四大优势与线程时间片调度示意</figcaption></figure>
+<p>多线程共享内存编程带来以下四大优势：</p>
 <ol>
-<li><strong>性能提升（Improved Performance）</strong>：多核同时执行任务，缩短整体运行时间；</li>
-<li><strong>高响应性（Responsiveness）</strong>：后台计算不阻塞用户输入与交互；</li>
-<li><strong>资源高效利用（Resource Utilization）</strong>：共享内存空间，避免创建多进程的昂贵开销；</li>
-<li><strong>程序结构简化（Simplified Program Structure）</strong>：将复杂任务自然拆分为更小的独立子任务。</li>
+<li><strong>性能提升</strong>（Improved Performance）：多个线程可同时执行计算任务，加快程序整体运行速度。</li>
+<li><strong>高响应性</strong>（Responsiveness）：程序在执行耗时任务时无需阻塞，能持续响应用户输入与外部请求。</li>
+<li><strong>高效资源利用</strong>（Resource Utilization）：线程共享进程级资源，避免了创建和切换多个独立进程的沉重开销。</li>
+<li><strong>简化程序结构</strong>（Simplified Program Structure）：可将复杂问题自然拆解为更小、更清晰的子任务并发处理。</li>
 </ol>
-<p>主流共享内存多线程编程接口包括 <strong>Pthreads</strong>（POSIX 线程 C 语言库）与 <strong>OpenMP</strong>（面向 C/C++/Fortran 的编译制导共享内存并行 API）：</p>
-<figure class="book-figure"><img src="../assets/images/lec11_s34.png" alt="Slide 34：共享内存多线程编程的两大标准接口——Pthreads（POSIX 线程库）与 OpenMP（基于编译制导的共享内存并行 API）" loading="lazy" /><figcaption>Slide 34：共享内存多线程编程的两大标准接口——Pthreads（POSIX 线程库）与 OpenMP（基于编译制导的共享内存并行 API）</figcaption></figure>
-<h4>方式一：Pthreads 显式线程切分（Slide 35）</h4>
-<p>按行将矩阵 $A$ 与输出矩阵 $C$ 均匀切分给 <code>NUM_THREADS</code> 个线程，每个线程仅计算 <code>[start_row, end_row)</code> 范围内的输出行：</p>
+<ul>
+<li><strong>底部配图解读</strong>：
+<ul>
+<li>左图：Web 服务器并发接收并同时服务 Client 1、Client 2、Client 3 三个客户端的请求。</li>
+<li>右图：操作系统线程调度时间轴（横轴为 Time，纵轴为 Thread t1/t2/t3），蓝色块表示线程获分配 CPU 执行（Thread allotted CPU），白色块表示线程休眠等待（Thread sleeping），展示多线程在时间维度上的并发切换。</li>
+</ul>
+</li>
+<li><strong>参考来源</strong>：<em>Multithreading Models in Operating System</em>；<em>Multithreading example code</em>。</li>
+</ul>
+<h3 id="slide-34-两种主流多线程编程接口pthreads-与-openmp">Slide 34 · 两种主流多线程编程接口：Pthreads 与 OpenMP</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-34.jpg" alt="Slide 34：Pthreads 与 OpenMP 简介" loading="lazy" /><figcaption>Slide 34：Pthreads 与 OpenMP 简介</figcaption></figure>
+<ul>
+<li><strong>Pthreads</strong>（POSIX Threads）：
+<ul>
+<li>用于创建、调度和管理 POSIX 标准线程的底层 C 函数库（左配 O'Reilly 经典教材 <em>Pthreads Programming</em> 封面）。</li>
+</ul>
+</li>
+<li><strong>OpenMP</strong>：
+<ul>
+<li>面向 C、C++ 与 Fortran 的共享内存并行编程高级 API，通过编译指示（pragma）快速实现并行化（右配 OpenMP 官方标识）。</li>
+</ul>
+</li>
+<li><strong>参考来源</strong>：<em>PThreads Programming</em>；<em>OpenMP</em>；<em>Multithreading example code</em>。</li>
+</ul>
+<h3 id="slide-35-使用-pthreads-加速矩阵乘法与-41-倍实测加速">Slide 35 · 使用 Pthreads 加速矩阵乘法与 4.1 倍实测加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-35.jpg" alt="Slide 35：Pthreads 多线程矩阵乘法代码、行切分图示与 4.1 倍加速" loading="lazy" /><figcaption>Slide 35：Pthreads 多线程矩阵乘法代码、行切分图示与 4.1 倍加速</figcaption></figure>
+<p>本页展示如何通过 <strong>Pthreads</strong> 按行切分矩阵 $A$ 和输出矩阵 $C$ 来并行化矩阵乘法：</p>
+<ul>
+<li><strong>数据切分图示</strong>（左下）：将矩阵 $A$（维度 $i \times k$）和输出矩阵 $C$（维度 $i \times j$）沿行维度均匀划分为 $N$ 条水平条带，分别分配给 <code>thread 0</code>、<code>thread 1</code>、…、<code>thread n</code>，所有线程共享只读矩阵 $B$（维度 $k \times j$），各线程互不干扰地写入各自负责的 $C$ 的行区间。</li>
+<li><strong>主函数与线程创建/汇合</strong>（左上代码）：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Initiate the threads</span>
+    <span class="hljs-type">pthread_t</span> threads[NUM_THREADS];
+    ThreadData thread_data[NUM_THREADS];
+
+    <span class="hljs-comment">// Create threads and assign work</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_THREADS; ++i) {
+        thread_data[i].thread_id = i;
+        <span class="hljs-built_in">pthread_create</span>(&amp;threads[i], <span class="hljs-literal">nullptr</span>, mat_mul_multithreading, &amp;thread_data[i]);
+    }
+
+    <span class="hljs-comment">// Join threads to wait for their completion</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_THREADS; ++i) {
+        <span class="hljs-built_in">pthread_join</span>(threads[i], <span class="hljs-literal">nullptr</span>);
+    }
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<ul>
+<li><strong>线程工作函数</strong>（右侧代码）：</li>
+</ul>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">struct</span> <span class="hljs-title class_">ThreadData</span> {
     <span class="hljs-type">int</span> thread_id;
 };
@@ -524,9 +1024,11 @@ Tj = Tk = Ti = TILE_SIZE
     ThreadData* data = <span class="hljs-keyword">static_cast</span>&lt;ThreadData*&gt;(arg);
     <span class="hljs-type">int</span> thread_id = data-&gt;thread_id;
     <span class="hljs-type">int</span> rows_per_thread = SIZE_MATRIX / NUM_THREADS;
+
     <span class="hljs-comment">// Indicate the starting and ending rows of each thread</span>
     <span class="hljs-type">int</span> start_row = thread_id * rows_per_thread;
     <span class="hljs-type">int</span> end_row = (thread_id + <span class="hljs-number">1</span>) * rows_per_thread;
+
     <span class="hljs-comment">// Each thread only conducts a part of the mat_mul</span>
     <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = start_row; i &lt; end_row; ++i) {
         <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j = <span class="hljs-number">0</span>; j &lt; SIZE_MATRIX; ++j) {
@@ -537,33 +1039,48 @@ Tj = Tk = Ti = TILE_SIZE
     }
     <span class="hljs-keyword">return</span> <span class="hljs-literal">nullptr</span>;
 }
-
-<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
-    <span class="hljs-comment">// Initiate the threads</span>
-    <span class="hljs-type">pthread_t</span> threads[NUM_THREADS];
-    ThreadData thread_data[NUM_THREADS];
-    <span class="hljs-comment">// Create threads and assign work</span>
-    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_THREADS; ++i) {
-        thread_data[i].thread_id = i;
-        <span class="hljs-built_in">pthread_create</span>(&amp;threads[i], <span class="hljs-literal">nullptr</span>, mat_mul_multithreading, &amp;thread_data[i]);
-    }
-    <span class="hljs-comment">// Join threads to wait for their completion</span>
-    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_THREADS; ++i) {
-        <span class="hljs-built_in">pthread_join</span>(threads[i], <span class="hljs-literal">nullptr</span>);
-    }
-    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
-}
 </code></pre>
-<p>在 Intel Xeon 4114 上，仅启用 4 线程朴素多线程即实现 <strong>4.1× 加速</strong>。</p>
-<h4>方式二：OpenMP 编译制导并行（Slides 36–37）</h4>
-<p><strong>OpenMP（Open Multi-Processing）</strong>具备跨平台可移植性、易于集成至既有串行代码以及随核心数良好扩展的特性。常用编译制导（Compiler Directives）与运行库函数包括：</p>
 <ul>
-<li>并行区域与任务切分：<code>#pragma omp parallel</code>、<code>#pragma omp for</code>、<code>#pragma omp sections</code>；</li>
-<li>线程管理与同步：<code>#pragma omp single</code>、<code>#pragma omp critical</code>、<code>#pragma omp barrier</code>，以及 <code>omp_set_num_threads()</code>、<code>omp_get_num_threads()</code> 等。</li>
+<li><strong>实测结果</strong>（右上角 Intel Xeon 4114 终端输出）：
+<ul>
+<li>CPU 朴素单线程实现：<code>naive_mat_mul: 24296 ms</code></li>
+<li>4 线程朴素多线程实现：<code>mat_mul_multithreading: 5864 ms</code></li>
+<li><strong>加速效果</strong>：达到 <strong>4.1× 加速</strong>（近似线性扩展，甚至因多核私有缓存总量增加略超 4×）。</li>
 </ul>
-<p>使用 OpenMP 实现同等多线程矩阵乘法，只需在最外层循环前加一行 <code>#pragma omp parallel for</code>，代码远比 Pthreads 简洁：</p>
+</li>
+<li><strong>参考来源</strong>：<em>Multithreading example code</em>。</li>
+</ul>
+<h3 id="slide-36-openmp-简介与核心编译指示">Slide 36 · OpenMP 简介与核心编译指示</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-36.jpg" alt="Slide 36：OpenMP 架构特性与常用编译指示" loading="lazy" /><figcaption>Slide 36：OpenMP 架构特性与常用编译指示</figcaption></figure>
+<ul>
+<li><strong>OpenMP 全称与核心特性</strong>（Open Multi-Processing）：
+<ul>
+<li>面向共享内存架构的并行编程模型；</li>
+<li>提供适用于 C、C++ 与 Fortran 的统一 API；</li>
+<li>跨平台、跨操作系统高度可移植；</li>
+<li>易于与现有串行代码集成；</li>
+<li>可随处理器核心数量变化灵活扩展。</li>
+</ul>
+</li>
+<li><strong>OpenMP 编译指示</strong>（Compiler Directives）：
+<ul>
+<li><code>#pragma omp parallel</code>：创建一个并行执行区域；</li>
+<li><code>#pragma omp for</code>：自动将一个 <code>for</code> 循环的迭代空间分发到多线程并行执行；</li>
+<li><code>#pragma omp sections</code>：定义多个可并行执行的代码段。</li>
+</ul>
+</li>
+<li><strong>线程管理与同步原语</strong>：
+<ul>
+<li><code>#pragma omp single</code>（仅由单个线程执行）、<code>critical</code>（临界区互斥）与 <code>barrier</code>（线程路障同步）；</li>
+<li>运行时库函数：<code>omp_set_num_threads()</code>、<code>omp_get_num_threads()</code> 等。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-37-使用-openmp-加速矩阵乘法">Slide 37 · 使用 OpenMP 加速矩阵乘法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-37.jpg" alt="Slide 37：基于 OpenMP 的简洁多线程矩阵乘法代码" loading="lazy" /><figcaption>Slide 37：基于 OpenMP 的简洁多线程矩阵乘法代码</figcaption></figure>
+<p>通过 OpenMP，只需添加两行声明即可将串行矩阵乘法并行化，代码较 Pthreads 大幅精简（易于集成到既有工程中）：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
-    <span class="hljs-type">const</span> <span class="hljs-type">int</span> N = <span class="hljs-number">100</span>;  <span class="hljs-comment">// Size of matrix</span>
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> N = <span class="hljs-number">100</span>; <span class="hljs-comment">// Size of matrix</span>
     <span class="hljs-comment">// Initialize the matrices with random integers</span>
     std::vector&lt;std::vector&lt;<span class="hljs-type">int</span>&gt;&gt; <span class="hljs-built_in">A</span>(N, std::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-type">int</span>&gt;(N));
     std::vector&lt;std::vector&lt;<span class="hljs-type">int</span>&gt;&gt; <span class="hljs-built_in">B</span>(N, std::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-type">int</span>&gt;(N));
@@ -584,81 +1101,201 @@ Tj = Tk = Ti = TILE_SIZE
     <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
 }
 </code></pre>
+<ul>
+<li><strong>标注要点</strong>：
+<ul>
+<li><code>omp_set_num_threads(4)</code>：指定并行区域的线程数；</li>
+<li><code>#pragma omp parallel for</code>：通过 <code>#pragma</code> 编译指示明确标记需要并行化的循环，由编译器自动完成行切分（如右下角图示所示，与 Pthreads 同样将矩阵 $A$ 与 $C$ 按行分配给 <code>thread 0..n</code>）、线程创建与同步汇合。</li>
+</ul>
+</li>
+</ul>
 <hr>
-<h3 id="26-cuda-编程与-tensor-coreslides-3952">2.6 CUDA 编程与 Tensor Core（Slides 39–52）</h3>
-<p>GPU 提供远超 CPU 的指令吞吐量与显存带宽。<strong>CUDA</strong> 由 NVIDIA 于 2006 年推出，是一种类 C 语言的通用并行计算平台与编程模型，直接面向 GPU 并行计算引擎（Slide 39）。</p>
-<h4>CUDA 线程层次与编程模型（Slides 40–41）</h4>
-<p>CUDA 将海量线程组织为 <strong>Grid（线程网格） → Thread Block（线程块） → Thread（线程）</strong>，线程 ID 最高支持三维（便于自然映射图像、张量等 $N$ 维数据）。CPU 端（Host）串行执行主控代码，通过 <code>&lt;&lt;&lt;numBlocks, threadsPerBlock&gt;&gt;&gt;</code> 语法批量发射（Bulk Launch）GPU 核函数（Kernel，<code>__global__</code>）：</p>
-<pre><code class="hljs">// === Host code runs on CPU: Serial execution ===
-const int Nx = 12;
-const int Ny = 6;
-dim3 threadsPerBlock(4, 3);
-dim3 numBlocks(Nx / threadsPerBlock.x, Ny / threadsPerBlock.y);
-// assume A, B, C are allocated Nx x Ny float arrays
-// this call will launch 72 CUDA threads: 6 thread blocks of 12 threads each
-matrixAdd&lt;&lt;&lt;numBlocks, threadsPerBlock&gt;&gt;&gt;(A, B, C);
+<h2 id="五并行计算技术cuda-编程与-tensor-core">五、并行计算技术：CUDA 编程与 Tensor Core</h2>
+<h3 id="slide-38-并行计算技术总览聚焦-cuda-编程">Slide 38 · 并行计算技术总览：聚焦 CUDA 编程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-38.jpg" alt="Slide 38：并行计算技术路线图——CUDA 编程" loading="lazy" /><figcaption>Slide 38：并行计算技术路线图——CUDA 编程</figcaption></figure>
+<p>本页高亮第四大并行技术主题 —— <strong>CUDA 编程</strong>：</p>
+<ul>
+<li><strong>循环优化</strong>：循环重排、循环分块、循环展开。</li>
+<li><strong>SIMD 编程</strong>：单条指令同时处理多个数据点。</li>
+<li><strong>多线程</strong>：单进程内并发执行多个线程。</li>
+<li><strong>CUDA 编程</strong>（CUDA programming，<strong>本节焦点</strong>）：利用 GPU 加速大规模并行计算。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
+</ul>
+<h3 id="slide-39-cuda-编程导论">Slide 39 · CUDA 编程导论</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-39.jpg" alt="Slide 39：GPU 与 CUDA 通用并行计算平台简介" loading="lazy" /><figcaption>Slide 39：GPU 与 CUDA 通用并行计算平台简介</figcaption></figure>
+<ul>
+<li><strong>GPU 的硬件优势</strong>：图形处理器（Graphics Processing Unit, GPU）相比 CPU 提供高得多的指令吞吐量（instruction throughput）与显存带宽（memory bandwidth）。</li>
+<li><strong>CUDA 平台起源</strong>：CUDA 由 NVIDIA 于 2006 年推出，是面向通用计算的并行计算平台与编程模型，直接释放 NVIDIA GPU 内部的并行计算引擎算力。</li>
+<li><strong>语言形态</strong>：CUDA 是一种类 C 语言（C-like language），通过计算模式硬件接口编写并运行在 GPU 上的并行程序。</li>
+<li><strong>配图</strong>：下方展示 NVIDIA GeForce RTX 4090 显卡外观与 NVIDIA CUDA 官方徽标。</li>
+<li><strong>参考来源</strong>：Graphics cards (<code>https://www.nvidia.com/en-us/geforce/graphics-cards/</code>)；<em>CUDA programming example code</em>。</li>
+</ul>
+<h3 id="slide-40-cuda-线程层次结构grid-与-block">Slide 40 · CUDA 线程层次结构：Grid 与 Block</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-40.jpg" alt="Slide 40：CUDA 二维线程网格（Grid）与线程块（Block）层次结构" loading="lazy" /><figcaption>Slide 40：CUDA 二维线程网格（Grid）与线程块（Block）层次结构</figcaption></figure>
+<ul>
+<li><strong>多维线程索引</strong>：
+<ul>
+<li>CUDA 线程 ID 最高支持 <strong>3 维</strong>（本页给出 2D 示例）；</li>
+<li>多维线程 ID 能够非常自然地映射到图像、矩阵等天然高维的计算问题上。</li>
+</ul>
+</li>
+<li><strong>主机端（Host，CPU）启动核函数示例</strong>：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-type">const</span> <span class="hljs-type">int</span> Nx = <span class="hljs-number">12</span>;
+<span class="hljs-type">const</span> <span class="hljs-type">int</span> Ny = <span class="hljs-number">6</span>;
 
-// === Kernel code runs on CUDA device: Parallel execution ===
-__global__ void matrixAdd(float A[Ny][Nx], float B[Ny][Nx], float C[Ny][Nx]) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    int j = blockIdx.y * blockDim.y + threadIdx.y;
+<span class="hljs-function">dim3 <span class="hljs-title">threadsPerBlock</span><span class="hljs-params">(<span class="hljs-number">4</span>, <span class="hljs-number">3</span>)</span></span>;
+<span class="hljs-function">dim3 <span class="hljs-title">numBlocks</span><span class="hljs-params">(Nx / threadsPerBlock.x, Ny / threadsPerBlock.y)</span></span>;
+
+<span class="hljs-comment">// assume A, B, C are allocated Nx x Ny float arrays</span>
+<span class="hljs-comment">// this call will launch 72 CUDA threads:</span>
+<span class="hljs-comment">// 6 thread blocks of 12 threads each</span>
+matrixAdd&lt;&lt;&lt;numBlocks, threadsPerBlock&gt;&gt;&gt;(A, B, C);
+</code></pre>
+<ul>
+<li><strong>左侧层级图解析</strong>：
+<ul>
+<li>绿色外框代表一个 2D <strong>网格</strong>（Grid），包含 $3 \times 2 = 6$ 个黄色<strong>线程块</strong>（Block <code>(0,0)</code> 至 Block <code>(2,1)</code>）；</li>
+<li>放大其中 <code>Block (1, 1)</code> 可见其内部包含 $4 \times 3 = 12$ 个橙色<strong>线程</strong>（<code>Thread (0,0)</code> 至 <code>Thread (3,2)</code>）；</li>
+<li>本次 <code>&lt;&lt;&lt;numBlocks, threadsPerBlock&gt;&gt;&gt;</code> 调用总计启动 $6 \times 12 = 72$ 个 CUDA 线程，一一对应 $12 \times 6$ 矩阵的每个元素。</li>
+</ul>
+</li>
+<li><strong>参考来源</strong>：Graphics cards；<em>CUDA programming example code</em>。</li>
+</ul>
+<h3 id="slide-41-cuda-编程模型host-串行代码与-device-并行核函数">Slide 41 · CUDA 编程模型：Host 串行代码与 Device 并行核函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-41.jpg" alt="Slide 41：CUDA 编程模型——主机端启动与设备端核函数执行" loading="lazy" /><figcaption>Slide 41：CUDA 编程模型——主机端启动与设备端核函数执行</figcaption></figure>
+<p>本页以矩阵加法为例，展示 CUDA 程序中<strong>主机端（Host）串行执行</strong>与<strong>设备端（Device）并行核函数</strong>（Kernel）的分工机制：</p>
+<ul>
+<li><strong>主机端代码</strong>（运行于 CPU，串行执行）：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-type">const</span> <span class="hljs-type">int</span> Nx = <span class="hljs-number">12</span>;
+<span class="hljs-type">const</span> <span class="hljs-type">int</span> Ny = <span class="hljs-number">6</span>;
+
+<span class="hljs-function">dim3 <span class="hljs-title">threadsPerBlock</span><span class="hljs-params">(<span class="hljs-number">4</span>, <span class="hljs-number">3</span>)</span></span>;
+<span class="hljs-function">dim3 <span class="hljs-title">numBlocks</span><span class="hljs-params">(Nx / threadsPerBlock.x, Ny / threadsPerBlock.y)</span></span>;
+
+<span class="hljs-comment">// assume A, B, C are allocated Nx x Ny float arrays</span>
+<span class="hljs-comment">// this call will launch 72 CUDA threads:</span>
+<span class="hljs-comment">// 6 thread blocks of 12 threads each</span>
+matrixAdd&lt;&lt;&lt;numBlocks, threadsPerBlock&gt;&gt;&gt;(A, B, C);
+</code></pre>
+<p><code>matrixAdd&lt;&lt;&lt;numBlocks, threadsPerBlock&gt;&gt;&gt;(A, B, C)</code> 一次性批量启动由多个 CUDA 线程块组成的网格（launch a grid of CUDA thread blocks）。</p>
+<ul>
+<li><strong>核函数定义</strong>（使用 <code>__global__</code> 修饰，运行于 CUDA 设备端，大规模并行执行）：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// kernel definition (runs on GPU)</span>
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">matrixAdd</span><span class="hljs-params">(<span class="hljs-type">float</span> A[Ny][Nx], <span class="hljs-type">float</span> B[Ny][Nx], <span class="hljs-type">float</span> C[Ny][Nx])</span>
+</span>{
+    <span class="hljs-type">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-type">int</span> j = blockIdx.y * blockDim.y + threadIdx.y;
     C[j][i] = A[j][i] + B[j][i];
 }
 </code></pre>
-<p>每个线程依据自身在块内的坐标（<code>threadIdx</code>）与块在网格中的坐标（<code>blockIdx</code>）计算全局索引。</p>
-<h4>CUDA 内存模型（Slides 42–43）</h4>
-<ol>
-<li><strong>独立的 Host 与 Device 地址空间（Slide 42）</strong>：CPU 无法直接解引用设备指针 <code>deviceA[i]</code>，必须通过 <code>cudaMalloc</code> 分配显存并调用 <code>cudaMemcpy</code> 在主机与设备间搬运数据：<pre><code class="hljs">float* A = new float[N]; // allocate buffer in host memory
-for (int i = 0; i &lt; N; i++)
-    A[i] = (float)i;
-int bytes = sizeof(float) * N;
-float* deviceA;
-cudaMalloc(&amp;deviceA, bytes); // Allocate buffer in device address space
-cudaMemcpy(deviceA, A, bytes, cudaMemcpyHostToDevice);
-</code></pre>
-</li>
-<li><strong>核函数可见的三级地址空间（Slide 43）</strong>：
 <ul>
-<li><strong>线程私有内存（Per-thread private memory / Registers）</strong>：仅单线程可读写，延迟最低；</li>
-<li><strong>块内共享内存（Per-block shared memory）</strong>：同一 Block 内所有线程可读写，片上高带宽、低延迟；</li>
-<li><strong>设备全局内存（Device global memory / HBM）</strong>：所有线程可读写，容量最大但访存延迟与开销最高。</li>
+<li><strong>全局线程索引计算</strong>：每个线程根据其所在的块编号（<code>blockIdx</code>）、块维度（<code>blockDim</code>）以及块内局部位置（<code>threadIdx</code>）计算全局网格坐标 <code>(i, j)</code>，进而独立完成单个矩阵元素的加法 <code>C[j][i] = A[j][i] + B[j][i]</code>。</li>
+<li><strong>参考来源</strong>：Stanford CS149, <em>GPU architecture and CUDA Programming</em>；<em>CUDA programming example code</em>。</li>
+</ul>
+<h3 id="slide-42-cuda-内存模型独立的-host-与-device-地址空间">Slide 42 · CUDA 内存模型：独立的 Host 与 Device 地址空间</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-42.jpg" alt="Slide 42：CUDA 主机端与设备端独立地址空间及数据拷贝" loading="lazy" /><figcaption>Slide 42：CUDA 主机端与设备端独立地址空间及数据拷贝</figcaption></figure>
+<ul>
+<li><strong>核心原则</strong>：
+<ul>
+<li>主机端（Host，CPU）与设备端（Device，GPU）拥有<strong>相互独立的内存地址空间</strong>（Distinct host and device address spaces）；</li>
+<li>数据需通过显式 API 在两个地址空间之间搬移（右上架构图展示 Host 内存地址空间与 Device 全局内存地址空间通过总线互联）。</li>
 </ul>
 </li>
+<li><strong>显存分配与拷贝代码示例</strong>：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-type">float</span>* A = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>[N]; <span class="hljs-comment">// allocate buffer in host memory</span>
+
+<span class="hljs-comment">// populate host address space pointer A</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; N; i++)
+    A[i] = (<span class="hljs-type">float</span>)i;     <span class="hljs-comment">// 原图代码写作 (float)I;</span>
+
+<span class="hljs-type">int</span> bytes = <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>) * N;
+
+<span class="hljs-type">float</span>* deviceA;
+<span class="hljs-built_in">cudaMalloc</span>(&amp;deviceA, bytes); <span class="hljs-comment">// Allocate buffer in device address space</span>
+
+<span class="hljs-comment">// populate deviceA</span>
+<span class="hljs-built_in">cudaMemcpy</span>(deviceA, A, bytes, cudaMemcpyHostToDevice);
+</code></pre>
+<ul>
+<li><strong>关键注意事项</strong>：从主机端（Host）直接解引用访问 <code>deviceA[i]</code> 是<strong>非法的</strong>，因为 <code>deviceA</code> 指向的是设备端地址空间而非主机端地址空间。</li>
+<li><strong>参考来源</strong>：Stanford CS149, <em>GPU architecture and CUDA Programming</em>；<em>CUDA programming example code</em>。</li>
+</ul>
+<h3 id="slide-43-cuda-内存模型核函数可见的三级存储空间">Slide 43 · CUDA 内存模型：核函数可见的三级存储空间</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-43.jpg" alt="Slide 43：CUDA 核函数可见的私有内存、共享内存与全局内存层次" loading="lazy" /><figcaption>Slide 43：CUDA 核函数可见的私有内存、共享内存与全局内存层次</figcaption></figure>
+<ul>
+<li><strong>核函数可见的三类地址空间</strong>：
+<ol>
+<li><strong>每线程私有内存</strong>（Per-thread private memory）：仅对单个线程可读/可写（Readable/writable by thread），局部性最佳、访问延迟最低；</li>
+<li><strong>每线程块共享内存</strong>（Per-block shared memory）：对同一线程块内的所有线程可读/可写（Readable/writable by all threads in block），位于片上高速 SRAM，用于块内线程协作与数据复用；</li>
+<li><strong>设备全局内存</strong>（Device global memory）：对网格内所有线程块的所有线程可读/可写（Readable/writable by all threads），容量最大但访问延迟最高。</li>
 </ol>
-<h4>基于共享内存分块的 CUDA 矩阵乘法（Slide 44）</h4>
-<p>利用 <code>__shared__</code> 内存将 $A$、$B$ 的 <code>TILE_SIZE × TILE_SIZE</code> 子块协作加载至片上，并通过两次 <code>__syncthreads()</code> 同步（加载完成同步、乘加完成同步），大幅减少全局显存访问：</p>
-<pre><code class="hljs">__global__ void matrixMultiplyShared(const float *A, const float *B, float *C,
-                                     int A_row, int A_column, int B_column) {
-    int row = blockIdx.y * blockDim.y + threadIdx.y;
-    int col = blockIdx.x * blockDim.x + threadIdx.x;
+</li>
+<li><strong>核心权衡</strong>：不同地址空间对应不同的数据局部性，进而决定截然不同的加载/存储访存开销（Different address spaces $\to$ different locality $\to$ different load/store overheads）。</li>
+<li><strong>图示解读</strong>：中部绿色 <code>Grid 0</code> 包含 <code>Block (0,0)</code> 至 <code>Block (2,1)</code>；左侧连接块级共享内存与线程级私有内存，右侧连接全局显存。</li>
+<li><strong>参考来源</strong>：Stanford CS149, <em>GPU architecture and CUDA Programming</em>；<em>CUDA programming example code</em>。</li>
+</ul>
+<h3 id="slide-44-cuda-共享内存分块矩阵乘法与-94-倍实测加速">Slide 44 · CUDA 共享内存分块矩阵乘法与 94 倍实测加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-44.jpg" alt="Slide 44：基于共享内存分块的 CUDA 矩阵乘法代码与 RTX 2080Ti 实测加速" loading="lazy" /><figcaption>Slide 44：基于共享内存分块的 CUDA 矩阵乘法代码与 RTX 2080Ti 实测加速</figcaption></figure>
+<p>本页将循环分块思想映射到 CUDA 共享内存（<code>__shared__</code>），每个线程块协作将 $A$ 和 $B$ 的 <code>TILE_SIZE × TILE_SIZE</code> 子块从全局显存搬入片上共享内存，借助 <code>__syncthreads()</code> 同步后完成块内乘加累加：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">matrixMultiplyShared</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-type">float</span> *A, <span class="hljs-type">const</span> <span class="hljs-type">float</span> *B, <span class="hljs-type">float</span> *C,
+                                     <span class="hljs-type">int</span> A_row, <span class="hljs-type">int</span> A_column, <span class="hljs-type">int</span> B_column)</span> </span>{
+    <span class="hljs-type">int</span> row = blockIdx.y * blockDim.y + threadIdx.y;
+    <span class="hljs-type">int</span> col = blockIdx.x * blockDim.x + threadIdx.x;
 
-    __shared__ float As[TILE_SIZE][TILE_SIZE]; // per-block allocation for tiling A
-    __shared__ float Bs[TILE_SIZE][TILE_SIZE]; // per-block allocation for tiling B
-    float value = 0;
+    __shared__ <span class="hljs-type">float</span> As[TILE_SIZE][TILE_SIZE]; <span class="hljs-comment">// per-block allocation for tiling A</span>
+    __shared__ <span class="hljs-type">float</span> Bs[TILE_SIZE][TILE_SIZE]; <span class="hljs-comment">// per-block allocation for tiling B</span>
 
-    for (int i = 0; i &lt; A_column / TILE_SIZE; i++) {
+    <span class="hljs-type">float</span> value = <span class="hljs-number">0</span>;
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; A_column / TILE_SIZE; i++) {
         As[threadIdx.y][threadIdx.x] =
             A[(blockIdx.y * TILE_SIZE + threadIdx.y) * A_column + TILE_SIZE * i + threadIdx.x];
         Bs[threadIdx.y][threadIdx.x] =
             B[(i * TILE_SIZE + threadIdx.y) * B_column + blockIdx.x * TILE_SIZE + threadIdx.x];
-        __syncthreads(); // Wait for memory loading
 
-        for (int k = 0; k &lt; TILE_SIZE; k++)
+        __syncthreads(); <span class="hljs-comment">// Wait for memory loading</span>
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; TILE_SIZE; k++)
             value += As[threadIdx.y][k] * Bs[k][threadIdx.x];
-        __syncthreads(); // Wait for multiplication and accumulation
+
+        __syncthreads(); <span class="hljs-comment">// Wait for multiplication and accumulation</span>
     }
     C[row * B_column + col] = value;
 }
 </code></pre>
-<p>相比 CPU 朴素实现，上述 CUDA 共享内存分块实现在 RTX 2080 Ti 上获得了 <strong>94× 端到端加速</strong>。</p>
-<h4>Tensor Core 编程与 MMA 内建指令（Slides 45–52）</h4>
-<p>普通的 <strong>CUDA Core</strong> 每时钟周期仅执行 1 次 FP32 或 2 次 FP16 乘加（MAC）；而专用矩阵引擎 <strong>Tensor Core</strong> 每周期可直接完成一整块矩阵乘加（Turing 架构为 $4\times 4\times 4$ FP16，Ampere 架构提升至 $8\times 4\times 8$ FP16），且原生支持 TF32、FP16、FP8、INT8 与结构化稀疏计算（Slide 45）：</p>
+<ul>
+<li><strong>右下分块图示</strong>：绿色矩阵 $A$ 沿行方向划分为 $i=0, i=1, \dots$ 子块，蓝色矩阵 $B$ 沿列方向划分为 $i=0, i=1, \dots$ 子块，黄色输出矩阵 $C$ 中的 <code>block(0, 0)</code>（尺寸 <code>TILE_SIZE × TILE_SIZE</code>）由对应分块依次相乘累加得到。</li>
+<li><strong>实测性能</strong>（右上终端截图，RTX 2080Ti 对比 CPU）：
+<ul>
+<li>CPU 朴素实现：<code>naive_mat_mul: 24296 ms</code></li>
+<li>RTX 2080Ti CUDA 实现：纯核函数耗时 <code>cuda kernel: 6.796 ms</code>，包含主机-设备内存拷贝的端到端耗时 <code>mat_mul_cuda: 258 ms</code>；</li>
+<li><strong>加速效果</strong>：达到 <strong>94× 端到端加速</strong>（若仅计核函数本身，计算加速超过 3,500×，亦凸显了主机-设备间数据搬运的占比）。</li>
+</ul>
+</li>
+<li><strong>参考来源</strong>：<em>CUDA programming example code</em>。</li>
+</ul>
+<h3 id="slide-45-tensor-core-编程动机更高吞吐量与丰富低精度数据类型">Slide 45 · Tensor Core 编程动机：更高吞吐量与丰富低精度数据类型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-45.jpg" alt="Slide 45：NVIDIA H100 CUDA Core 与 Tensor Core 吞吐量及数据类型对比" loading="lazy" /><figcaption>Slide 45：NVIDIA H100 CUDA Core 与 Tensor Core 吞吐量及数据类型对比</figcaption></figure>
+<ul>
+<li><strong>CUDA Core 与 Tensor Core 的微架构算力差异</strong>（左图与说明）：
+<ul>
+<li>一个 <strong>CUDA Core</strong> 每个时钟周期执行 <strong>1 次 FP32</strong> 或 <strong>2 次 FP16</strong> 乘加运算（MACs）；</li>
+<li>相比之下，一个 <strong>Tensor Core</strong> 每个时钟周期即可完成<strong>整块矩阵乘法</strong>的 FP16 计算（Turing 架构为 $4 \times 4 \times 4$；Ampere 架构为 $8 \times 4 \times 8$）。</li>
+<li>左上配图直观展示了从 Pascal CUDA Core 到 Turing Tensor Core（FP16、INT8、INT4）每周期吞吐立方体体积的逐级暴涨。</li>
+</ul>
+</li>
+<li><strong>NVIDIA H100 峰值算力对比</strong>（右图柱状图，单位 TFLOPS）：</li>
+</ul>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">NVIDIA H100 计算单元与精度</th>
-<th style="text-align:left">峰值算力（TFLOPS / TOPS）</th>
-<th style="text-align:left">相对 FP32 CUDA Core 倍率</th>
+<th style="text-align:left">计算单元与精度格式</th>
+<th style="text-align:left">H100 峰值吞吐量（TFLOPS）</th>
+<th style="text-align:left">相对 FP32 CUDA Core 倍数</th>
 </tr>
 </thead>
 <tbody>
@@ -670,146 +1307,455 @@ cudaMemcpy(deviceA, A, bytes, cudaMemcpyHostToDevice);
 <tr>
 <td style="text-align:left">TF32（Tensor Core）</td>
 <td style="text-align:left">989</td>
-<td style="text-align:left">14.8×</td>
+<td style="text-align:left">~14.8×</td>
 </tr>
 <tr>
 <td style="text-align:left">FP16（Tensor Core）</td>
 <td style="text-align:left">1,979</td>
-<td style="text-align:left">29.5×</td>
+<td style="text-align:left">~29.5×</td>
 </tr>
 <tr>
-<td style="text-align:left">INT8 / FP8 / Sparse FP16（Tensor Core）</td>
+<td style="text-align:left">INT8 / FP8 / 稀疏 FP16（Tensor Core）</td>
 <td style="text-align:left"><strong>3,958</strong></td>
-<td style="text-align:left"><strong>~60×</strong></td>
+<td style="text-align:left"><strong>~60× 更高吞吐量</strong></td>
 </tr>
 </tbody>
 </table></div>
-<p>在 RTX A6000 上针对 $N \times N \times N$ 矩阵乘法的实测曲线显示（Slide 46），当 $N$ 较大（如 $1024\text{--}16384$）时，Tensor Core 吞吐量比 CUDA Core <strong>快 3.8×</strong>。</p>
-<p><strong>使用 $16\times 8\times 16$ MMA 指令拼装 $16\times 16\times 32$ 矩阵乘（Slides 47–52）</strong>：</p>
-<p>假设需计算 $C_{16\times 16} = A_{16\times 32} \times B_{32\times 16}$，而硬件 MMA 内建指令（Matrix Multiplication Intrinsics）粒度为 $16\times 8\times 16$：</p>
-<ol>
-<li><strong>Step 1（操作数切块，Slide 47）</strong>：将 $A$ 切为 2 个 $16\times 16$ 子块（<code>Tile 0</code>、<code>Tile 1</code>）；将 $B$ 切为 $2\times 2 = 4$ 个 $16\times 8$ 子块（上排 <code>Tile 0, Tile 1</code>，下排 <code>Tile 2, Tile 3</code>）；将输出 $C$ 切为 2 个 $16\times 8$ 子块（<code>Tile 0</code>、<code>Tile 1</code>）。</li>
-<li><strong>Step 2（Slide 48）</strong>：发射 <code>mma(A.Tile0, B.Tile0)</code>，结果累加至 <code>C.Tile0</code>。</li>
-<li><strong>Step 3（Slide 49）</strong>：发射 <code>mma(A.Tile1, B.Tile2)</code>，结果累加至 <code>C.Tile0</code>（至此 <code>C.Tile0</code> 计算完毕）。</li>
-<li><strong>Step 4（Slide 50）</strong>：发射 <code>mma(A.Tile0, B.Tile1)</code>，结果累加至 <code>C.Tile1</code>。</li>
-<li><strong>Step 5（Slide 51）</strong>：发射 <code>mma(A.Tile1, B.Tile3)</code>，结果累加至 <code>C.Tile1</code>（至此 <code>C.Tile1</code> 计算完毕）。</li>
-<li><strong>顺序无关性（Slide 52）</strong>：上述 4 条 MMA 指令的执行顺序可以任意重排（互不干扰且累加满足交换律），便于编译器进行指令调度与延迟隐藏。</li>
-</ol>
-<hr>
-<h2 id="三推理优化核心技术slides-5376">三、推理优化核心技术（Slides 53–76）</h2>
-<p>为了在极度受限的边缘设备与微控制器上进一步提升推理速度并压低峰值 SRAM 占用，TinyEngine 与现代推理引擎综合采用了四大算子级优化技术（Slides 54, 58, 65, 70）：</p>
-<ol>
-<li><strong>Im2col 卷积（Image to Column）</strong>：重排输入激活以直接复用高度优化的 GEMM 矩阵乘内核；</li>
-<li><strong>原地深度卷积（In-place Depth-wise Convolution）</strong>：复用输入缓冲区写回输出，显著降低峰值 SRAM；</li>
-<li><strong>算子感知的数据排布选择</strong>：点卷积（Point-wise Conv）采用 <strong>NHWC</strong>，深度卷积（Depth-wise Conv）采用 <strong>NCHW</strong>；</li>
-<li><strong>Winograd 卷积</strong>：通过代数变换大幅减少乘法次数以加速 $3\times 3$ 卷积。</li>
-</ol>
-<hr>
-<h3 id="31-im2col-卷积与隐式-gemmslides-5557">3.1 Im2col 卷积与隐式 GEMM（Slides 55–57）</h3>
-<p><strong>Im2col（Image to Column）</strong>将三维卷积转化为标准<strong>通用矩阵乘法（GEMM）</strong>：</p>
 <ul>
-<li>将输入特征图（形状 $H \times W \times C$，每个滑窗覆盖 $K\times K\times C$ 个元素）按滑窗位置逐一展开为矩阵的行，得到维度为 $(H_{\text{out}} W_{\text{out}}) \times (K^2 C)$ 的输入展开矩阵；</li>
-<li>将 $N$ 个大小为 $K \times K \times C$ 的卷积核各自拉平为一列，拼成维度为 $(K^2 C) \times N$ 的权重矩阵；</li>
-<li>两者执行一次标准 GEMM，直接输出 $(H_{\text{out}} W_{\text{out}}) \times N$ 的输出特征图。</li>
+<li><strong>数据类型支持要点</strong>：TF32 仅在 Tensor Core 中受支持；FP8、INT8 与 FP16 计算在 Tensor Core 上具备显著的速度优势。</li>
 </ul>
-<figure class="book-figure"><img src="../assets/images/lec11_s56.png" alt="Slide 56：Im2col 卷积原理图——将三维输入激活展开为 (HW) × (K²C) 矩阵，将 N 个 K×K×C 卷积核重排为 (K²C) × N 矩阵，经由一次 GEMM 计算得到 (HW) × N 输出激活" loading="lazy" /><figcaption>Slide 56：Im2col 卷积原理图——将三维输入激活展开为 (HW) × (K²C) 矩阵，将 N 个 K×K×C 卷积核重排为 (K²C) × N 矩阵，经由一次 GEMM 计算得到 (HW) × N 输出激活</figcaption></figure>
+<h3 id="slide-46-tensor-core-实测加速rtx-a6000-不同矩阵规模吞吐曲线">Slide 46 · Tensor Core 实测加速：RTX A6000 不同矩阵规模吞吐曲线</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-46.jpg" alt="Slide 46：RTX A6000 上 CUDA Core 与 Tensor Core 在不同矩阵规模下的 TFLOPS 曲线" loading="lazy" /><figcaption>Slide 46：RTX A6000 上 CUDA Core 与 Tensor Core 在不同矩阵规模下的 TFLOPS 曲线</figcaption></figure>
+<p>本页折线图展示了 <strong>NVIDIA RTX A6000</strong> 在 $N \times N \times N$ 矩阵乘法负载下，CUDA Core（蓝线）与 Tensor Core（青绿线）的实测算力随矩阵规模 $N$（横轴：64、128、256、512、1024、2048、4096、8192、16384）的变化趋势：</p>
 <ul>
-<li><strong>优点（Pro）</strong>：可直接复用高度优化的 GEMM 内核（充分结合分块、SIMD 与 Tensor Core）。</li>
-<li><strong>缺点（Con）</strong>：相邻滑动窗口高度重叠，展开后的矩阵会带来<strong>显著的额外内存开销</strong>（例如 $3\times 3$ 卷积、stride=1 时，激活内存膨胀接近 $K^2 = 9\times$）。</li>
-<li><strong>改进方案——隐式 GEMM（Implicit GEMM，Slide 57）</strong>：作为直接卷积的一种变体，隐式 GEMM 不在内存中显式物化庞大的 Im2col 展开矩阵，而是直接在原始权重和输入激活张量上通过地址索引映射执行分块矩阵乘，兼顾了 GEMM 的高计算效率与零额外展开内存的优势。</li>
+<li>当 $N \le 256$ 时，计算负载过小、启动与访存开销占主导，两者实测吞吐均接近 0–2 TFLOPS；</li>
+<li>当 $N = 512$ 时，Tensor Core（约 10 TFLOPS）开始超越 CUDA Core（约 7 TFLOPS）；</li>
+<li>随着 $N$ 增大至 1024、2048、4096、8192、16384：
+<ul>
+<li><strong>CUDA Core</strong> 在 $N \ge 2048$ 后趋于饱和，稳定在约 <strong>20 TFLOPS</strong>；</li>
+<li><strong>Tensor Core</strong> 持续攀升至约 34、56、69、74、<strong>75 TFLOPS</strong>；</li>
+</ul>
+</li>
+<li><strong>核心结论</strong>：当 $N$ 较大时，对于 $N \times N \times N$ 矩阵乘法负载，Tensor Core 比 CUDA Core 快得多，在 $N = 16384$ 时达到 <strong>3.8× 实测加速</strong>。</li>
+</ul>
+<h3 id="slide-47-矩阵乘法内联指令mma步骤-1操作数分块拆解">Slide 47 · 矩阵乘法内联指令（MMA）步骤 1：操作数分块拆解</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-47.jpg" alt="Slide 47：使用 16x8x16 MMA 指令计算 16x16x32 矩阵乘法——步骤 1 分块" loading="lazy" /><figcaption>Slide 47：使用 16x8x16 MMA 指令计算 16x16x32 矩阵乘法——步骤 1 分块</figcaption></figure>
+<p>本页（至 Slide 52）逐步演示如何用硬件原生的 <strong>$16 \times 8 \times 16$ MMA（Matrix Multiply-Accumulate）指令</strong>拼接计算更大规模的 <strong>$16 \times 16 \times 32$ 矩阵乘法</strong>（即 $C_{16\times 16} = A_{16\times 32} \times B_{32\times 16}$）：</p>
+<ul>
+<li><strong>步骤 1</strong>（Step 1）：将输入和输出操作数拆分为 $16 \times 16$ 与 $16 \times 8$ 的子块（tiles）：
+<ul>
+<li><strong>操作数 $A$</strong>（左下蓝色，$16 \times 32$）：沿 $K$ 维度拆分为 <strong>2 个 $16 \times 16$ 子块</strong> —— <code>Tile 0 (16×16)</code>（左）与 <code>Tile 1 (16×16)</code>（右）；</li>
+<li><strong>操作数 $B$</strong>（上方黄色，$32 \times 16$）：拆分为 $2 \times 2$ 网格共 <strong>4 个 $16 \times 8$ 子块</strong> —— 上排 <code>Tile 0 (16×8)</code>、<code>Tile 1 (16×8)</code> 与下排 <code>Tile 2 (16×8)</code>、<code>Tile 3 (16×8)</code>；</li>
+<li><strong>输出操作数 $C$</strong>（右下绿色，$16 \times 16$）：拆分为 <strong>2 个 $16 \times 8$ 子块</strong> —— <code>Tile 0 (16×8)</code>（左）与 <code>Tile 1 (16×8)</code>（右）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-48-tensor-core-mma-步骤-2a-tile-0-b-tile-0-c-tile-0">Slide 48 · Tensor Core MMA 步骤 2：A Tile 0 × B Tile 0 → C Tile 0</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-48.jpg" alt="Slide 48：MMA 演示步骤 2——计算 A Tile 0 与 B Tile 0 并累加到输出 Tile 0" loading="lazy" /><figcaption>Slide 48：MMA 演示步骤 2——计算 A Tile 0 与 B Tile 0 并累加到输出 Tile 0</figcaption></figure>
+<ul>
+<li><strong>步骤 2</strong>（Step 2）：对操作数 $A$ 的 <strong>Tile 0</strong>（$16 \times 16$，蓝色高亮）与操作数 $B$ 的 <strong>Tile 0</strong>（$16 \times 8$，黄色高亮）发射第一条 <code>mma</code>（$16 \times 8 \times 16$）指令，将乘积结果累加到输出 $C$ 的 <strong>Tile 0</strong>（$16 \times 8$，绿色高亮）：
+\[C_{\text{Tile 0}} \mathrel{+}= A_{\text{Tile 0}} \times B_{\text{Tile 0}}\]</li>
+<li>图中其余未参与本步计算的子块均呈淡化半透明状态。</li>
+</ul>
+<h3 id="slide-49-tensor-core-mma-步骤-3a-tile-1-b-tile-2-c-tile-0">Slide 49 · Tensor Core MMA 步骤 3：A Tile 1 × B Tile 2 → C Tile 0</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-49.jpg" alt="Slide 49：MMA 演示步骤 3——计算 A Tile 1 与 B Tile 2 并累加到输出 Tile 0" loading="lazy" /><figcaption>Slide 49：MMA 演示步骤 3——计算 A Tile 1 与 B Tile 2 并累加到输出 Tile 0</figcaption></figure>
+<ul>
+<li><strong>步骤 3</strong>（Step 3）：对操作数 $A$ 的 <strong>Tile 1</strong>（$16 \times 16$，蓝色高亮）与操作数 $B$ 的 <strong>Tile 2</strong>（$16 \times 8$，黄色高亮）发射第二条 <code>mma</code> 指令，继续累加到输出 $C$ 的 <strong>Tile 0</strong>（$16 \times 8$，绿色高亮）：
+\[C_{\text{Tile 0}} \mathrel{+}= A_{\text{Tile 1}} \times B_{\text{Tile 2}}\]</li>
+<li>至此，输出 $C$ 左半部分 <code>Tile 0</code> 沿整个 $K = 32$ 维度的乘加归约全部完成。</li>
+</ul>
+<h3 id="slide-50-tensor-core-mma-步骤-4a-tile-0-b-tile-1-c-tile-1">Slide 50 · Tensor Core MMA 步骤 4：A Tile 0 × B Tile 1 → C Tile 1</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-50.jpg" alt="Slide 50：MMA 演示步骤 4——计算 A Tile 0 与 B Tile 1 并累加到输出 Tile 1" loading="lazy" /><figcaption>Slide 50：MMA 演示步骤 4——计算 A Tile 0 与 B Tile 1 并累加到输出 Tile 1</figcaption></figure>
+<ul>
+<li><strong>步骤 4</strong>（Step 4）：对操作数 $A$ 的 <strong>Tile 0</strong>（$16 \times 16$，蓝色高亮）与操作数 $B$ 的 <strong>Tile 1</strong>（$16 \times 8$，黄色高亮）执行第三条 <code>mma</code> 指令，将结果累加到输出 $C$ 的 <strong>Tile 1</strong>（$16 \times 8$，绿色高亮）：
+\[C_{\text{Tile 1}} \mathrel{+}= A_{\text{Tile 0}} \times B_{\text{Tile 1}}\]</li>
+</ul>
+<h3 id="slide-51-tensor-core-mma-步骤-5a-tile-1-b-tile-3-c-tile-1">Slide 51 · Tensor Core MMA 步骤 5：A Tile 1 × B Tile 3 → C Tile 1</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-51.jpg" alt="Slide 51：MMA 演示步骤 5——计算 A Tile 1 与 B Tile 3 并累加到输出 Tile 1" loading="lazy" /><figcaption>Slide 51：MMA 演示步骤 5——计算 A Tile 1 与 B Tile 3 并累加到输出 Tile 1</figcaption></figure>
+<ul>
+<li><strong>步骤 5</strong>（Step 5）：对操作数 $A$ 的 <strong>Tile 1</strong>（$16 \times 16$，蓝色高亮）与操作数 $B$ 的 <strong>Tile 3</strong>（$16 \times 8$，黄色高亮）执行第四条 <code>mma</code> 指令，将结果累加到输出 $C$ 的 <strong>Tile 1</strong>（$16 \times 8$，绿色高亮）：
+\[C_{\text{Tile 1}} \mathrel{+}= A_{\text{Tile 1}} \times B_{\text{Tile 3}}\]</li>
+<li>至此，输出 $C$ 右半部分 <code>Tile 1</code> 的计算也全部完成，完整得到 $16 \times 16$ 输出矩阵。</li>
+</ul>
+<h3 id="slide-52-tensor-core-mma-总结四条指令的执行顺序无关性">Slide 52 · Tensor Core MMA 总结：四条指令的执行顺序无关性</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-52.jpg" alt="Slide 52：MMA 演示总结——四条 MMA 指令的执行顺序可任意调度" loading="lazy" /><figcaption>Slide 52：MMA 演示总结——四条 MMA 指令的执行顺序可任意调度</figcaption></figure>
+<ul>
+<li><strong>核心提示</strong>（Note）：上述四条 <code>mma</code> 内联指令的执行顺序<strong>无关紧要</strong>（The order of applying these four MMA intrinsics does not matter）。</li>
+<li><strong>工程意义</strong>：由于加法满足交换律与结合律（且输出 Tile 0 与 Tile 1 相互独立），编译器和底层核函数作者可以自由重排指令顺序以最大化寄存器复用、隐藏访存延迟并提升指令级并行度（ILP）。图中所有子块重新全部点亮，表示整体 $16 \times 16 \times 32$ 矩阵乘加任务完成。</li>
 </ul>
 <hr>
-<h3 id="32-原地深度卷积in-place-depth-wise-convolutionslides-5964">3.2 原地深度卷积（In-place Depth-wise Convolution，Slides 59–64）</h3>
-<p>现代轻量级网络（如 <strong>MobileNetV2</strong>）广泛采用<strong>倒残差模块（Inverted Residual Block）</strong>：先用 $1\times 1$ 点卷积将通道数扩张 $3\text{--}6\times$，再执行 $3\times 3$ 深度卷积（Depth-wise Conv），最后用 $1\times 1$ 点卷积投影回低通道数并与残差分支相加（Slide 59）。这一设计虽显著降低了参数量与 FLOPs，但中间扩张层的激活张量膨胀了 <strong>3–6×</strong>，导致部署在 MCU 上时出现严重的<strong>峰值 SRAM 内存瓶颈</strong>！</p>
+<h2 id="六推理优化im2col-卷积与原地深度卷积">六、推理优化：Im2col 卷积与原地深度卷积</h2>
+<h3 id="slide-53-第三部分推理优化">Slide 53 · 第三部分：推理优化</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-53.jpg" alt="Slide 53：第三部分 推理优化" loading="lazy" /><figcaption>Slide 53：第三部分 推理优化</figcaption></figure>
+<p>章节过渡页：<strong>第三部分：推理优化</strong>（Section 3: Inference Optimizations），聚焦深度神经网络（特别是 CNN 与 TinyEngine 端侧推理）的核心算子与内存优化技术。</p>
+<h3 id="slide-54-推理优化总览聚焦-im2col-卷积">Slide 54 · 推理优化总览：聚焦 Im2col 卷积</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-54.jpg" alt="Slide 54：推理优化路线图——Im2col 卷积" loading="lazy" /><figcaption>Slide 54：推理优化路线图——Im2col 卷积</figcaption></figure>
+<p>副标题为“<strong>提升计算速度并降低内存占用</strong>（To enhance computing speed and reduce memory usage）”，本页高亮推理优化的第一个主题 —— <strong>Im2col 卷积</strong>：</p>
+<ul>
+<li><strong>Image to Column（Im2col）卷积</strong>（<strong>本节焦点</strong>）：重排输入数据，使其能够直接调用高度优化的矩阵乘法内核（GEMM）。</li>
+<li><strong>原地深度卷积</strong>（In-place depth-wise convolution）：复用输入缓冲区写入输出数据，从而大幅降低峰值 SRAM 内存占用。</li>
+<li><strong>逐点卷积采用 NHWC、深度卷积采用 NCHW</strong>：针对不同类型的卷积算子选择最优内存数据排布。</li>
+<li><strong>Winograd 卷积</strong>：通过代数变换减少乘法运算次数，提升卷积计算速度。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
+</ul>
+<h3 id="slide-55-im2col-卷积标准多通道-2d-卷积示意图">Slide 55 · Im2col 卷积：标准多通道 2D 卷积示意图</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-55.jpg" alt="Slide 55：标准多通道二维卷积操作示意图" loading="lazy" /><figcaption>Slide 55：标准多通道二维卷积操作示意图</figcaption></figure>
+<ul>
+<li><strong>定义</strong>：Im2col（Image to Column）是一种利用<strong>通用矩阵乘法</strong>（Generalized Matrix Multiplication, GEMM）来实现卷积运算的经典技术。</li>
+<li><strong>图示拆解</strong>：
+<ul>
+<li><strong>左侧输入激活张量</strong>（Input activation）：形状为 $C \times H \times W$（图中示出蓝、绿、橙 3 个通道，空间尺寸 $5 \times 5$，元素标记为 <code>a</code> 至 <code>y</code>），黑色粗框标出一个 $3 \times 3 \times C$ 的当前感受野滑动窗口（涵盖 <code>a,b,c, f,g,h, k,l,m</code> 及对应各通道）；</li>
+<li><strong>中部卷积核组</strong>：共 $N$ 个三维卷积核（Kernel 0、Kernel 1、Kernel 2、…、Kernel $N$），每个卷积核空间尺寸为 $K \times K$（图中为 $3 \times 3$，元素编号 <code>0..8</code>）、通道数为 $C$；</li>
+<li><strong>右侧输出激活张量</strong>（Output activation）：空间尺寸 $H \times W$、输出通道数为 $N$。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>Anatomy of a High-Speed Convolution</em>；<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]。</li>
+</ul>
+<h3 id="slide-56-im2col-卷积张量展开为矩阵乘法gemm">Slide 56 · Im2col 卷积：张量展开为矩阵乘法（GEMM）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-56.jpg" alt="Slide 56：将三维卷积通过 Im2col 转化为二维通用矩阵乘法（GEMM）" loading="lazy" /><figcaption>Slide 56：将三维卷积通过 Im2col 转化为二维通用矩阵乘法（GEMM）</figcaption></figure>
+<p>本页将 Slide 55 的多通道 3D 卷积精确展开为一次标准的 2D 矩阵乘法（右上角保留原 3D 卷积缩略图以便对照）：</p>
+<ul>
+<li><strong>左矩阵（展开后的输入激活矩阵）</strong>：尺寸为 $(H \cdot W) \times (K^2 C)$。
+<ul>
+<li>每一行对应输入特征图上的一个滑动窗口感受野（按通道拼接蓝、绿、橙三个 $3 \times 3$ 窗口，共 $K^2 C$ 个元素），例如第 1 行为 <code>[a, b, ..., m | ...]</code>，第 2 行为 <code>[b, c, ..., n | ...]</code>，末行为 <code>[m, n, ..., y | ...]</code>；总计 $H \cdot W$ 行对应所有输出空间位置。</li>
+</ul>
+</li>
+<li><strong>右矩阵（展开后的卷积核权重矩阵）</strong>：尺寸为 $(K^2 C) \times N$。
+<ul>
+<li>每一列对应一个完整拉平的卷积核（Kernel 0 至 Kernel $N$，每列纵向拼接各通道的 <code>0..8</code> 共 $K^2 C$ 个权重）。</li>
+</ul>
+</li>
+<li><strong>输出矩阵</strong>：两者相乘直接得到尺寸为 $(H \cdot W) \times N$ 的输出激活矩阵，每一列即为对应输出通道的特征图。</li>
+</ul>
+<h3 id="slide-57-im2col-卷积的优缺点与隐式-gemmimplicit-gemm">Slide 57 · Im2col 卷积的优缺点与隐式 GEMM（Implicit GEMM）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-57.jpg" alt="Slide 57：Im2col 卷积优缺点分析与 Implicit GEMM 解决方案" loading="lazy" /><figcaption>Slide 57：Im2col 卷积优缺点分析与 Implicit GEMM 解决方案</figcaption></figure>
+<ul>
+<li><strong>定义</strong>：Im2col 将输入图像/特征图转换为矩阵形式，从而能够直接调用高度优化的通用矩阵乘法（GEMM）完成卷积点积计算。</li>
+<li><strong>优点</strong>（Pro）：
+<ul>
+<li>直接复用成熟的 GEMM 高性能计算库（如 BLAS、cuBLAS、CMSIS-NN）执行卷积，充分享受循环分块、SIMD 与 Tensor Core 优化红利。</li>
+</ul>
+</li>
+<li><strong>缺点</strong>（Con）：
+<ul>
+<li>需要<strong>额外的内存空间</strong>（Require additional memory space）来存储展开后的冗余输入矩阵（由于相邻滑动窗口高度重叠，展开后内存占用扩大约 $K^2$ 倍，例如 $3 \times 3$ 卷积膨胀近 9 倍，对 SRAM 极度受限的 MCU 尤为致命）。</li>
+</ul>
+</li>
+<li><strong>改进方案：隐式 GEMM</strong>（Implicit GEMM）：
+<ul>
+<li>能够消除 Im2col 的额外内存开销问题；</li>
+<li>它是直接卷积的一种变体，无需在内存中真正物化展开后的大矩阵，而是在计算过程中按索引映射<strong>直接操作原始输入权重与激活张量</strong>（动态按需将小块加载至片上缓存/寄存器完成 GEMM 运算）。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]；Implicit GEMM 参考文档链接。</li>
+</ul>
+<h3 id="slide-58-推理优化总览聚焦原地深度卷积">Slide 58 · 推理优化总览：聚焦原地深度卷积</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-58.jpg" alt="Slide 58：推理优化路线图——原地深度卷积" loading="lazy" /><figcaption>Slide 58：推理优化路线图——原地深度卷积</figcaption></figure>
+<p>本页高亮推理优化的第二个主题 —— <strong>原地深度卷积</strong>：</p>
+<ul>
+<li>Im2col 卷积：重排输入数据以直接复用矩阵乘法内核。</li>
+<li><strong>原地深度卷积</strong>（In-place depth-wise convolution，<strong>本节焦点</strong>）：复用输入缓冲区写回输出数据，以降低峰值 SRAM 内存占用。</li>
+<li>逐点卷积采用 NHWC、深度卷积采用 NCHW：针对不同卷积类型选用最优数据排布。</li>
+<li>Winograd 卷积：减少乘法次数以加速卷积。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
+</ul>
+<h3 id="slide-59-原地深度卷积动机倒残差块的峰值内存瓶颈">Slide 59 · 原地深度卷积动机：倒残差块的峰值内存瓶颈</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-59.jpg" alt="Slide 59：MobileNetV2 倒残差块导致 3-6 倍峰值激活内存膨胀" loading="lazy" /><figcaption>Slide 59：MobileNetV2 倒残差块导致 3-6 倍峰值激活内存膨胀</figcaption></figure>
+<ul>
+<li><strong>核心问题</strong>：许多主流轻量级神经网络（例如 MobileNetV2）广泛采用包含深度卷积（depth-wise convolution）的“<strong>倒残差块</strong>（inverted residual blocks）”。尽管这种结构显著降低了模型参数量与计算量（FLOPs），却会使运行时的<strong>峰值内存（peak memory）激增 3–6 倍</strong>。</li>
+<li><strong>架构图解析</strong>：
+<ul>
+<li><strong>右侧流程框图</strong>：<code>Input</code> $\to$ <code>Conv2d, 1x1</code>（通道扩展层，如将通道数扩展为 6×）$\to$ <code>Depthwise Conv2d, 3x3</code>（红色高亮，在高维扩展通道上执行空间卷积）$\to$ <code>Conv2d, 1x1</code>（通道投影压缩回 1×）$\to$ 与跳跃连接输入执行 <code>Add</code>。</li>
+<li><strong>右上角沙漏/菱形内存轮廓图</strong>：输入与输出通道为 <code>1x</code>，中间经扩展层膨胀至 <code>6x</code> 通道，导致峰值内存恰好出现在 <code>Depthwise Conv2d, 3x3</code> 处 —— 若同时保存 6× 通道的输入激活与 6× 通道的输出激活，SRAM 压力极大。</li>
+<li><strong>左侧 3D 特征图演化示意</strong>：窄输入（带斜线）$\to$ $1\times 1$ 扩展成厚特征图 $\to$ <code>3x3 ReLU6, Dwise</code> 保持同样厚度的特征图 $\to$ <code>ReLU6, 1x1</code> 压缩回窄输出并与输入残差相加。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MobileNetV2: Inverted Residuals and Linear Bottlenecks</em> [Sandler et al., CVPR 2018]；<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]。</li>
+</ul>
+<h3 id="slide-60-常规深度卷积的峰值内存2chw">Slide 60 · 常规深度卷积的峰值内存：2×C×H×W</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-60.jpg" alt="Slide 60：常规深度卷积需要同时分配输入与输出激活缓冲区" loading="lazy" /><figcaption>Slide 60：常规深度卷积需要同时分配输入与输出激活缓冲区</figcaption></figure>
+<ul>
+<li><strong>优化思路</strong>：为了降低深度卷积的峰值内存，TinyEngine 采用结合单个<strong>临时缓冲区</strong>（temporary buffer）的“<strong>原地</strong>（in-place）”更新策略。</li>
+<li><strong>基线：常规深度卷积</strong>（General depth-wise convolution，左图）：
+<ul>
+<li>深度卷积的本质特性是<strong>通道间完全独立</strong>（第 1 通道输入仅计算第 1 通道输出，第 2 通道输入仅计算第 2 通道输出，……，第 $N$ 通道输入仅计算第 $N$ 通道输出，虚线箭头一一平行对应）。</li>
+<li>常规实现同时为输入激活和输出激活分别开辟完整内存空间，因此<strong>峰值内存高达</strong>：
+\[\text{Peak Memory} = 2 \times C \times H \times W\]</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]。</li>
+</ul>
+<h3 id="slide-61-原地深度卷积步骤-1处理第-1-通道并原位写回">Slide 61 · 原地深度卷积步骤 1：处理第 1 通道并原位写回</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-61.jpg" alt="Slide 61：原地深度卷积步骤 1——第 1 通道算入临时缓冲区并写回原位" loading="lazy" /><figcaption>Slide 61：原地深度卷积步骤 1——第 1 通道算入临时缓冲区并写回原位</figcaption></figure>
+<p>本页起右侧展开<strong>原地深度卷积</strong>（In-place depth-wise convolution）的逐通道动画过程：</p>
+<ul>
+<li><strong>执行动作（通道 1）</strong>：读取蓝色第 1 通道的输入激活，将其 2D 深度卷积结果暂存至仅有<strong>单通道大小</strong>（$1 \times H \times W$）的灰色<strong>临时缓冲区</strong>（Temp buffer）；计算完毕后，由于第 1 通道原始输入数据再无其他通道依赖，立刻将临时缓冲区结果<strong>写回</strong>（Write back）原第 1 通道位置，覆盖旧输入。</li>
+<li><strong>峰值内存对比</strong>：
+<ul>
+<li>常规深度卷积：$2 \times C \times H \times W$；</li>
+<li>原地深度卷积：<strong>$(1 + C) \times H \times W$</strong> —— 当通道数 $C$ 较大时（例如倒残差块扩展后 $C$ 常达数十至数百），峰值内存接近<strong>直接减半（近 2× 节省）</strong>！</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-62-原地深度卷积步骤-2处理第-2-通道并原位写回">Slide 62 · 原地深度卷积步骤 2：处理第 2 通道并原位写回</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-62.jpg" alt="Slide 62：原地深度卷积步骤 2——第 2 通道算入临时缓冲区并写回原位" loading="lazy" /><figcaption>Slide 62：原地深度卷积步骤 2——第 2 通道算入临时缓冲区并写回原位</figcaption></figure>
+<ul>
+<li><strong>执行动作（通道 2）</strong>：复用同一个 $1 \times H \times W$ 灰色临时缓冲区，读取绿色第 2 通道的输入激活并完成深度卷积，结果写入临时缓冲区后立即<strong>写回</strong>（Write back）覆盖原第 2 通道的内存区域。</li>
+<li>整个过程无需额外分配新缓冲区，峰值内存严格维持在 $(1 + C) \times H \times W$。</li>
+</ul>
+<h3 id="slide-63-原地深度卷积步骤-n-1处理第-n-1-通道并原位写回">Slide 63 · 原地深度卷积步骤 N-1：处理第 N-1 通道并原位写回</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-63.jpg" alt="Slide 63：原地深度卷积步骤 N-1——第 N-1 通道算入临时缓冲区并写回原位" loading="lazy" /><figcaption>Slide 63：原地深度卷积步骤 N-1——第 N-1 通道算入临时缓冲区并写回原位</figcaption></figure>
+<ul>
+<li><strong>执行动作（通道 $N-1$）</strong>：依次推进至橙色第 $N-1$ 通道，继续复用同一块单通道临时缓冲区完成卷积计算，并将结果<strong>写回</strong>（Write back）原第 $N-1$ 通道槽位。</li>
+<li>此时前 $N-1$ 个通道均已完成原地更新，内存峰值始终锁定在 $(1 + C) \times H \times W$。</li>
+</ul>
+<h3 id="slide-64-原地深度卷积步骤-n处理末通道完成全层原地更新">Slide 64 · 原地深度卷积步骤 N：处理末通道完成全层原地更新</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-64.jpg" alt="Slide 64：原地深度卷积步骤 N——第 N 通道完成原地写回" loading="lazy" /><figcaption>Slide 64：原地深度卷积步骤 N——第 N 通道完成原地写回</figcaption></figure>
+<ul>
+<li><strong>执行动作（通道 $N$）</strong>：处理最后一个粉色第 $N$ 通道，经临时缓冲区计算并<strong>写回</strong>（Write back）覆盖原第 $N$ 通道内存空间。</li>
+<li><strong>最终结果</strong>：原本存放输入激活的 $C \times H \times W$ 内存块此刻完整转变为输出激活，额外开销仅为一个通道大小的临时缓冲区（$H \times W$），将峰值内存从 $2 C H W$ 稳定压缩至 $(1 + C) H W$。</li>
+</ul>
+<hr>
+<h2 id="七推理优化数据排布选择与-winograd-卷积">七、推理优化：数据排布选择与 Winograd 卷积</h2>
+<h3 id="slide-65-推理优化总览聚焦数据排布选择">Slide 65 · 推理优化总览：聚焦数据排布选择</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-65.jpg" alt="Slide 65：推理优化路线图——数据排布选择" loading="lazy" /><figcaption>Slide 65：推理优化路线图——数据排布选择</figcaption></figure>
+<p>本页高亮推理优化的第三个主题 —— <strong>针对算子特性选择数据排布</strong>：</p>
+<ul>
+<li>Im2col 卷积：重排输入数据以直接复用矩阵乘法内核。</li>
+<li>原地深度卷积：复用输入缓冲区以降低峰值 SRAM 内存。</li>
+<li><strong>逐点卷积用 NHWC，深度卷积用 NCHW</strong>（NHWC for point-wise convolution, and NCHW for depth-wise convolution，<strong>本节焦点</strong>）：为不同类型卷积发挥最匹配的内存数据排布优势。</li>
+<li>Winograd 卷积：减少乘法次数以加速卷积。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
+</ul>
+<h3 id="slide-66-数据排布选择逐点卷积采用-nhwc">Slide 66 · 数据排布选择：逐点卷积采用 NHWC</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-66.jpg" alt="Slide 66：逐点（1x1）卷积的计算形态与 NHWC 数据排布选择" loading="lazy" /><figcaption>Slide 66：逐点（1x1）卷积的计算形态与 NHWC 数据排布选择</figcaption></figure>
+<ul>
+<li><strong>核心策略</strong>：
+<ul>
+<li>TinyEngine 对<strong>逐点卷积</strong>（point-wise convolution，即 $1 \times 1$ 卷积）采用 <strong>NHWC</strong> 数据排布；</li>
+<li>通常而言，由于访问模式更加顺序连续，NHWC 在逐点卷积上比 NCHW 具备更好的缓存局部性。</li>
+</ul>
+</li>
+<li><strong>图示拆解</strong>：
+<ul>
+<li><strong>输入激活</strong>（左）：高 $H = 3$、宽 $W = 3$、通道数 $C = 10$，共 90 个元素，按通道切片编号为第 0 通道 <code>000..008</code>、第 1 通道 <code>009..017</code>、…、第 9 通道 <code>081..089</code>；</li>
+<li><strong>权重</strong>（中）：单个 $1 \times 1 \times 10$ 的长条形卷积核，计算每个输出像素时需要在固定空间位置 $(h, w)$ 上沿通道维 $C$ 遍历全部 10 个通道做内积；</li>
+<li><strong>输出激活</strong>（右）：多通道输出特征图。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]。</li>
+</ul>
+<h3 id="slide-67-逐点卷积访存序列对比nchw-跳跃-vs-nhwc-连续">Slide 67 · 逐点卷积访存序列对比：NCHW 跳跃 vs. NHWC 连续</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-67.jpg" alt="Slide 67：逐点卷积在 NCHW 与 NHWC 排布下的内存访问轨迹对比" loading="lazy" /><figcaption>Slide 67：逐点卷积在 NCHW 与 NHWC 排布下的内存访问轨迹对比</figcaption></figure>
+<p>本页放大展示逐点卷积计算过程中，激活数据在 <strong>NCHW</strong> 与 <strong>NHWC</strong> 两种一维线性内存排布下的实际访问轨迹（图中红箭头标注权重乘加对应的数据访问序列）：</p>
+<ul>
+<li><strong>NCHW 排布</strong>（上条内存序列）：
+<ul>
+<li>内存按通道优先存放：<code>000, 001, 002, ..., 009, 010, 011, ..., 018, 019, 020, ..., 081, 082, ...</code>；</li>
+<li>计算空间位置 <code>(0, 0)</code> 的 $1 \times 1$ 卷积时，需要读取跨越 10 个通道的 <code>000 -&gt; 009 -&gt; 018 -&gt; ... -&gt; 081</code>，随后折返读取位置 <code>(0, 1)</code> 的 <code>001 -&gt; 010 -&gt; 019 -&gt; ... -&gt; 082</code>；</li>
+<li>红箭头呈大幅度反复跳跃跨步（步长 $H \times W = 9$），空间局部性差、缓存行利用率低。</li>
+</ul>
+</li>
+<li><strong>NHWC 排布</strong>（下条内存序列）：
+<ul>
+<li>同一空间位置的所有通道在内存中紧邻存放：<code>000, 009, 018, ..., 001, 010, 019, ..., 007, 016, 025, ..., 008, 017, ...</code>；</li>
+<li>计算逐点卷积时，红箭头沿着线性地址<strong>一步一格严格顺序推进</strong>，完美契合缓存行预取与 SIMD 向量加载。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]。</li>
+</ul>
+<h3 id="slide-68-数据排布选择深度卷积采用-nchw">Slide 68 · 数据排布选择：深度卷积采用 NCHW</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-68.jpg" alt="Slide 68：原地深度卷积的计算形态与 NCHW 数据排布选择" loading="lazy" /><figcaption>Slide 68：原地深度卷积的计算形态与 NCHW 数据排布选择</figcaption></figure>
+<ul>
+<li><strong>核心策略</strong>：
+<ul>
+<li>TinyEngine 采用<strong>原地深度卷积</strong>（in-place depth-wise convolution）；</li>
+<li>也就是说，系统逐通道读取输入激活并按 <strong>NCHW 序列</strong>执行深度卷积（配合单通道 <code>Temp buffer</code>）；</li>
+<li>对于深度卷积，<strong>NCHW</strong> 比 NHWC 具备更好的数据局部性，因为每个卷积核都在单个通道的 2D 空间平面内连续滑窗扫描。</li>
+</ul>
+</li>
+<li><strong>图示拆解</strong>：
+<ul>
+<li>左侧输入激活（$H=3, W=3, C=10$，编号 <code>000..089</code>）逐通道送入灰色 <code>Temp buffer</code>；</li>
+<li>中部权重为 $C = 10$ 个相互独立的 2D 空间卷积核（绿、红、灰、蓝等色块分别对应各通道）；</li>
+<li>右侧生成对应通道的输出激活。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]。</li>
+</ul>
+<h3 id="slide-69-深度卷积访存序列对比nhwc-跳跃-vs-nchw-连续">Slide 69 · 深度卷积访存序列对比：NHWC 跳跃 vs. NCHW 连续</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-69.jpg" alt="Slide 69：深度卷积在 NHWC 与 NCHW 排布下的内存访问轨迹对比" loading="lazy" /><figcaption>Slide 69：深度卷积在 NHWC 与 NCHW 排布下的内存访问轨迹对比</figcaption></figure>
+<p>本页对照展示深度卷积在 <strong>NHWC</strong> 与 <strong>NCHW</strong> 排布下的线性内存访问轨迹（色块颜色对应不同通道：绿=通道 0、红=通道 1、灰=通道 8、蓝=通道 9）：</p>
+<ul>
+<li><strong>NHWC 排布</strong>（上条内存序列）：
+<ul>
+<li>不同通道交错存储：<code>000(绿), 009(红), ..., 072(灰), 081(蓝), ..., 001(绿), 010(红), ..., 073(灰), 082(蓝), ..., 002(绿), 011(红), ...</code>；</li>
+<li>逐通道执行深度卷积时，为了扫描绿通道的 <code>000 -&gt; 001 -&gt; 002 -&gt; ...</code>，红箭头必须以步长 $C = 10$ 跨越其他所有通道，算完通道 0 后又折返扫描红通道 <code>009 -&gt; 010 -&gt; 011 -&gt; ...</code>，跳跃严重、局部性极差。</li>
+</ul>
+</li>
+<li><strong>NCHW 排布</strong>（下条内存序列）：
+<ul>
+<li>同一通道的所有空间像素在内存中连续排布：<code>000, 001, 002, ...</code>（全绿）紧接 <code>009, 010, 011, ...</code>（全红）直至 <code>087, 088, 089</code>（全蓝）；</li>
+<li>逐通道执行原地深度卷积时，红箭头沿线性内存地址<strong>连续顺滑前移</strong>，既实现了最佳空间局部性，又天然匹配单通道临时缓冲区的原地写回机制。</li>
+</ul>
+</li>
+<li><strong>参考文献</strong>：<em>MCUNet</em> [Lin et al., NeurIPS 2020]；<em>On-Device Training Under 256KB Memory</em> [Lin et al., NeurIPS 2022]。</li>
+</ul>
+<h3 id="slide-70-推理优化总览聚焦-winograd-卷积">Slide 70 · 推理优化总览：聚焦 Winograd 卷积</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-70.jpg" alt="Slide 70：推理优化路线图——Winograd 卷积" loading="lazy" /><figcaption>Slide 70：推理优化路线图——Winograd 卷积</figcaption></figure>
+<p>本页高亮推理优化的第四个主题 —— <strong>Winograd 卷积</strong>：</p>
+<ul>
+<li>Im2col 卷积：重排输入数据以直接复用矩阵乘法内核。</li>
+<li>原地深度卷积：复用输入缓冲区以降低峰值 SRAM 内存。</li>
+<li>逐点卷积用 NHWC，深度卷积用 NCHW：针对不同卷积选用合适数据排布。</li>
+<li><strong>Winograd 卷积</strong>（Winograd convolution，<strong>本节焦点</strong>）：通过减少乘法次数大幅提升卷积计算速度。</li>
+<li><strong>参考来源</strong>：<em>Parallel computing tutorial</em>。</li>
+</ul>
+<h3 id="slide-71-winograd-卷积引入14直接卷积计算输出-r₀">Slide 71 · Winograd 卷积引入（1/4）：直接卷积计算输出 r₀</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-71.jpg" alt="Slide 71：直接 3x3 卷积计算 2x2 输出块——第 1 个输出 r0" loading="lazy" /><figcaption>Slide 71：直接 3x3 卷积计算 2x2 输出块——第 1 个输出 r0</figcaption></figure>
+<p>本页（至 Slide 74）以 $3 \times 3$ 卷积核在 $4 \times 4$ 输入窗口（$k_0 \sim k_{15}$，跨 $C$ 个输入通道）上生成 $2 \times 2$ 输出块（$r_0, r_1, r_2, r_3$）为例，逐步呈现直接卷积的重叠滑动与乘加量：</p>
+<ul>
+<li><strong>直接卷积的总计算量</strong>：生成 4 个输出元素共需 <strong>$9 \times C \times 4 = 36C$ 次乘加运算（MACs）</strong>。</li>
+<li><strong>本页窗口位置（计算 $r_0$）</strong>：红色虚线框框选输入张量左上角 $3 \times 3$ 区域 $\{k_0, k_1, k_2, k_4, k_5, k_6, k_8, k_9, k_{10}\}$，与 $3 \times 3 \times C$ 卷积核 $\{w_0 \sim w_8\}$ 逐元素相乘累加，得到输出张量的 <strong>$r_0$</strong>（需 $9C$ 次 MACs）。</li>
+<li><strong>参考来源</strong>：<em>Even Faster CNNs: Exploring the New Class of Winograd Algorithms</em>, a Presentation from Arm。</li>
+</ul>
+<h3 id="slide-72-winograd-卷积引入24直接卷积计算输出-r₁">Slide 72 · Winograd 卷积引入（2/4）：直接卷积计算输出 r₁</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-72.jpg" alt="Slide 72：直接 3x3 卷积计算 2x2 输出块——第 2 个输出 r1" loading="lazy" /><figcaption>Slide 72：直接 3x3 卷积计算 2x2 输出块——第 2 个输出 r1</figcaption></figure>
+<ul>
+<li><strong>直接卷积需求</strong>：生成 4 个输出共需 $9 \times C \times 4$ 次 MACs。</li>
+<li><strong>本页窗口位置（计算 $r_1$）</strong>：红色虚线框向右滑动一格，框选右上角 $3 \times 3$ 区域 $\{k_1, k_2, k_3, k_5, k_6, k_7, k_9, k_{10}, k_{11}\}$，与 $3 \times 3 \times C$ 卷积核 $\{w_0 \sim w_8\}$ 卷积得到 <strong>$r_1$</strong>（再耗 $9C$ 次 MACs）。注意其中 $k_1, k_2, k_5, k_6, k_9, k_{10}$ 与计算 $r_0$ 时高度重叠。</li>
+<li><strong>参考来源</strong>：<em>Even Faster CNNs: Exploring the New Class of Winograd Algorithms</em>, a Presentation from Arm。</li>
+</ul>
+<h3 id="slide-73-winograd-卷积引入34直接卷积计算输出-r₂">Slide 73 · Winograd 卷积引入（3/4）：直接卷积计算输出 r₂</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-73.jpg" alt="Slide 73：直接 3x3 卷积计算 2x2 输出块——第 3 个输出 r2" loading="lazy" /><figcaption>Slide 73：直接 3x3 卷积计算 2x2 输出块——第 3 个输出 r2</figcaption></figure>
+<ul>
+<li><strong>直接卷积需求</strong>：生成 4 个输出共需 $9 \times C \times 4$ 次 MACs。</li>
+<li><strong>本页窗口位置（计算 $r_2$）</strong>：红色虚线框移至左下角 $3 \times 3$ 区域 $\{k_4, k_5, k_6, k_8, k_9, k_{10}, k_{12}, k_{13}, k_{14}\}$，与 $3 \times 3 \times C$ 卷积核卷积得到 <strong>$r_2$</strong>（再耗 $9C$ 次 MACs）。</li>
+<li><strong>参考来源</strong>：<em>Even Faster CNNs: Exploring the New Class of Winograd Algorithms</em>, a Presentation from Arm。</li>
+</ul>
+<h3 id="slide-74-winograd-卷积引入44直接卷积计算输出-r₃">Slide 74 · Winograd 卷积引入（4/4）：直接卷积计算输出 r₃</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-74.jpg" alt="Slide 74：直接 3x3 卷积计算 2x2 输出块——第 4 个输出 r3" loading="lazy" /><figcaption>Slide 74：直接 3x3 卷积计算 2x2 输出块——第 4 个输出 r3</figcaption></figure>
+<ul>
+<li><strong>直接卷积需求</strong>：生成 4 个输出共需 $9 \times C \times 4$ 次 MACs。</li>
+<li><strong>本页窗口位置（计算 $r_3$）</strong>：红色虚线框移至右下角 $3 \times 3$ 区域 $\{k_5, k_6, k_7, k_9, k_{10}, k_{11}, k_{13}, k_{14}, k_{15}\}$，与 $3 \times 3 \times C$ 卷积核卷积得到 <strong>$r_3$</strong>（再耗 $9C$ 次 MACs）。</li>
+<li>四步合计消耗 $9 \times C \times 4 = 36C$ 次 MACs，且四个窗口之间存在大量共享输入元素，为 Winograd 代数化简提供了空间。</li>
+<li><strong>参考来源</strong>：<em>Even Faster CNNs: Exploring the New Class of Winograd Algorithms</em>, a Presentation from Arm。</li>
+</ul>
+<h3 id="slide-75-winograd-卷积计算流水线乘加量降低-225-倍">Slide 75 · Winograd 卷积计算流水线：乘加量降低 2.25 倍</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-75.jpg" alt="Slide 75：Winograd 卷积四阶段计算流程与 2.25 倍 MAC 缩减" loading="lazy" /><figcaption>Slide 75：Winograd 卷积四阶段计算流程与 2.25 倍 MAC 缩减</figcaption></figure>
+<ul>
+<li><strong>计算量对比</strong>：
+<ul>
+<li>直接卷积计算 4 个输出需要 <strong>$9 \times C \times 4 = 36C$ 次 MACs</strong>；</li>
+<li>Winograd 卷积（$F(2 \times 2, 3 \times 3)$）计算同样的 4 个输出仅需 <strong>$16 \times C$ 次 MACs</strong> $\to$ 乘加次数减少至原来的 $\frac{16}{36}$，即 <strong>2.25× 更少的 MACs</strong>（2.25× fewer MACs）！</li>
+</ul>
+</li>
+<li><strong>四阶段流程解析</strong>（流程图自左向右）：
+<ol>
+<li><strong>数据变换</strong>（Data Transform）：将 $4 \times 4 \times C$ 输入激活块（$k_0 \sim k_{15}$）在线变换为 $4 \times 4 \times C$ 的变换域输入（Transformed input）；</li>
+<li><strong>卷积核变换</strong>（Filter Transform, Offline）：将 $3 \times 3 \times C$ 卷积核（$w_0 \sim w_8$）<strong>离线预先变换</strong>为 $4 \times 4 \times C$ 的变换域权重（Transformed filter），推理阶段零开销；</li>
+<li><strong>逐元素相乘并沿通道求和</strong>（Point-wise Multiplication + $\sum \text{over } C$）：在变换域中对两个 $4 \times 4 \times C$ 张量做逐点乘法并在通道维度 $C$ 上累加（共仅需 $16 \times C$ 次 MACs），得到单个 $4 \times 4$ 中间输出（Intermediate output）；</li>
+<li><strong>输出逆变换</strong>（Output transform）：将 $4 \times 4$ 中间输出变换回空间域，直接得到最终的 $2 \times 2$ 输出张量（Output tensor）。</li>
+</ol>
+</li>
+<li><strong>参考来源</strong>：<em>Fast Algorithms for Convolutional Neural Networks</em>（Lavin &amp; Gray, CVPR 2016）。</li>
+</ul>
+<h3 id="slide-76-winograd-卷积数学公式与-33-变换矩阵">Slide 76 · Winograd 卷积数学公式与 3×3 变换矩阵</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-76.jpg" alt="Slide 76：Winograd 3x3 卷积完整矩阵公式与变换常数矩阵" loading="lazy" /><figcaption>Slide 76：Winograd 3x3 卷积完整矩阵公式与变换常数矩阵</figcaption></figure>
+<p>本页给出 $F(2 \times 2, 3 \times 3)$ Winograd 卷积的完整矩阵表达式及所有常系数变换矩阵（右上角附 Slide 75 流水线缩略图对应）：</p>
+<ul>
+<li><strong>核心计算公式</strong>：</li>
+</ul>
+<p>\[Y = A^T \Big[ \big[ G g G^T \big] \odot \big[ B^T d B \big] \Big] A\]</p>
+<p>其中 $\odot$ 表示 Hadamard 逐元素乘积：</p>
 <ul>
 <li>
-<p><strong>常规深度卷积（Slide 60）</strong>：必须同时为输入激活与输出激活分配两块独立的完整缓冲区，峰值内存占用高达：
-\[\text{Peak Memory}_{\text{general}} = 2 \times C \times H \times W\]</p>
+<p><strong>卷积核变换</strong>（Filter Transform，离线 Offline）：$G g G^T$，作用于 $3 \times 3$ 卷积核 $g$（$w_0 \sim w_8$），输出 $4 \times 4$ 变换域权重；</p>
 </li>
 <li>
-<p><strong>原地深度卷积（Slides 61–64）</strong>：深度卷积的本质特性是<strong>各通道之间完全独立计算，不存在跨通道耦合</strong>。TinyEngine 利用这一特性，采取“<strong>单通道临时缓冲区 + 原地写回（In-place Updating Policy）</strong>”策略：</p>
-<ol>
-<li>仅额外分配 <strong>1 个单通道大小的临时缓冲区（Temp Buffer）</strong>，容量为 $1 \times H \times W$；</li>
-<li>读取通道 1 的输入激活，完成 $3\times 3$ 卷积并将结果写入 Temp Buffer，随即<strong>写回（Write Back）覆盖</strong>原输入缓冲区中通道 1 的位置（Slide 61）；</li>
-<li>依次对通道 2（Slide 62）、……、通道 $N-1$（Slide 63）、通道 $N$（Slide 64）重复“计算 → 写入 Temp Buffer → 覆写原通道”的流程。</li>
-</ol>
-</li>
-</ul>
-<p>由此，深度卷积层的峰值内存占用从 $2 C H W$ 骤降至：
-\[\text{Peak Memory}_{\text{in-place}} = (C + 1) \times H \times W\]
-当通道数 $C$ 较大时，激活峰值内存接近<strong>直接减半（约 2× 节省）</strong>，极大缓解了倒残差模块的内存爆炸问题。</p>
-<hr>
-<h3 id="33-面向卷积类型的数据排布选择nhwc-vs-nchwslides-6669">3.3 面向卷积类型的数据排布选择：NHWC vs NCHW（Slides 66–69）</h3>
-<p>在内存受限且缓存极小的微控制器（如仅有 8 KB L1 Cache 的 STM32F746）上，张量数据排布（Data Layout）直接决定了访存是否连续与缓存命中率。TinyEngine 针对不同算子选用最匹配的排布：</p>
-<ol>
-<li>
-<p><strong>点卷积（Point-wise Convolution, $1\times 1$）采用 NHWC（Slides 66–67）</strong>：</p>
-<ul>
-<li>点卷积在每个空间像素位置 $(h, w)$ 上跨越全部 $C$ 个输入通道执行点积。</li>
-<li>以 $H=3, W=3, C=10$（共 90 个元素，编号 <code>000</code> 至 <code>089</code>）为例：若采用 <strong>NCHW</strong> 排布，同一像素的 10 个通道分散在不同通道平面内，访问序列呈大步长跳跃（<code>000, 009, 018, ...</code>，步长为 $H\times W = 9$）；而采用 <strong>NHWC</strong> 排布时，同一空间像素的全部通道在内存中紧密连续（<code>000, 001, 002, ...</code>），顺序访存带来更优的缓存局部性。</li>
-</ul>
+<p><strong>数据变换</strong>（Data Transform，在线 Online）：$B^T d B$，作用于 $4 \times 4$ 输入块 $d$（$k_0 \sim k_{15}$），输出 $4 \times 4$ 变换域输入；</p>
 </li>
 <li>
-<p><strong>原地深度卷积（In-place Depth-wise Convolution, $3\times 3$）采用 NCHW（Slides 68–69）</strong>：</p>
+<p><strong>输出变换</strong>（Output Transform，在线 Online）：左乘 $A^T$、右乘 $A$，将 $4 \times 4$ 逐点乘积结果映射回 $2 \times 2$ 输出张量 $Y$。</p>
+</li>
+<li>
+<p><strong>各变换矩阵具体数值</strong>（所有系数均为 $0, \pm 1, \pm \frac{1}{2}$，变换阶段仅涉及极简加减法与移位，几乎不增加乘法开销）：</p>
+</li>
+</ul>
+<p>\[A^T = \begin{bmatrix} 1 & 1 & 1 & 0 \\ 0 & 1 & -1 & -1 \end{bmatrix}\]</p>
+<p>\[G = \begin{bmatrix} 1 & 0 & 0 \\ 1/2 & 1/2 & 1/2 \\ 1/2 & -1/2 & 1/2 \\ 0 & 0 & 1 \end{bmatrix}, \quad G^T = \begin{bmatrix} 1 & 1/2 & 1/2 & 0 \\ 0 & 1/2 & -1/2 & 0 \\ 0 & 1/2 & 1/2 & 1 \end{bmatrix}\]</p>
+<p>\[B^T = \begin{bmatrix} 1 & 0 & -1 & 0 \\ 0 & 1 & 1 & 0 \\ 0 & -1 & 1 & 0 \\ 0 & 1 & 0 & -1 \end{bmatrix}, \quad B = \begin{bmatrix} 1 & 0 & 0 & 0 \\ 0 & 1 & -1 & 1 \\ -1 & 1 & 1 & 0 \\ 0 & 0 & 0 & -1 \end{bmatrix}\]</p>
 <ul>
-<li>深度卷积每次仅处理单个通道的 $H \times W$ 空间平面，逐通道独立卷积并结合 Temp Buffer 原地写回。</li>
-<li>若采用 <strong>NHWC</strong> 排布，同一通道的相邻空间像素被其余 $C-1$ 个通道隔开，访存呈大跨步跳跃（<code>000, 009, ..., 072, 081</code>）；而按 <strong>NCHW</strong> 顺序组织并访问时，单通道内的全部空间像素连续排布（<code>000, 001, 002, ...</code>），从而获得显著更高的空间局部性与顺序访存效率。</li>
+<li><strong>参考来源</strong>：<em>Fast Algorithms for Convolutional Neural Networks</em>。</li>
+</ul>
+<hr>
+<h2 id="八开源生态实验任务与本讲总结">八、开源生态、实验任务与本讲总结</h2>
+<h3 id="slide-77-欢迎试用-tinyengine-与-tinychatengine">Slide 77 · 欢迎试用 TinyEngine 与 TinyChatEngine</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-77.jpg" alt="Slide 77：MIT HAN Lab 开源仓库 TinyChatEngine 与 TinyEngine 展示" loading="lazy" /><figcaption>Slide 77：MIT HAN Lab 开源仓库 TinyChatEngine 与 TinyEngine 展示</figcaption></figure>
+<p>本页展示 MIT HAN Lab 开源的两大端侧高效推理引擎项目主页与实机演示：</p>
+<ul>
+<li><strong>左图</strong>：<code>mit-han-lab/TinyChatEngine</code>（端侧大语言模型推理库，On-Device LLM Inference Library）：
+<ul>
+<li>面向笔记本电脑、汽车、机器人等边缘设备提供本地化 Copilot 服务（编程、办公、智能回复），保障低延迟响应与本地数据隐私；</li>
+<li>结合大语言模型压缩技术 <strong>SmoothQuant</strong> 与 <strong>AWQ</strong>（Activation-aware Weight Quantization），并与 TinyChatEngine 推理内核协同设计以高效运行低精度量化模型；</li>
+<li>底部配图为在 NVIDIA GeForce RTX 4070 笔记本上以 INT4 精度本地运行 <code>LLaMA_7B_2_chat</code> 生成 C 语言冒泡排序代码的终端演示。</li>
+</ul>
+</li>
+<li><strong>右图</strong>：<code>mit-han-lab/tinyengine</code>（微控制器高能效神经网络推理库）：
+<ul>
+<li>MCUNet 框架的官方推理引擎实现（与 <strong>TinyNAS</strong> 协同设计，涵盖 MCUNetV1、MCUNetV2、MCUNetV3），通过算法-系统协同优化严格适配微控制器极端紧缩的 SRAM/Flash 预算；</li>
+<li>底部展示三大 MCU 实机视觉演示：<strong>行人检测</strong>（Person Detection）、<strong>视觉唤醒词</strong>（Visual Wake Words）与<strong>人脸/口罩检测</strong>（Face/Mask Detection）。</li>
+</ul>
+</li>
+<li><strong>页面链接</strong>：Link to TinyChatEngine、link to TinyEngine。</li>
+</ul>
+<h3 id="slide-78-课程实验-lab-45量化与部署大语言模型">Slide 78 · 课程实验 Lab 4/5：量化与部署大语言模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-78.jpg" alt="Slide 78：Lab 4/5 实验目标与 TinyChatEngine 本地运行 LLaMA2-7B 终端输出" loading="lazy" /><figcaption>Slide 78：Lab 4/5 实验目标与 TinyChatEngine 本地运行 LLaMA2-7B 终端输出</figcaption></figure>
+<p>本页介绍课程实战实验 <strong>Lab 4/5 —— Quantize &amp; Deploy LLM</strong> 的四大任务：</p>
+<ol>
+<li>使用 <strong>AWQ</strong> 将大语言模型量化至 <strong>4-bit</strong>；</li>
+<li>使用 <strong>TinyLLMEngine</strong> 部署大语言模型，并在个人电脑上运行本地聊天机器人（local chatbot）；</li>
+<li>亲手实现本讲涵盖的底层并行优化技术（<strong>循环展开/循环重排、SIMD、多线程</strong>）；</li>
+<li>量化评估不同优化技术在端侧推理延迟上带来的实际提升。</li>
+</ol>
+<ul>
+<li><strong>底部终端实测截图详情</strong>：
+<ul>
+<li>引擎与模型：<code>TinyChatEngine by MIT HAN Lab</code>（<code>https://github.com/mit-han-lab/TinyChatEngine</code>），加载 <code>LLaMA2_7B_chat</code>（经 4-bit AWQ 量化，<code>https://github.com/mit-han-lab/llm-awq</code>）；</li>
+<li>交互示例：用户输入 <code>tell me 3 attractions in Boston.</code>，模型流畅生成波士顿三大景点推荐（Freedom Trail、Fenway Park、Museum of Fine Arts）；</li>
+<li><strong>实测端侧推理指标</strong>：总耗时 <code>13.4 s</code>，平均每 token 延迟 <code>62.7 ms/token</code>，生成吞吐 <strong><code>15.9 token/s</code></strong>（共输出 <code>213 tokens</code>）。右侧配笔记本电脑、羊驼（LLaMA）与本地聊天机器人交互图标。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-79-本讲总结">Slide 79 · 本讲总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec11/slide-79.jpg" alt="Slide 79：第 11 讲核心知识点总结" loading="lazy" /><figcaption>Slide 79：第 11 讲核心知识点总结</figcaption></figure>
+<p>本讲全面回顾了从边缘微控制器约束到软硬件底层优化的完整技术栈：</p>
+<ol>
+<li><strong>微控制器的定义与重要性</strong>：了解微控制器的硬件构成及其在无处不在的边缘智能场景中的关键地位。</li>
+<li><strong>边缘设备部署神经网络的关键制约因素</strong>：
+<ul>
+<li>极端受限的内存与计算资源；</li>
+<li>神经网络张量的数据排布与存储格式。</li>
+</ul>
+</li>
+<li><strong>核心系统与算子优化技术</strong>：
+<ul>
+<li>并行计算技术：<strong>循环优化</strong>（循环重排、循环分块、循环展开）、<strong>多线程</strong>（Pthreads、OpenMP）、<strong>SIMD 编程</strong>（SSE、NEON）、<strong>CUDA 与 Tensor Core 编程</strong>；</li>
+<li>推理算子与内存优化：<strong>Im2col 卷积</strong>（及隐式 GEMM）、<strong>原地深度卷积</strong>、<strong>逐点卷积采用 NHWC 与深度卷积采用 NCHW</strong>，以及 <strong>Winograd 卷积</strong>。</li>
 </ul>
 </li>
 </ol>
-<hr>
-<h3 id="34-winograd-快速卷积slides-7176">3.4 Winograd 快速卷积（Slides 71–76）</h3>
-<p>对于 CNN 中最常见的 $3\times 3$ 卷积，<strong>Winograd 卷积</strong>（源自 Lavin &amp; Gray, <em>Fast Algorithms for Convolutional Neural Networks</em>）通过将输入与滤波器变换到 Winograd 域，将昂贵的滑窗乘加转化为更少次数的逐点乘法（Hadamard 积），从而成倍降低乘法算力需求。</p>
-<h4>计算量对比（Slides 71–75）</h4>
-<p>考虑从一块 $4 \times 4$ 的输入特征图区域（$k_0 \dots k_{15}$，跨 $C$ 个输入通道）与 $3\times 3$ 卷积核（$w_0 \dots w_8$）计算 $2 \times 2$ 共 4 个输出像素（$r_0, r_1, r_2, r_3$）：</p>
 <ul>
-<li><strong>直接卷积（Slides 71–74）</strong>：每个输出像素需 $3 \times 3 \times C = 9C$ 次 MAC，计算 4 个输出共需：
-\[9 \times C \times 4 = 36C \text{ MACs}\]</li>
-<li><strong>Winograd $F(2\times 2, 3\times 3)$ 卷积（Slide 75）</strong>：
-<ol>
-<li><strong>滤波器变换（Filter Transform，离线 Offline 预计算）</strong>：将 $3\times 3$ 卷积核变换为 $4\times 4$；</li>
-<li><strong>数据变换（Data Transform，在线 Online）</strong>：将 $4\times 4$ 输入瓦片变换为 $4\times 4$；</li>
-<li><strong>逐点乘法与通道累加（Point-wise Multiplication + $\sum_{\text{over } C}$）</strong>：仅需 $4 \times 4 = 16$ 次逐元素乘加（跨 $C$ 通道共 $16C$ MACs）；</li>
-<li><strong>输出逆变换（Output Transform，在线 Online）</strong>：将 $4\times 4$ 中间结果还原为 $2\times 2$ 输出张量。</li>
-</ol>
-</li>
+<li><strong>右侧配图</strong>：上方展示微控制器板卡与<strong>视觉唤醒词</strong>（Visual wake word：区分 <code>(a) 'Person'</code> 与 <code>(b) 'Not-person'</code>）端侧视觉应用；下方展示<strong>本地聊天机器人</strong>（Local chatbot）端侧大语言模型应用，呼应 TinyEngine 与 TinyChatEngine 两大落地方向。</li>
 </ul>
-<p>核心乘加量从 $36C$ 降至 $16C$，实现 <strong>$2.25\times$ 乘法量缩减</strong>！</p>
-<h4>$3\times 3$ Winograd 卷积数学公式与变换矩阵（Slide 76）</h4>
-<p>二维 Winograd $F(2\times 2, 3\times 3)$ 的完整矩阵表达式为：</p>
-<p>\[Y = A^T \Big[ (G g G^T) \odot (B^T d B) \Big] A\]</p>
-<p>其中 $g \in \mathbb{R}^{3\times 3}$ 为卷积核，$d \in \mathbb{R}^{4\times 4}$ 为输入特征图块，$Y \in \mathbb{R}^{2\times 2}$ 为输出特征图块，$\odot$ 表示逐元素乘法（Hadamard 积）。各固定变换矩阵如下：</p>
-<p>\[B^T = \begin{bmatrix} 1 & 0 & -1 & 0 \\ 0 & 1 & 1 & 0 \\ 0 & -1 & 1 & 0 \\ 0 & 1 & 0 & -1 \end{bmatrix}, \qquad B = \begin{bmatrix} 1 & 0 & 0 & 0 \\ 0 & 1 & -1 & 1 \\ -1 & 1 & 1 & 0 \\ 0 & 0 & 0 & -1 \end{bmatrix}\]</p>
-<p>\[G = \begin{bmatrix} 1 & 0 & 0 \\ \frac{1}{2} & \frac{1}{2} & \frac{1}{2} \\ \frac{1}{2} & -\frac{1}{2} & \frac{1}{2} \\ 0 & 0 & 1 \end{bmatrix}, \qquad G^T = \begin{bmatrix} 1 & \frac{1}{2} & \frac{1}{2} & 0 \\ 0 & \frac{1}{2} & -\frac{1}{2} & 0 \\ 0 & \frac{1}{2} & \frac{1}{2} & 1 \end{bmatrix}\]</p>
-<p>\[A^T = \begin{bmatrix} 1 & 1 & 1 & 0 \\ 0 & 1 & -1 & -1 \end{bmatrix}, \qquad A = \begin{bmatrix} 1 & 0 \\ 1 & 1 \\ 1 & -1 \\ 0 & -1 \end{bmatrix}\]</p>
-<p>滤波器变换 $G g G^T$ 可在模型编译/部署前<strong>离线完成</strong>，运行期仅需执行无乘法（仅含加减法与移位）的数据变换 $B^T d B$、$16C$ 次逐点乘加以及输出变换 $A^T [\cdot] A$。</p>
-<hr>
-<h2 id="四实践工具课程实验与本讲总结slides-7779">四、实践工具、课程实验与本讲总结（Slides 77–79）</h2>
-<h3 id="41-开源引擎与-lab-45-实战任务slides-7778">4.1 开源引擎与 Lab 4/5 实战任务（Slides 77–78）</h3>
-<p>课程推荐体验 MIT HAN Lab 开源的 <strong>TinyEngine</strong>（面向微控制器的极致推理/训练引擎）与 <strong>TinyChatEngine</strong>（面向端侧大语言模型的高效推理引擎）。</p>
-<p>在配套的 <strong>Lab 4/5（Quantize &amp; Deploy LLM）</strong> 中，学生将亲手完成以下端到端优化实战：</p>
-<ol>
-<li>使用 <strong>AWQ</strong> 将大语言模型量化至 4-bit；</li>
-<li>基于 <strong>TinyLLMEngine</strong> 在个人电脑上部署量化后的大模型并运行本地聊天机器人（Local Chatbot）；</li>
-<li>亲手实现本讲教授的底层优化技术（循环展开、循环重排、SIMD 向量化与多线程）；</li>
-<li>实测并评估各项优化技术带来的端侧推理延迟加速收益。</li>
-</ol>
-<h3 id="42-本讲总结slide-79">4.2 本讲总结（Slide 79）</h3>
-<figure class="book-figure"><img src="../assets/images/lec11_s79.png" alt="Slide 79：第 11 讲核心知识回顾——微控制器特性、边缘部署关键制约因素、并行与推理优化技术全景，以及视觉唤醒词（Visual Wake Word）与本地大语言模型聊天机器人两大端侧应用示例" loading="lazy" /><figcaption>Slide 79：第 11 讲核心知识回顾——微控制器特性、边缘部署关键制约因素、并行与推理优化技术全景，以及视觉唤醒词（Visual Wake Word）与本地大语言模型聊天机器人两大端侧应用示例</figcaption></figure>
-<p>本讲系统掌握了三大维度的核心知识：</p>
-<ol>
-<li><strong>微控制器及其价值</strong>：认识了 MCU 极度紧凑的硬件架构及其在物联网与端侧智能中的不可替代性；</li>
-<li><strong>边缘部署的关键制约因素</strong>：受限的内存/计算资源，以及神经网络张量的数据排布格式；</li>
-<li><strong>全栈优化技术</strong>：涵盖循环优化（重排/分块/展开）、多线程（Pthreads/OpenMP）、SIMD 向量化（SSE/NEON）、CUDA 与 Tensor Core 编程、Im2col 与隐式 GEMM、原地深度卷积、点卷积用 NHWC / 深度卷积用 NCHW 的排布选择，以及 Winograd 快速卷积——共同支撑从微控制器上的<strong>视觉唤醒词（Visual Wake Word）</strong>到端侧设备上的<strong>本地大语言模型（Local Chatbot）</strong>的高效落地。</li>
-</ol>
 </article>
-      <section class="endnotes-section" id="footnotes"><h2>本节注释</h2><ol><li id="fn-1">注：原版 Slide 7 表格中将最底层 Storage 延迟标注为 <code>1ms</code>，同时其右侧标注了相对比例 <code>10x DRAM, 140x L2, 2000x L1</code>（按数值比例推算对应 $1\,\mu\text{s} = 1000\,\text{ns}$ 级 NVMe/极速缓存访问，而传统闪存/磁盘随机访问在 $0.1\text{--}1\,\text{ms}$ 量级）。此处完整保留讲义原貌并作量级说明。 <a class="fn-back" href="#fnref-1">↩ 返回正文</a></li></ol></section>
+      
       <nav class="chapter-pager" aria-label="章节导航">
         <a class="pager-card prev" href="../lec10/"><span class="pager-dir">← 上一节 (Lec 10)</span><span class="pager-title">L10 MCUNet 与微控制器 AI</span></a>
         <a class="pager-card next" href="../lec12/"><span class="pager-dir">下一节 (Lec 12) →</span><span class="pager-title">L12 Transformer 与 LLM</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#本讲学习路线图slides-12">本讲学习路线图（Slides 1–2）</a></li><li class="toc-h2"><a href="#一边缘-ai-导论与硬件资源约束slides-37">一、边缘 AI 导论与硬件资源约束（Slides 3–7）</a></li><li class="toc-h3"><a href="#11-无处不在的边缘设备slide-4">1.1 无处不在的边缘设备（Slide 4）</a></li><li class="toc-h3"><a href="#12-核心挑战跨越数个数量级的资源鸿沟slides-56">1.2 核心挑战：跨越数个数量级的资源鸿沟（Slides 5–6）</a></li><li class="toc-h3"><a href="#13-现代计算平台的存储层次slide-7">1.3 现代计算平台的存储层次（Slide 7）</a></li><li class="toc-h2"><a href="#二并行计算技术slides-852">二、并行计算技术（Slides 8–52）</a></li><li class="toc-h3"><a href="#21-循环重排loop-reorderingslides-1012">2.1 循环重排（Loop Reordering，Slides 10–12）</a></li><li class="toc-h3"><a href="#22-循环分块loop-tilingslides-1420">2.2 循环分块（Loop Tiling，Slides 14–20）</a></li><li class="toc-h3"><a href="#23-循环展开loop-unrollingslides-2224">2.3 循环展开（Loop Unrolling，Slides 22–24）</a></li><li class="toc-h3"><a href="#24-指令集架构与-simd-编程slides-2630">2.4 指令集架构与 SIMD 编程（Slides 26–30）</a></li><li class="toc-h3"><a href="#25-多线程共享内存编程multithreadingslides-3237">2.5 多线程共享内存编程（Multithreading，Slides 32–37）</a></li><li class="toc-h3"><a href="#26-cuda-编程与-tensor-coreslides-3952">2.6 CUDA 编程与 Tensor Core（Slides 39–52）</a></li><li class="toc-h2"><a href="#三推理优化核心技术slides-5376">三、推理优化核心技术（Slides 53–76）</a></li><li class="toc-h3"><a href="#31-im2col-卷积与隐式-gemmslides-5557">3.1 Im2col 卷积与隐式 GEMM（Slides 55–57）</a></li><li class="toc-h3"><a href="#32-原地深度卷积in-place-depth-wise-convolutionslides-5964">3.2 原地深度卷积（In-place Depth-wise Convolution，Slides 59–64）</a></li><li class="toc-h3"><a href="#33-面向卷积类型的数据排布选择nhwc-vs-nchwslides-6669">3.3 面向卷积类型的数据排布选择：NHWC vs NCHW（Slides 66–69）</a></li><li class="toc-h3"><a href="#34-winograd-快速卷积slides-7176">3.4 Winograd 快速卷积（Slides 71–76）</a></li><li class="toc-h2"><a href="#四实践工具课程实验与本讲总结slides-7779">四、实践工具、课程实验与本讲总结（Slides 77–79）</a></li><li class="toc-h3"><a href="#41-开源引擎与-lab-45-实战任务slides-7778">4.1 开源引擎与 Lab 4/5 实战任务（Slides 77–78）</a></li><li class="toc-h3"><a href="#42-本讲总结slide-79">4.2 本讲总结（Slide 79）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#课程导览与讲义大纲">课程导览与讲义大纲</a></li><li class="toc-h3"><a href="#slide-01-课程封面tinyengine-与并行处理">Slide 01 · 课程封面：TinyEngine 与并行处理</a></li><li class="toc-h3"><a href="#slide-02-本讲计划在边缘设备上部署神经网络">Slide 02 · 本讲计划：在边缘设备上部署神经网络</a></li><li class="toc-h2"><a href="#一边缘-ai-导论与微控制器资源约束">一、边缘 AI 导论与微控制器资源约束</a></li><li class="toc-h3"><a href="#slide-03-第一部分边缘-ai-导论">Slide 03 · 第一部分：边缘 AI 导论</a></li><li class="toc-h3"><a href="#slide-04-无处不在的边缘设备">Slide 04 · 无处不在的边缘设备</a></li><li class="toc-h3"><a href="#slide-05-核心挑战边缘设备的极端资源受限">Slide 05 · 核心挑战：边缘设备的极端资源受限</a></li><li class="toc-h3"><a href="#slide-06-计算资源逐项对比stm32f746-mcu-vs-apple-macbook-pro">Slide 06 · 计算资源逐项对比：STM32F746 MCU vs. Apple MacBook Pro</a></li><li class="toc-h3"><a href="#slide-07-存储层次结构">Slide 07 · 存储层次结构</a></li><li class="toc-h2"><a href="#二并行计算技术循环优化">二、并行计算技术：循环优化</a></li><li class="toc-h3"><a href="#slide-08-第二部分并行计算技术">Slide 08 · 第二部分：并行计算技术</a></li><li class="toc-h3"><a href="#slide-09-并行计算技术总览聚焦循环重排">Slide 09 · 并行计算技术总览：聚焦循环重排</a></li><li class="toc-h3"><a href="#slide-10-循环重排提升数据局部性">Slide 10 · 循环重排：提升数据局部性</a></li><li class="toc-h3"><a href="#slide-11-循环重排从-i-j-k-到-i-k-j">Slide 11 · 循环重排：从 (i, j, k) 到 (i, k, j)</a></li><li class="toc-h3"><a href="#slide-12-循环重排矩阵乘法代码与实测加速">Slide 12 · 循环重排：矩阵乘法代码与实测加速</a></li><li class="toc-h3"><a href="#slide-13-并行计算技术总览聚焦循环分块">Slide 13 · 并行计算技术总览：聚焦循环分块</a></li><li class="toc-h3"><a href="#slide-14-循环分块当数据规模远超缓存容量">Slide 14 · 循环分块：当数据规模远超缓存容量</a></li><li class="toc-h3"><a href="#slide-15-循环分块步骤-1对-j-维度分块">Slide 15 · 循环分块步骤 1：对 j 维度分块</a></li><li class="toc-h3"><a href="#slide-16-循环分块步骤-2对-k-维度分块">Slide 16 · 循环分块步骤 2：对 k 维度分块</a></li><li class="toc-h3"><a href="#slide-17-循环分块步骤-3对-i-维度分块">Slide 17 · 循环分块步骤 3：对 i 维度分块</a></li><li class="toc-h3"><a href="#slide-18-循环分块总结三矩阵工作集同步收缩">Slide 18 · 循环分块总结：三矩阵工作集同步收缩</a></li><li class="toc-h3"><a href="#slide-19-多级循环分块匹配多级缓存层次">Slide 19 · 多级循环分块：匹配多级缓存层次</a></li><li class="toc-h3"><a href="#slide-20-循环分块矩阵乘法代码与-19-倍实测加速">Slide 20 · 循环分块：矩阵乘法代码与 19 倍实测加速</a></li><li class="toc-h3"><a href="#slide-21-并行计算技术总览聚焦循环展开">Slide 21 · 并行计算技术总览：聚焦循环展开</a></li><li class="toc-h3"><a href="#slide-22-循环展开降低循环控制与分支开销">Slide 22 · 循环展开：降低循环控制与分支开销</a></li><li class="toc-h3"><a href="#slide-23-循环展开示例4-倍展开的定量权衡">Slide 23 · 循环展开示例：4 倍展开的定量权衡</a></li><li class="toc-h3"><a href="#slide-24-循环展开矩阵乘法代码与-285-倍实测加速">Slide 24 · 循环展开：矩阵乘法代码与 2.85 倍实测加速</a></li><li class="toc-h2"><a href="#三并行计算技术指令集架构与-simd-编程">三、并行计算技术：指令集架构与 SIMD 编程</a></li><li class="toc-h3"><a href="#slide-25-并行计算技术总览聚焦-simd-编程">Slide 25 · 并行计算技术总览：聚焦 SIMD 编程</a></li><li class="toc-h3"><a href="#slide-26-指令集架构导论isa-的定义与基本指令">Slide 26 · 指令集架构导论：ISA 的定义与基本指令</a></li><li class="toc-h3"><a href="#slide-27-指令集架构cisc-与-risc-对比">Slide 27 · 指令集架构：CISC 与 RISC 对比</a></li><li class="toc-h3"><a href="#slide-28-simd-编程单指令多数据范式">Slide 28 · SIMD 编程：单指令多数据范式</a></li><li class="toc-h3"><a href="#slide-29-simd-编程x86-sse-与-arm-neon-内联函数示例">Slide 29 · SIMD 编程：x86 SSE 与 ARM NEON 内联函数示例</a></li><li class="toc-h3"><a href="#slide-30-simd-编程在-x86-与-arm-上加速矩阵乘法">Slide 30 · SIMD 编程：在 x86 与 ARM 上加速矩阵乘法</a></li><li class="toc-h2"><a href="#四并行计算技术多线程共享内存编程">四、并行计算技术：多线程共享内存编程</a></li><li class="toc-h3"><a href="#slide-31-并行计算技术总览聚焦多线程">Slide 31 · 并行计算技术总览：聚焦多线程</a></li><li class="toc-h3"><a href="#slide-32-多线程基础共享内存编程模型">Slide 32 · 多线程基础：共享内存编程模型</a></li><li class="toc-h3"><a href="#slide-33-多线程的四大核心优势">Slide 33 · 多线程的四大核心优势</a></li><li class="toc-h3"><a href="#slide-34-两种主流多线程编程接口pthreads-与-openmp">Slide 34 · 两种主流多线程编程接口：Pthreads 与 OpenMP</a></li><li class="toc-h3"><a href="#slide-35-使用-pthreads-加速矩阵乘法与-41-倍实测加速">Slide 35 · 使用 Pthreads 加速矩阵乘法与 4.1 倍实测加速</a></li><li class="toc-h3"><a href="#slide-36-openmp-简介与核心编译指示">Slide 36 · OpenMP 简介与核心编译指示</a></li><li class="toc-h3"><a href="#slide-37-使用-openmp-加速矩阵乘法">Slide 37 · 使用 OpenMP 加速矩阵乘法</a></li><li class="toc-h2"><a href="#五并行计算技术cuda-编程与-tensor-core">五、并行计算技术：CUDA 编程与 Tensor Core</a></li><li class="toc-h3"><a href="#slide-38-并行计算技术总览聚焦-cuda-编程">Slide 38 · 并行计算技术总览：聚焦 CUDA 编程</a></li><li class="toc-h3"><a href="#slide-39-cuda-编程导论">Slide 39 · CUDA 编程导论</a></li><li class="toc-h3"><a href="#slide-40-cuda-线程层次结构grid-与-block">Slide 40 · CUDA 线程层次结构：Grid 与 Block</a></li><li class="toc-h3"><a href="#slide-41-cuda-编程模型host-串行代码与-device-并行核函数">Slide 41 · CUDA 编程模型：Host 串行代码与 Device 并行核函数</a></li><li class="toc-h3"><a href="#slide-42-cuda-内存模型独立的-host-与-device-地址空间">Slide 42 · CUDA 内存模型：独立的 Host 与 Device 地址空间</a></li><li class="toc-h3"><a href="#slide-43-cuda-内存模型核函数可见的三级存储空间">Slide 43 · CUDA 内存模型：核函数可见的三级存储空间</a></li><li class="toc-h3"><a href="#slide-44-cuda-共享内存分块矩阵乘法与-94-倍实测加速">Slide 44 · CUDA 共享内存分块矩阵乘法与 94 倍实测加速</a></li><li class="toc-h3"><a href="#slide-45-tensor-core-编程动机更高吞吐量与丰富低精度数据类型">Slide 45 · Tensor Core 编程动机：更高吞吐量与丰富低精度数据类型</a></li><li class="toc-h3"><a href="#slide-46-tensor-core-实测加速rtx-a6000-不同矩阵规模吞吐曲线">Slide 46 · Tensor Core 实测加速：RTX A6000 不同矩阵规模吞吐曲线</a></li><li class="toc-h3"><a href="#slide-47-矩阵乘法内联指令mma步骤-1操作数分块拆解">Slide 47 · 矩阵乘法内联指令（MMA）步骤 1：操作数分块拆解</a></li><li class="toc-h3"><a href="#slide-48-tensor-core-mma-步骤-2a-tile-0-b-tile-0-c-tile-0">Slide 48 · Tensor Core MMA 步骤 2：A Tile 0 × B Tile 0 → C Tile 0</a></li><li class="toc-h3"><a href="#slide-49-tensor-core-mma-步骤-3a-tile-1-b-tile-2-c-tile-0">Slide 49 · Tensor Core MMA 步骤 3：A Tile 1 × B Tile 2 → C Tile 0</a></li><li class="toc-h3"><a href="#slide-50-tensor-core-mma-步骤-4a-tile-0-b-tile-1-c-tile-1">Slide 50 · Tensor Core MMA 步骤 4：A Tile 0 × B Tile 1 → C Tile 1</a></li><li class="toc-h3"><a href="#slide-51-tensor-core-mma-步骤-5a-tile-1-b-tile-3-c-tile-1">Slide 51 · Tensor Core MMA 步骤 5：A Tile 1 × B Tile 3 → C Tile 1</a></li><li class="toc-h3"><a href="#slide-52-tensor-core-mma-总结四条指令的执行顺序无关性">Slide 52 · Tensor Core MMA 总结：四条指令的执行顺序无关性</a></li><li class="toc-h2"><a href="#六推理优化im2col-卷积与原地深度卷积">六、推理优化：Im2col 卷积与原地深度卷积</a></li><li class="toc-h3"><a href="#slide-53-第三部分推理优化">Slide 53 · 第三部分：推理优化</a></li><li class="toc-h3"><a href="#slide-54-推理优化总览聚焦-im2col-卷积">Slide 54 · 推理优化总览：聚焦 Im2col 卷积</a></li><li class="toc-h3"><a href="#slide-55-im2col-卷积标准多通道-2d-卷积示意图">Slide 55 · Im2col 卷积：标准多通道 2D 卷积示意图</a></li><li class="toc-h3"><a href="#slide-56-im2col-卷积张量展开为矩阵乘法gemm">Slide 56 · Im2col 卷积：张量展开为矩阵乘法（GEMM）</a></li><li class="toc-h3"><a href="#slide-57-im2col-卷积的优缺点与隐式-gemmimplicit-gemm">Slide 57 · Im2col 卷积的优缺点与隐式 GEMM（Implicit GEMM）</a></li><li class="toc-h3"><a href="#slide-58-推理优化总览聚焦原地深度卷积">Slide 58 · 推理优化总览：聚焦原地深度卷积</a></li><li class="toc-h3"><a href="#slide-59-原地深度卷积动机倒残差块的峰值内存瓶颈">Slide 59 · 原地深度卷积动机：倒残差块的峰值内存瓶颈</a></li><li class="toc-h3"><a href="#slide-60-常规深度卷积的峰值内存2chw">Slide 60 · 常规深度卷积的峰值内存：2×C×H×W</a></li><li class="toc-h3"><a href="#slide-61-原地深度卷积步骤-1处理第-1-通道并原位写回">Slide 61 · 原地深度卷积步骤 1：处理第 1 通道并原位写回</a></li><li class="toc-h3"><a href="#slide-62-原地深度卷积步骤-2处理第-2-通道并原位写回">Slide 62 · 原地深度卷积步骤 2：处理第 2 通道并原位写回</a></li><li class="toc-h3"><a href="#slide-63-原地深度卷积步骤-n-1处理第-n-1-通道并原位写回">Slide 63 · 原地深度卷积步骤 N-1：处理第 N-1 通道并原位写回</a></li><li class="toc-h3"><a href="#slide-64-原地深度卷积步骤-n处理末通道完成全层原地更新">Slide 64 · 原地深度卷积步骤 N：处理末通道完成全层原地更新</a></li><li class="toc-h2"><a href="#七推理优化数据排布选择与-winograd-卷积">七、推理优化：数据排布选择与 Winograd 卷积</a></li><li class="toc-h3"><a href="#slide-65-推理优化总览聚焦数据排布选择">Slide 65 · 推理优化总览：聚焦数据排布选择</a></li><li class="toc-h3"><a href="#slide-66-数据排布选择逐点卷积采用-nhwc">Slide 66 · 数据排布选择：逐点卷积采用 NHWC</a></li><li class="toc-h3"><a href="#slide-67-逐点卷积访存序列对比nchw-跳跃-vs-nhwc-连续">Slide 67 · 逐点卷积访存序列对比：NCHW 跳跃 vs. NHWC 连续</a></li><li class="toc-h3"><a href="#slide-68-数据排布选择深度卷积采用-nchw">Slide 68 · 数据排布选择：深度卷积采用 NCHW</a></li><li class="toc-h3"><a href="#slide-69-深度卷积访存序列对比nhwc-跳跃-vs-nchw-连续">Slide 69 · 深度卷积访存序列对比：NHWC 跳跃 vs. NCHW 连续</a></li><li class="toc-h3"><a href="#slide-70-推理优化总览聚焦-winograd-卷积">Slide 70 · 推理优化总览：聚焦 Winograd 卷积</a></li><li class="toc-h3"><a href="#slide-71-winograd-卷积引入14直接卷积计算输出-r₀">Slide 71 · Winograd 卷积引入（1/4）：直接卷积计算输出 r₀</a></li><li class="toc-h3"><a href="#slide-72-winograd-卷积引入24直接卷积计算输出-r₁">Slide 72 · Winograd 卷积引入（2/4）：直接卷积计算输出 r₁</a></li><li class="toc-h3"><a href="#slide-73-winograd-卷积引入34直接卷积计算输出-r₂">Slide 73 · Winograd 卷积引入（3/4）：直接卷积计算输出 r₂</a></li><li class="toc-h3"><a href="#slide-74-winograd-卷积引入44直接卷积计算输出-r₃">Slide 74 · Winograd 卷积引入（4/4）：直接卷积计算输出 r₃</a></li><li class="toc-h3"><a href="#slide-75-winograd-卷积计算流水线乘加量降低-225-倍">Slide 75 · Winograd 卷积计算流水线：乘加量降低 2.25 倍</a></li><li class="toc-h3"><a href="#slide-76-winograd-卷积数学公式与-33-变换矩阵">Slide 76 · Winograd 卷积数学公式与 3×3 变换矩阵</a></li><li class="toc-h2"><a href="#八开源生态实验任务与本讲总结">八、开源生态、实验任务与本讲总结</a></li><li class="toc-h3"><a href="#slide-77-欢迎试用-tinyengine-与-tinychatengine">Slide 77 · 欢迎试用 TinyEngine 与 TinyChatEngine</a></li><li class="toc-h3"><a href="#slide-78-课程实验-lab-45量化与部署大语言模型">Slide 78 · 课程实验 Lab 4/5：量化与部署大语言模型</a></li><li class="toc-h3"><a href="#slide-79-本讲总结">Slide 79 · 本讲总结</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

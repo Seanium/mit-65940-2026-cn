@@ -73,417 +73,2506 @@
           <a href="../guide/lec15/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲（MIT 6.5940 Lecture 15: Long-Context LLM，主讲人 Song Han，原始幻灯片共 88 页）系统讲授长上下文大语言模型（Long-Context LLM）从上下文长度外推微调、长上下文评测方法、高效稀疏注意力与系统协同优化，到超越 Transformer 架构的状态空间模型与混合架构的完整技术栈。全讲围绕四个核心模块展开：<strong>上下文扩展（RoPE 与 LongLoRA）</strong>、<strong>长上下文评测（Lost-in-the-Middle、NIAH 与 LongBench）</strong>、<strong>高效注意力机制与推理系统（KV Cache、StreamingLLM、DuoAttention、Quest 与 LServe）</strong>，以及<strong>超越 Transformer 的序列建模架构（Mamba 与 Jamba）</strong>。</p>
+      <article class="prose"><p>本讲对应 MIT 6.5940（TinyML and Efficient AI Computing）第 15 讲 <strong>Long-Context LLM</strong>，由韩松（Song Han）教授主讲。内容围绕长上下文大语言模型的完整技术栈展开，依次涵盖上下文长度扩展（RoPE 位置插值与 LongLoRA）、长上下文评测（Lost-in-the-Middle 现象、NIAH 与 LongBench）、高效稀疏注意力与推理系统（KV Cache、StreamingLLM、DuoAttention、Quest 与 LServe），以及超越 Transformer 架构的状态空间模型（Mamba）与混合模型（Jamba）。</p>
 <hr>
-<h2 id="1-上下文扩展context-extension">1. 上下文扩展（Context Extension）</h2>
-<h3 id="11-回顾旋转位置编码rope与位置插值">1.1 回顾：旋转位置编码（RoPE）与位置插值</h3>
-<p><strong>旋转位置编码（Rotary Positional Embedding, RoPE）</strong>（Su et al., 2021, <em>RoFormer</em>）是目前主流开源大语言模型（如 LLaMA 系列）广泛采用的相对位置编码实现方案。其核心思想是在二维平面中对特征向量施加与位置相关的旋转变换：</p>
+<h2 id="一课程导言与上下文扩展slides-113">一、课程导言与上下文扩展（Slides 1–13）</h2>
+<h3 id="slide-01-课程封面长上下文大语言模型">Slide 01 · 课程封面：长上下文大语言模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-01.jpg" alt="Slide 01：EfficientML.ai Lecture 15 Long-Context LLM 封面" loading="lazy" /><figcaption>Slide 01：EfficientML.ai Lecture 15 Long-Context LLM 封面</figcaption></figure>
 <ul>
-<li>将维度为 $d$ 的嵌入向量拆分为 $d/2$ 个二维坐标对，每一对视为复平面上的一个二维向量；</li>
-<li>根据 token 所处的绝对位置 $m$，对第 $i$ 个二维子空间施加旋转角 $m\theta_i$（其中频率基数通常取 $\theta_i = 10000^{-2i/d}$，需足够大的基数以区分更多 token）：</li>
-</ul>
-<p>\[\mathbf{R}_{\Theta, m}^d \mathbf{x} = \begin{pmatrix} \cos m\theta_0 & -\sin m\theta_0 & 0 & 0 & \cdots & 0 & 0 \\ \sin m\theta_0 & \cos m\theta_0 & 0 & 0 & \cdots & 0 & 0 \\ 0 & 0 & \cos m\theta_1 & -\sin m\theta_1 & \cdots & 0 & 0 \\ 0 & 0 & \sin m\theta_1 & \cos m\theta_1 & \cdots & 0 & 0 \\ \vdots & \vdots & \vdots & \vdots & \ddots & \vdots & \vdots \\ 0 & 0 & 0 & 0 & \cdots & \cos m\theta_{d/2-1} & -\sin m\theta_{d/2-1} \\ 0 & 0 & 0 & 0 & \cdots & \sin m\theta_{d/2-1} & \cos m\theta_{d/2-1} \end{pmatrix} \begin{pmatrix} x_0 \\ x_1 \\ x_2 \\ x_3 \\ \vdots \\ x_{d-2} \\ x_{d-1} \end{pmatrix}\]</p>
+<li><strong>课程名称</strong>：MIT 6.5940：TinyML 与高效 AI 计算（TinyML and Efficient AI Computing）</li>
+<li><strong>课程主页</strong>：<a href="https://efficientml.ai">https://efficientml.ai</a></li>
+<li><strong>实验室标识</strong>：MIT HAN LAB</li>
+<li><strong>讲次与标题</strong>：EfficientML.ai Lecture 15 —— <strong>长上下文大语言模型</strong>（Long-Context LLM）</li>
+<li><strong>主讲人</strong>：韩松（Song Han）
 <ul>
-<li><strong>相对位置性质</strong>：两个复向量内积的相位角等于它们相位角之差，因此经过旋转后的 Query（位于 $m$）与 Key（位于 $n$）做内积时，结果仅依赖于相对位置差 $m - n$：
-\[\langle \mathbf{R}_{\Theta, m}^d \mathbf{q}, \mathbf{R}_{\Theta, n}^d \mathbf{k} \rangle = \mathbf{q}^\top \mathbf{R}_{\Theta, n-m}^d \mathbf{k}\]</li>
-</ul>
-<p><strong>RoPE 的核心优势：扩展上下文窗口（Position Interpolation）</strong>（Chen et al., 2023）：</p>
-<ul>
-<li>预训练阶段 LLM 通常受限于固定的上下文窗口（例如 LLaMA 为 2K、Llama-2 为 4K、早期 GPT-4 为 8K）。当输入长度超出预训练上限时（例如 $m \in [0, 2048 \times 2)$ 仍使用原始 $\theta'_i = \theta_i$），旋转角度落入未曾训练过的外推区域，模型性能会直接崩溃（$\times$）。</li>
-<li>通过<strong>位置插值（Position Interpolation）</strong>缩小旋转基频（例如令 $\theta'_i = \theta_i / 2$，或按扩展倍率 $s$ 令 $\theta'_i = \theta_i / s$），可将更长的位置索引 $m \in [0, 2048 \times 2)$ 压缩映射回预训练时已见过的相位区间内（$\checkmark$）。该方法可将 LLaMA 的上下文窗口从 2K 扩展至 32K。</li>
-<li><strong>工程要点</strong>：通过位置插值扩展上下文长度后，LLM 通常需要经过进一步的微调（Fine-tuning）才能在新长度上恢复并建立稳定的长距离依赖能力。</li>
-</ul>
-<hr>
-<h3 id="12-longlora长上下文-llm-的高效微调">1.2 LongLoRA：长上下文 LLM 的高效微调</h3>
-<p>在长上下文场景下扩展模型（相关工作包括 Focused Transformer [Tworkowski et al., NeurIPS 2023] 与 LongLoRA [Chen et al., 2023]）面临两个核心瓶颈：一方面，长序列全注意力（Full Attention）的 $O(L^2)$ 计算与显存开销极高；另一方面，标准 LoRA 在长上下文微调任务中与全参数微调（Full Fine-Tuning）之间存在明显的精度鸿沟。</p>
-<p><strong>LongLoRA</strong> 提出两项关键改进以实现高效且无损的长上下文扩展微调：</p>
-<h4>1. 训练期移位稀疏注意力（Shifted Sparse Attention, $S^2$-Attn）</h4>
-<p>LongLoRA 在<strong>训练阶段</strong>使用移位稀疏注意力降低计算开销，在<strong>推理阶段</strong>无缝恢复标准<strong>全注意力（Full Attention）</strong>，不改变模型推理架构：</p>
-<ol>
-<li><strong>Step 1 — 拆分注意力头（Split）</strong>：将多头注意力中的所有 Head 沿通道维度均分为两组（Half heads）。</li>
-<li><strong>Step 2 — 半组移位（Shift）</strong>：对第一组头保持原始 token 顺序（Pattern 1，Attention w/o shift）；对第二组头将 token 序列循环平移<strong>半个分组长度（Shift by half group）</strong>（Pattern 2，Attention w/ shift）。
-<ul>
-<li>例如，对于 8 个 token（<code>1, 2, 3, 4, 5, 6, 7, 8</code>）且分组大小为 4 时：Pattern 1 将其划分为局部组 <code>{1, 2, 3, 4}</code> 与 <code>{5, 6, 7, 8}</code>；Pattern 2 移位后重组为跨边界的分组（如 <code>3, 4, 5, 6</code> 与 <code>7, 8, 1, 2</code> 或按半组步长偏移），从而让不同分组之间在单层内实现信息交互。</li>
+<li>麻省理工学院（MIT）副教授（Associate Professor, MIT）</li>
+<li>英伟达（NVIDIA）杰出科学家（Distinguished Scientist, NVIDIA）</li>
+<li>Twitter / X：<code>@SongHan_MIT</code></li>
 </ul>
 </li>
-<li><strong>Step 3 — 重塑与分组计算（Reshape / Group）</strong>：将每个分组视为独立的短序列并行执行局部自注意力计算。</li>
+<li><strong>封面配图说明</strong>：右侧青蓝色数据中心机柜长廊视觉图由 <strong>SANA</strong> 模型生成（<em>Image generated by SANA</em>）。</li>
+</ul>
+<hr>
+<h3 id="slide-02-本讲学习计划">Slide 02 · 本讲学习计划</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-02.jpg" alt="Slide 02：本讲学习计划总览" loading="lazy" /><figcaption>Slide 02：本讲学习计划总览</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong></p>
+<p>今天我们将学习以下内容：</p>
+<ol>
+<li><strong>上下文扩展</strong>（Context Extension）
+<ol>
+<li>回顾：旋转位置编码（Recap: Rotary Position Embedding, RoPE）</li>
+<li>LongLoRA</li>
 </ol>
-<p><strong>效率与效果</strong>：</p>
-<ul>
-<li>即使在已经使用 FlashAttention-2 的基础上，$S^2$-Attn 仍能进一步大幅节省长上下文微调的训练小时数；</li>
-<li>相比其他高效稀疏注意力变体（如固定局部窗口或扩张注意力），$S^2$-Attn 在长上下文困惑度与下游检索任务上表现更优，且推理时可直接切换回 Full Attention。</li>
-</ul>
-<h4>2. 增强版 LoRA（Enhanced LoRA）</h4>
-<p>实验表明，在长上下文微调时仅更新注意力投影层的低秩适配器（传统 LoRA）效果不佳。LongLoRA 将以下两类参数加入可训练集合：</p>
-<ul>
-<li><strong>输入嵌入层（Input Embedding）</strong>：额外可训练参数量占比 <strong>$< 2\%$</strong>；</li>
-<li><strong>归一化层（Normalization Layers）</strong>：额外可训练参数量占比 <strong>$< 0.004\%$</strong>。</li>
-</ul>
-<p>在极低的额外显存和算力代价下，Enhanced LoRA 即可达到接近全参数微调的长上下文建模精度。</p>
-<h4>3. LongLoRA 检索评测结果</h4>
-<p>在 <strong>LongChat 主题检索（Topic Retrieval）</strong> 与 <strong>密钥检索（Passkey Retrieval）</strong> 任务上的评测表明，LongLoRA 能够稳定支持微调后的目标长上下文窗口检索。</p>
-<hr>
-<h2 id="2-长上下文大语言模型评测evaluation-of-long-context-llms">2. 长上下文大语言模型评测（Evaluation of Long-Context LLMs）</h2>
-<h3 id="21-中间迷失现象the-lost-in-the-middle-phenomenon">2.1 中间迷失现象（The Lost-in-the-Middle Phenomenon）</h3>
-<p>Liu et al. (2023) 在 <em>Lost in the Middle: How Language Models Use Long Contexts</em> 中揭示了长上下文 LLM 的关键缺陷：</p>
-<ul>
-<li><strong>核心挑战</strong>：尽管现代语言模型能够接收极长的文本输入，但它们很难在整个长上下文中均匀、有效地利用关键信息。</li>
-<li><strong>U 形性能曲线（U-shaped Curve）</strong>：模型的检索与问答准确率随相关信息在上下文中所处的位置呈现明显的 U 形分布：
-<ul>
-<li>当关键信息位于上下文<strong>开头（Primacy）</strong>或<strong>结尾（Recency）</strong>时，模型准确率很高；</li>
-<li>当关键信息位于上下文<strong>中部（Middle）</strong>时，模型准确率显著下降。</li>
-</ul>
 </li>
-<li><strong>核心洞见</strong>：模型能够生成流畅的长上下文回复，并不等价于它真正有效地处理了长上下文中的所有信息。因此，必须构建严格的基准评测体系来度量和改进长上下文利用率。</li>
-</ul>
-<h3 id="22-长上下文基准niah-与-longbench">2.2 长上下文基准：NIAH 与 LongBench</h3>
+<li><strong>长上下文大语言模型评测</strong>（Evaluation of Long-Context LLMs）
 <ol>
-<li><strong>大海捞针测试（Needle In A Haystack, NIAH）</strong>（Greg Kamradt, <code>LLMTest_NeedleInAHaystack</code>）：
-<ul>
-<li>将一句特定的关键信息（Needle，例如：<em>&quot;The best thing in San Francisco is eating a sandwich and sitting in Dolores Park on a sunny day.&quot;</em>）插入到一篇超长背景文档（Haystack）的不同深度位置（0% 至 100% 文档深度）；</li>
-<li>在文档末尾向模型提问（例如：<em>&quot;What is the best thing to do in San Francisco?&quot;</em>），检验模型在不同上下文总长度与不同插入深度下的精确召回率，常以二维热力图直观呈现。</li>
-</ul>
+<li>中间迷失现象（The Lost-in-the-Middle Phenomenon）</li>
+<li>长上下文评测基准：NIAH、LongBench（Long-Context Benchmarks: NIAH, LongBench）</li>
+</ol>
 </li>
-<li><strong>LongBench</strong>（Bai et al., ACL 2024）：
-<ul>
-<li><strong>提出动机</strong>：仅依靠合成任务（如 NIAH 或 Passkey）评测长上下文能力，与真实世界应用场景存在差距。</li>
-<li><strong>基准构成</strong>：包含中英双语的 <strong>21 个数据集</strong>，涵盖 <strong>6 大任务类型</strong>（单文档问答、多文档问答、摘要生成、少样本学习、合成任务与代码补全等），支持超过 <strong>13,000+ tokens</strong> 的长上下文，并采用 F1、ROUGE 等自动化指标评测。</li>
-<li><strong>核心发现</strong>：
-<ul>
-<li>缩放位置编码（Scaled Position Embeddings）等技术能切实提升模型的长上下文理解能力；</li>
-<li>外部检索（RAG）与上下文压缩虽有帮助，但效果仍不如原生面向长上下文设计与训练的模型。</li>
-</ul>
+<li><strong>高效注意力机制</strong>（Efficient Attention Mechanisms）
+<ol>
+<li>回顾：KV 缓存（Recap: KV Cache）</li>
+<li>StreamingLLM 与注意力汇聚（StreamingLLM and Attention Sinks）</li>
+<li>DuoAttention：检索头与流式头（DuoAttention: Retrieval Heads and Streaming Heads）</li>
+<li>Quest：查询感知稀疏性（Quest: Query-Aware Sparsity）</li>
+<li>LServe：统一长上下文服务系统（LServe: Unified Long-Context Serving System）</li>
+</ol>
 </li>
-</ul>
+<li><strong>超越 Transformer</strong>（Beyond Transformers）
+<ol>
+<li>状态空间模型（State-Space Models, SSMs）：Mamba</li>
+<li>混合模型（Hybrid Models）：Jamba</li>
+</ol>
 </li>
 </ol>
+<p><strong>右侧图示说明</strong>：经典 Transformer 编码器-解码器架构图（左侧编码器堆叠 $N\times$，包含输入嵌入、位置编码、多头注意力、Add &amp; Norm 与前馈网络；右侧解码器堆叠 $N\times$，包含输出嵌入、位置编码、掩码多头注意力、交叉多头注意力、前馈网络，顶部接 Linear 与 Softmax 输出层）。</p>
 <hr>
-<h2 id="3-高效注意力机制与推理系统efficient-attention-mechanisms">3. 高效注意力机制与推理系统（Efficient Attention Mechanisms）</h2>
-<h3 id="31-回顾长上下文中的-kv-cache-内存瓶颈">3.1 回顾：长上下文中的 KV Cache 内存瓶颈</h3>
-<p>在自回归解码阶段，为了避免重复计算历史 token 的 Key 和 Value，系统需要将每一层、每个注意力头的历史 KV 状态缓存在显存中。以 <strong>Llama-2-70B（假设采用标准 MHA）</strong> 为例（引自 Databricks LLM 推理性能工程最佳实践），FP16 精度下 KV Cache 的显存占用为：</p>
-<p>\[\text{KV Cache 显存} = \underbrace{BS}_{\text{minibatch}} \times \underbrace{80}_{\text{layers}} \times \underbrace{64}_{\text{kv-heads}} \times \underbrace{128}_{n_{\text{embd}}} \times \underbrace{N}_{\text{length}} \times \underbrace{2}_{\text{K\&V}} \times \underbrace{2\text{ bytes}}_{\text{FP16}} = 2.5\text{ MB} \times BS \times N\]</p>
-<p>典型配置下的 KV Cache 容量如下表所示：</p>
+<h3 id="slide-03-进度提示上下文扩展回顾-rope">Slide 03 · 进度提示：上下文扩展——回顾 RoPE</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-03.jpg" alt="Slide 03：进入第一部分——回顾旋转位置编码 RoPE" loading="lazy" /><figcaption>Slide 03：进入第一部分——回顾旋转位置编码 RoPE</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
+<ul>
+<li><strong>1. 上下文扩展</strong>（Context Extension）
+<ul>
+<li><strong>1.1 回顾：旋转位置编码</strong>（Recap: Rotary Position Embedding, RoPE）</li>
+</ul>
+</li>
+</ul>
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-04-相对位置编码旋转位置编码rope">Slide 04 · 相对位置编码：旋转位置编码（RoPE）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-04.jpg" alt="Slide 04：旋转位置编码 RoPE 的二维旋转机制与复数内积推导" loading="lazy" /><figcaption>Slide 04：旋转位置编码 RoPE 的二维旋转机制与复数内积推导</figcaption></figure>
+<p><strong>相对位置编码：旋转位置编码</strong>（Relative Positional Encoding: Rotary Positional Embedding, RoPE）</p>
+<ul>
+<li>一种广受欢迎的相对位置编码实现方案（应用于 LLaMA 等主流模型）。</li>
+<li>在二维空间中对嵌入向量施加旋转变换：
+<ul>
+<li>将维度为 $d$ 的嵌入向量拆分为 $d/2$ 组数对，每一对视为一个二维坐标；</li>
+<li>根据 token 所处的绝对位置 $m$ 施加旋转。</li>
+</ul>
+</li>
+</ul>
+<p><strong>频率基数与复数内积推导（右侧公式与注释）</strong>：</p>
+<ul>
+<li>红色注释：<strong>我们需要一个足够大的底数，以便区分更多 token</strong>（<em>We need a big enough number to distinguish more tokens</em>），红框标出底数 <code>10000</code>：
+\[\Theta = \{\theta_i = 10000^{-2(i-1)/d},\ i \in [1, 2, \dots, d/2]\}\]</li>
+<li>复数形式定义与相对位置内积推导（以单组二维坐标为例）：
+\[\text{RoPE}(x, m) = x e^{m i \varepsilon}\]
+\[\begin{aligned}
+  \langle \text{RoPE}(q_j, m), \text{RoPE}(k_j, n) \rangle &= \langle q_j e^{m i \varepsilon}, k_j e^{n i \varepsilon} \rangle \\
+  &= q_j k_j e^{m i \varepsilon} \overline{e^{n i \varepsilon}} \\
+  &= q_j k_j e^{(m - n) i \varepsilon} \\
+  &= \text{RoPE}(q_j k_j, m - n)
+  \end{aligned}\]</li>
+<li><strong>核心性质</strong>：两个复向量<strong>内积</strong>（inner product）的相位角等于这两个复向量相位角之差，因此内积仅取决于相对位置差 $m - n$。</li>
+</ul>
+<p><strong>左侧图示说明</strong>：</p>
+<ul>
+<li>上半虚线框（$d=2$ 示意）：将一个 Query / Key 的二维坐标 $(x_1, x_2)$ 结合固定频率常量 $\theta_1$ 与位置索引 $m$，在二维平面内逆时针旋转角度 $m\theta_1$，得到施加位置编码后的坐标 $(x'_1, x'_2)$。</li>
+<li>下半实线框（句子示例）：以 6 个 token（<code>Enhanced</code>、<code>Transformer</code>、<code>with</code>、<code>Rotary</code>、<code>Position</code>、<code>Embedding</code>，位置分别为 1 至 6）为例，每个 token 的嵌入向量被切分为多组二维色块（对应 $\theta_1, \theta_2, \dots, \theta_{d/2-1}, \theta_{d/2}$），按各自位置编号旋转后映射为右侧带位置编码的 Query / Key 向量。</li>
+</ul>
+<p><strong>文献出处</strong>：<em>RoFormer: Enhanced Transformer with Rotary Position Embedding</em> [Su et al., 2021]</p>
+<hr>
+<h3 id="slide-05-旋转位置编码rope的一般矩阵形式">Slide 05 · 旋转位置编码（RoPE）的一般矩阵形式</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-05.jpg" alt="Slide 05：旋转位置编码 RoPE 的一般分块对角旋转矩阵形式" loading="lazy" /><figcaption>Slide 05：旋转位置编码 RoPE 的一般分块对角旋转矩阵形式</figcaption></figure>
+<p><strong>相对位置编码：旋转位置编码</strong>（Relative Positional Encoding: Rotary Positional Embedding, RoPE）</p>
+<ul>
+<li>一种广受欢迎的相对位置编码实现方案（应用于 LLaMA）。</li>
+<li>在二维空间中对嵌入向量施加旋转变换：
+<ul>
+<li>将维度为 $d$ 的嵌入向量拆分为 $d/2$ 组数对，每一对视为一个二维坐标；</li>
+<li>根据位置 $m$ 施加旋转。</li>
+</ul>
+</li>
+<li><strong>一般形式</strong>（The general form）：
+\[f_{\{q,k\}}(\mathbf{x}_m, m) = \mathbf{R}_{\Theta, m}^d \mathbf{W}_{\{q,k\}} \mathbf{x}_m\]</li>
+</ul>
+<p>其中 $d \times d$ 分块对角旋转矩阵 $\mathbf{R}_{\Theta, m}^d$ 定义如下（原图红框高亮了左上角第一个 $2\times 2$ 二维旋转子块，以及右下角下标 $d/2$）：</p>
+<p>\[\mathbf{R}_{\Theta, m}^d = \begin{pmatrix}
+\cos m\theta_1 & -\sin m\theta_1 & 0 & 0 & \cdots & 0 & 0 \\
+\sin m\theta_1 & \cos m\theta_1 & 0 & 0 & \cdots & 0 & 0 \\
+0 & 0 & \cos m\theta_2 & -\sin m\theta_2 & \cdots & 0 & 0 \\
+0 & 0 & \sin m\theta_2 & \cos m\theta_2 & \cdots & 0 & 0 \\
+\vdots & \vdots & \vdots & \vdots & \ddots & \vdots & \vdots \\
+0 & 0 & 0 & 0 & \cdots & \cos m\theta_{d/2} & -\sin m\theta_{d/2} \\
+0 & 0 & 0 & 0 & \cdots & \sin m\theta_{d/2} & \cos m\theta_{d/2}
+\end{pmatrix}\]</p>
+<p><strong>文献出处</strong>：<em>RoFormer: Enhanced Transformer with Rotary Position Embedding</em> [Su et al., 2021]</p>
+<hr>
+<h3 id="slide-06-rope-的优势通过位置插值扩展上下文窗口">Slide 06 · RoPE 的优势：通过位置插值扩展上下文窗口</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-06.jpg" alt="Slide 06：RoPE 位置插值与直接外推的对比曲线" loading="lazy" /><figcaption>Slide 06：RoPE 位置插值与直接外推的对比曲线</figcaption></figure>
+<p><strong>相对位置编码：RoPE 的优势——扩展上下文窗口</strong>（Advantage of RoPE: extending the context window）</p>
+<ul>
+<li>大语言模型通常在固定的上下文长度限制下训练（例如 LLaMA 为 2K、Llama-2 为 4K、GPT-4 早期版本为 8K），在面对更长上下文时会直接失效。</li>
+<li>我们可以通过对 RoPE 进行<strong>插值</strong>（interpolating，即使用更小的 $\theta_i$）来扩展上下文长度支持。</li>
+<li>可将 LLaMA 的上下文窗口从 2K 扩展至 32K。</li>
+</ul>
+<p><strong>图示与公式对比</strong>：</p>
+<ul>
+<li><strong>上方曲线（直接外推，Extrapolation — 失败 $\times$）</strong>：
+<ul>
+<li>条件：$m \in [0, 2048 \times 2)$，$\theta'_i = \theta_i$（保持原旋转角频率不变）。</li>
+<li>在 0 至 2048 区间内（蓝色区域，Normal / Pre-trained range）模型表现正常；超出 2048 至 4096 区间后落入预训练未见区域（红色阴影，Unseen Range / Extrapolation），模型失效。</li>
+</ul>
+</li>
+<li><strong>下方曲线（位置插值，Position Interpolation $f'(x, m) = f(x, m/2)$ — 有效 $\checkmark$）</strong>：
+<ul>
+<li>条件：$m \in [0, 2048 \times 2)$，$\theta'_i = \theta_i / 2$（将位置索引按缩放因子折半）。</li>
+<li>原本 0 至 4096 的全部采样点（绿色圆点）被更密集地压缩映射回预训练已见区间（Pre-trained range）内，避免越界外推。</li>
+</ul>
+</li>
+<li><strong>右下角醒目提示</strong>：<strong>大语言模型在扩展上下文长度之后，通常需要经过微调（Fine-tuning）！</strong>（<em>LLMs usually need to be fine-tuned after extending the context length!</em>）</li>
+</ul>
+<p><strong>文献出处</strong>：<em>Extending Context Window of Large Language Models via Position Interpolation</em> [Chen et al., 2023]</p>
+<hr>
+<h3 id="slide-07-进度提示上下文扩展longlora">Slide 07 · 进度提示：上下文扩展——LongLoRA</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-07.jpg" alt="Slide 07：进入 1.2 节——LongLoRA" loading="lazy" /><figcaption>Slide 07：进入 1.2 节——LongLoRA</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
+<ul>
+<li><strong>1. 上下文扩展</strong>（Context Extension）
+<ul>
+<li><strong>1.2 LongLoRA</strong></li>
+</ul>
+</li>
+</ul>
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-08-longlora长上下文-llm-的高效微调动机">Slide 08 · LongLoRA：长上下文 LLM 的高效微调动机</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-08.jpg" alt="Slide 08：LongLoRA 背景动机与训练成本对比示意" loading="lazy" /><figcaption>Slide 08：LongLoRA 背景动机与训练成本对比示意</figcaption></figure>
+<p><strong>LongLoRA：长上下文大语言模型的高效微调</strong>（LongLoRA: Efficient Fine-Tuning of Long-Context LLMs）</p>
+<p><strong>图示流程与对比说明</strong>：</p>
+<ol>
+<li><strong>长文本输入示例（约 30K tokens）</strong>：用户向模型输入《哈利·波特与密室》（<em>Harry Potter and the Chamber of Secrets<em>）的章节正文并提问：</em>&quot;Below is a section in the book, Harry Potter and the Chamber of Secrets. {book_content} Now the paper ends. Please tell me that what high-level idea the author want to indicate in this book.&quot;<em>（标注：</em>~30k tokens</em>）。</li>
+<li><strong>原生 Llama 2 失效（Wrong Output）</strong>：输出警告 <em>&quot;Warning: model does not support context sizes greater than 4096 tokens; expect poor results. (output: \n).&quot;</em>，无法处理超长输入。</li>
+<li><strong>全参数微调代价高昂（Full fine-tune）</strong>：如 Focused Transformer [1] 将 LLaMA 全参微调为 LongLLaMA 需要 <strong>128 块 TPUv3</strong>，标注为<strong>难以承受的训练成本</strong>（<em>Unaffordable training cost</em>）。</li>
+<li><strong>LongLoRA [2] 高效微调路径</strong>：可高效将大语言模型微调为长上下文版本（例如仅需 <strong>8 张 A100 GPU</strong> 即可将 <strong>70B Llama 2 扩展至 32K 上下文</strong>），产出右侧图示的 <strong>Long Alpaca models</strong>（长身羊驼卡通形象）。</li>
+</ol>
+<p><strong>参考文献</strong>：</p>
+<ul>
+<li>[1] <em>Focused Transformer: Contrastive Training for Context Scaling</em>. [Tworkowski et al., NeurIPS 2023]</li>
+<li>[2] <em>LongLoRA: Efficient Fine-tuning of Long-Context Large Language Models</em>. [Chen et al., Arxiv 2023]</li>
+</ul>
+<hr>
+<h3 id="slide-09-longlora-核心思想移位稀疏注意力与增强版-lora">Slide 09 · LongLoRA 核心思想：移位稀疏注意力与增强版 LoRA</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-09.jpg" alt="Slide 09：LongLoRA 移位稀疏注意力模式与增强型 LoRA 结构图" loading="lazy" /><figcaption>Slide 09：LongLoRA 移位稀疏注意力模式与增强型 LoRA 结构图</figcaption></figure>
+<p><strong>LongLoRA：长上下文大语言模型的高效微调</strong>（LongLoRA: Efficient Fine-Tuning of Long-Context LLMs）</p>
+<ul>
+<li><strong>核心瓶颈</strong>：在长上下文场景下，注意力计算（Attention）是主要瓶颈。</li>
+<li><strong>移位稀疏注意力</strong>（Shifted Sparse Attention）：
+<ul>
+<li>拆分注意力头、对 token 分组，并对分组进行移位。</li>
+</ul>
+</li>
+<li><strong>增强版 LoRA</strong>（Enhanced LoRA）：
+<ul>
+<li>在长上下文微调时，还应当同时微调<strong>输入嵌入层</strong>（input embedding）与<strong>归一化层</strong>（normalization layer）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>图示说明</strong>：</p>
+<ul>
+<li><strong>图 (a) Shift sparse attention（移位稀疏注意力）</strong>：将注意力头一分为二（<em>Each pattern in half heads</em>）：
+<ul>
+<li><strong>Pattern 1 - w/o shift（无移位模式）</strong>：按固定块大小沿对角线划分为独立的下三角局部注意力块；</li>
+<li><strong>Pattern 2 - w/ shift（移位模式）</strong>：将分组边界平移半个块长（含首尾循环衔接的左下角块）；</li>
+<li><strong>Combination（组合效果）</strong>：两组头（红色与蓝色区域）叠加后，相邻局部块在交界处产生重叠，从而使信息得以跨越局部组边界在整条长序列中传播。</li>
+</ul>
+</li>
+<li><strong>图 (b) Low-rank adapt（增强版低秩适配结构）</strong>：在堆叠 $N$ 层的 Transformer 架构中，带火焰图标（表示参与训练更新）的模块包括：<code>Embedding</code>、<code>Norm_input</code>、挂载在 <code>Multi-head Self-Attention</code> 旁边的 <code>Lora</code> 旁路，以及 <code>Norm_post</code>；而 <code>Multi-head Self-Attention</code> 主干权重与 <code>Feed Forward</code> 层权重保持冻结。</li>
+</ul>
+<p><strong>文献出处</strong>：<em>LongLoRA: Efficient Fine-tuning of Long-Context Large Language Models</em>. [Chen et al., Arxiv 2023]</p>
+<hr>
+<h3 id="slide-10-移位稀疏注意力s2-attn的算法步骤与-pytorch-伪代码">Slide 10 · 移位稀疏注意力（$S^2$-Attn）的算法步骤与 PyTorch 伪代码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-10.jpg" alt="Slide 10：S2-Attn 的三步操作示意图与 Algorithm 1 PyTorch 风格伪代码" loading="lazy" /><figcaption>Slide 10：S2-Attn 的三步操作示意图与 Algorithm 1 PyTorch 风格伪代码</figcaption></figure>
+<p><strong>LongLoRA：长上下文大语言模型的高效微调</strong>（LongLoRA: Efficient Fine-Tuning of Long-Context LLMs）</p>
+<ul>
+<li><strong>训练阶段采用移位稀疏注意力</strong>（Shifted sparse attention @training）：
+<ul>
+<li><strong>Step 1</strong>：拆分注意力头（Split attention heads）。</li>
+<li><strong>Step 2</strong>：将 token 序列平移半个分组长度（Shift tokens by half group）。</li>
+<li><strong>Step 3</strong>：重塑 / 分组执行局部自注意力（Reshape / group）。</li>
+</ul>
+</li>
+<li><strong>推理阶段恢复全注意力</strong>（Full attention @inference）。</li>
+</ul>
+<p><strong>右上角 Algorithm 1：PyTorch 风格的移位稀疏注意力伪代码</strong>（<em>Algorithm 1: Pseudocode of Shift Sparse Attention in PyTorch-like style</em>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># B: batch size; S: sequence length or number of tokens; G: group size;</span>
+<span class="hljs-comment"># H: number of attention heads; D: dimension of each attention head</span>
+
+<span class="hljs-comment"># qkv in shape (B, N, 3, H, D), projected queries, keys, and values</span>
+<span class="hljs-comment"># Key line 1: split qkv on H into 2 chunks, and shift G/2 on N</span>
+qkv = cat((qkv.chunk(<span class="hljs-number">2</span>, <span class="hljs-number">3</span>)[<span class="hljs-number">0</span>], qkv.chunk(<span class="hljs-number">2</span>, <span class="hljs-number">3</span>)[<span class="hljs-number">1</span>].roll(-G/<span class="hljs-number">2</span>, <span class="hljs-number">1</span>)), <span class="hljs-number">3</span>).view(B*N/G, G, <span class="hljs-number">3</span>, H, D)
+
+<span class="hljs-comment"># standard self-attention function</span>
+out = self_attn(qkv)
+
+<span class="hljs-comment"># out in shape (B, N, H, D)</span>
+<span class="hljs-comment"># Key line 2: split out on H into 2 chunks, and then roll back G/2 on N</span>
+out = cat((out.chunk(<span class="hljs-number">2</span>, <span class="hljs-number">2</span>)[<span class="hljs-number">0</span>], out.chunk(<span class="hljs-number">2</span>, <span class="hljs-number">2</span>)[<span class="hljs-number">1</span>].roll(G/<span class="hljs-number">2</span>, <span class="hljs-number">1</span>)), <span class="hljs-number">2</span>)
+</code></pre>
+<p><em>注：<code>cat</code> 表示张量拼接（concatenation）；<code>chunk</code> 表示沿指定维度均分为若干块；<code>roll</code> 表示沿给定维度循环平移张量。</em></p>
+<p><strong>底部 $S^2$-Attn 流程图说明</strong>：以 8 个 token（编号 1 至 8）和 4 个注意力头为例（分组大小 $G=2$，半组偏移为 1）：</p>
+<ol>
+<li><strong>Inputs</strong>：形状为 $8\times 4$ 的序列特征矩阵；</li>
+<li><strong>Step 1（Split）</strong>：沿 Heads 维度将注意力头均分为两半（Half heads）；</li>
+<li><strong>Step 2（Shift）</strong>：保持左半组顺序 <code>[1, 2, 3, 4, 5, 6, 7, 8]</code> 不变，将右半组循环移位半个分组长度变为 <code>[8, 1, 2, 3, 4, 5, 6, 7]</code>；</li>
+<li><strong>Step 3（Group）</strong>：按分组大小切块，左半组（Pattern 1）执行无移位块对角因果注意力（<code>Attention w/o shift</code>），右半组（Pattern 2）执行移位块对角因果注意力（<code>Attention w shift</code>）。</li>
+</ol>
+<p><strong>文献出处</strong>：<em>LongLoRA: Efficient Fine-tuning of Long-Context Large Language Models</em>. [Chen et al., Arxiv 2023]</p>
+<hr>
+<h3 id="slide-11-s2-attn-的训练效率与稀疏模式消融对比">Slide 11 · $S^2$-Attn 的训练效率与稀疏模式消融对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-11.jpg" alt="Slide 11：LongLoRA 困惑度与训练耗时折线图及 Table 2 注意力模式消融表" loading="lazy" /><figcaption>Slide 11：LongLoRA 困惑度与训练耗时折线图及 Table 2 注意力模式消融表</figcaption></figure>
+<p><strong>LongLoRA：长上下文大语言模型的高效微调</strong>（LongLoRA: Efficient Fine-Tuning of Long-Context LLMs）</p>
+<ul>
+<li><strong>训练阶段采用移位稀疏注意力</strong>（Shifted sparse attention @training）：
+<ul>
+<li>在 FlashAttention-2 的基础上进一步节省训练小时数（Saving training hours upon FlashAttn-2）。</li>
+<li>精度优于其他类型的高效注意力机制（Better than other types of efficient attns）。</li>
+</ul>
+</li>
+<li><strong>推理阶段采用全注意力</strong>（Full attention @inference）。</li>
+</ul>
+<p><strong>右上角折线图数据（Full FT、LoRA 与 LongLoRA 在 8192–65536 上下文长度对比）</strong>：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:center">批大小 ($BS$)</th>
-<th style="text-align:center">序列长度 ($N$)</th>
-<th style="text-align:center">KV Cache 显存占用</th>
-<th style="text-align:left">硬件影响</th>
+<th style="text-align:center">上下文长度（Context）</th>
+<th style="text-align:center">困惑度 PPL：Full FT</th>
+<th style="text-align:center">困惑度 PPL：LoRA</th>
+<th style="text-align:center">困惑度 PPL：LongLoRA</th>
+<th style="text-align:center">训练耗时（小时）：Full FT</th>
+<th style="text-align:center">训练耗时（小时）：LoRA</th>
+<th style="text-align:center">训练耗时（小时）：LongLoRA</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:center">$1$</td>
-<td style="text-align:center">$512$</td>
-<td style="text-align:center">$1.25\text{ GB}$</td>
-<td style="text-align:left">单卡轻松容纳</td>
+<td style="text-align:center">8192</td>
+<td style="text-align:center">2.66</td>
+<td style="text-align:center">2.78</td>
+<td style="text-align:center">≈2.72</td>
+<td style="text-align:center">7.4</td>
+<td style="text-align:center">≈6.4</td>
+<td style="text-align:center">5.2</td>
 </tr>
 <tr>
-<td style="text-align:center">$1$</td>
-<td style="text-align:center">$4096$</td>
-<td style="text-align:center">$10\text{ GB}$</td>
-<td style="text-align:left">约相当于一篇学术论文长度</td>
+<td style="text-align:center">16364</td>
+<td style="text-align:center">≈2.52</td>
+<td style="text-align:center">2.94</td>
+<td style="text-align:center">2.52</td>
+<td style="text-align:center">16.3</td>
+<td style="text-align:center">≈13.5</td>
+<td style="text-align:center">11.3</td>
 </tr>
 <tr>
-<td style="text-align:center">$16$</td>
-<td style="text-align:center">$4096$</td>
-<td style="text-align:center">$160\text{ GB}$</td>
-<td style="text-align:left">仅 KV Cache 即需 <strong>2 张 80GB H100 GPU</strong></td>
+<td style="text-align:center">32768</td>
+<td style="text-align:center">≈2.48</td>
+<td style="text-align:center">2.98</td>
+<td style="text-align:center">2.48</td>
+<td style="text-align:center">39.8</td>
+<td style="text-align:center">≈36.0</td>
+<td style="text-align:center">24.6</td>
 </tr>
 <tr>
-<td style="text-align:center">$32$</td>
-<td style="text-align:center">$2048$</td>
-<td style="text-align:center">$160\text{ GB}$</td>
-<td style="text-align:left">已超过 70B FP16 模型权重本体（~140 GB）</td>
-</tr>
-<tr>
-<td style="text-align:center">$64$</td>
-<td style="text-align:center">$2048$</td>
-<td style="text-align:center">$320\text{ GB}$</td>
-<td style="text-align:left">远超模型权重，成为绝对显存瓶颈</td>
+<td style="text-align:center">65536</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">3.73</td>
+<td style="text-align:center">≈2.52</td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">≈92.0</td>
+<td style="text-align:center">52.4</td>
 </tr>
 </tbody>
 </table></div>
-<p>可见，随着上下文长度 $N$ 和批大小 $BS$ 的增长，KV Cache 的体积会迅速超越模型参数本身的显存占用。</p>
+<p><em>图示趋势表明：标准 LoRA 在上下文增至 65536 时困惑度显著恶化至 3.73；Full FT 在 65536 时发生显存溢出（OOM）；而 LongLoRA 在维持与 Full FT 几乎一致困惑度的同时大幅削减训练耗时。</em></p>
+<p><strong>下方 Table 2：微调阶段 $S^2$-Attn 与其他稀疏注意力模式的对比（Llama2 7B 适配至 32768 长度）</strong>：</p>
+<p>原表说明：使用不同注意力模式与改进版 LoRA 将 Llama2 7B 微调至 32768 长度，对比移位（shift）、扩张（dilate, Ding et al., 2023）、块稀疏（block sparse, Qiu et al., 2020）和步幅稀疏（stride sparse, Child et al., 2019）。<code>cro. heads / layers</code> 表示跨注意力头或跨连续层交替使用不同模式；<code>only P1 / P2</code> 表示全部注意力头统一使用 Pattern 1（无移位）或 Pattern 2（全部移位）。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">测试时启用全注意力（Test w/ Full-Attn）</th>
+<th style="text-align:center">$S^2$-Attn (<code>cro. heads</code>)</th>
+<th style="text-align:center">$S^2$-Attn (<code>cro. layers</code>)</th>
+<th style="text-align:center">$S^2$-Attn (<code>only P1</code>)</th>
+<th style="text-align:center">$S^2$-Attn (<code>only P2</code>)</th>
+<th style="text-align:center">Dilate (<code>cro. heads</code>)</th>
+<th style="text-align:center">Block sparse (<code>cro. heads</code>)</th>
+<th style="text-align:center">Stride sparse (<code>cro. heads</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">$\times$</td>
+<td style="text-align:center">8.64</td>
+<td style="text-align:center">8.63</td>
+<td style="text-align:center">9.17</td>
+<td style="text-align:center">9.64</td>
+<td style="text-align:center">8.75</td>
+<td style="text-align:center">11.49</td>
+<td style="text-align:center">32.81</td>
+</tr>
+<tr>
+<td style="text-align:center">$\checkmark$</td>
+<td style="text-align:center"><strong>8.12</strong></td>
+<td style="text-align:center">9.70</td>
+<td style="text-align:center">8.39</td>
+<td style="text-align:center">9.81</td>
+<td style="text-align:center">11.78</td>
+<td style="text-align:center">8.30</td>
+<td style="text-align:center">24.03</td>
+</tr>
+</tbody>
+</table></div>
+<p><em>结果表明：跨头移位的 $S^2$-Attn（<code>cro. heads</code>）在测试时切换为全注意力取得最低困惑度 <strong>8.12</strong>，显著优于扩张注意力（11.78）与步幅稀疏注意力（24.03）。</em></p>
+<p><strong>文献出处</strong>：<em>LongLoRA: Efficient Fine-tuning of Long-Context Large Language Models</em>. [Chen et al., Arxiv 2023]</p>
 <hr>
-<h3 id="32-streamingllm-与注意力汇聚attention-sinks">3.2 StreamingLLM 与注意力汇聚（Attention Sinks）</h3>
-<p>在多轮对话等流式应用（Streaming Applications）中，部署 LLM 面临两大难题：（1）解码阶段持续增长的显存消耗；（2）主流 LLM 无法泛化到超出预训练窗口的更长文本序列。</p>
-<h4>窗口注意力的局限与其他基线的困境</h4>
-<p>一种直观的思路是<strong>窗口注意力（Window Attention）</strong>：仅缓存最近的 $L$ 个 token 的 KV 状态，使复杂度保持在 $O(TL)$。然而，实验发现一旦输入长度超过缓存窗口大小、<strong>最初始的 token 被驱逐（Evicted）出 KV Cache，模型会瞬间崩溃</strong>（Llama-2-7B 困惑度 PPL 飙升至 5158）。</p>
-<figure class="book-figure"><img src="../assets/images/lec15_s26.png" alt="Window Attention 的崩溃边界与四种注意力策略在 Llama-2-7B 上的 log PPL 对比：左图示出 Window Attention 驱逐初始 token 后 PPL 飙升至 5158，右图横轴为输入长度（0K–20K），纵轴为 log PPL，展示 Dense Attention 在超过预训练长度（约 4K）后崩溃，Window Attention 在超过 KV Cache 容量后立刻崩溃，而 StreamingLLM 与带重计算的滑动窗口基线均保持平稳低困惑度。" loading="lazy" /><figcaption>Window Attention 的崩溃边界与四种注意力策略在 Llama-2-7B 上的 log PPL 对比：左图示出 Window Attention 驱逐初始 token 后 PPL 飙升至 5158，右图横轴为输入长度（0K–20K），纵轴为 log PPL，展示 Dense Attention 在超过预训练长度（约 4K）后崩溃，Window Attention 在超过 KV Cache 容量后立刻崩溃，而 StreamingLLM 与带重计算的滑动窗口基线均保持平稳低困惑度。</figcaption></figure>
-<p>将三种传统策略与 StreamingLLM 并列对比（Slide 27 &amp; 31）：</p>
+<h3 id="slide-12-增强版-lora微调嵌入层与归一化层的关键作用">Slide 12 · 增强版 LoRA：微调嵌入层与归一化层的关键作用</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-12.jpg" alt="Slide 12：Table 3 展示不同 LoRA 秩以及加入 Norm 和 Embed 微调对 PG19 困惑度的影响" loading="lazy" /><figcaption>Slide 12：Table 3 展示不同 LoRA 秩以及加入 Norm 和 Embed 微调对 PG19 困惑度的影响</figcaption></figure>
+<p><strong>LongLoRA：长上下文大语言模型的高效微调</strong>（LongLoRA: Efficient Fine-Tuning of Long-Context LLMs）</p>
+<ul>
+<li><strong>通过以下两项增强 LoRA</strong>（Enhance LoRA by）：
+<ul>
+<li><code>+</code> 输入嵌入层（Input embedding）。</li>
+<li><code>+</code> 归一化层（Normalization layers）。</li>
+</ul>
+</li>
+<li>$\checkmark$ <strong>额外开销极低</strong>（Limited additional cost）：
+<ul>
+<li>归一化层参数占比 $< 0.004\%$，嵌入层参数占比 $< 2\%$。</li>
+</ul>
+</li>
+</ul>
+<p><strong>下方 Table 3：微调归一化层与嵌入层对低秩长上下文适配至关重要</strong>（<em>Finetuning normalization and embedding layers is crucial for low-rank long-context adaptation</em>）：</p>
+<p>实验设置：在 RedPajama 数据集上使用 $S^2$-Attn 将 Llama2 7B 微调至 32768 目标长度，并在 PG19 验证集上评测困惑度（PPL）。标准 LoRA 与全参数微调之间存在显著性能鸿沟，且单纯增大 LoRA 的秩（rank）无法弥合这一差距。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">方法（Method）</th>
+<th style="text-align:center">Full FT</th>
+<th style="text-align:center">LoRA (rank=8)</th>
+<th style="text-align:center">LoRA (rank=16)</th>
+<th style="text-align:center">LoRA (rank=32)</th>
+<th style="text-align:center">LoRA (rank=64)</th>
+<th style="text-align:center">LoRA (rank=128)</th>
+<th style="text-align:center">LoRA (rank=256)</th>
+<th style="text-align:center">LoRA (rank=8) + Norm</th>
+<th style="text-align:center">LoRA (rank=8) + Norm + Embed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>PG19 PPL</strong></td>
+<td style="text-align:center"><strong>8.08</strong></td>
+<td style="text-align:center">11.44</td>
+<td style="text-align:center">11.82</td>
+<td style="text-align:center">11.92</td>
+<td style="text-align:center">11.96</td>
+<td style="text-align:center">11.97</td>
+<td style="text-align:center">11.98</td>
+<td style="text-align:center">10.49</td>
+<td style="text-align:center"><strong>8.12</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><em>关键结论：将 LoRA 的秩从 8 扩大 32 倍至 256，PPL 反而停留在 11.44–11.98；但仅在 rank=8 基础上解冻归一化层（降至 10.49）与输入嵌入层（降至 <strong>8.12</strong>），即可几乎追平全参数微调（8.08）。</em></p>
+<p><strong>文献出处</strong>：<em>LongLoRA: Efficient Fine-tuning of Long-Context Large Language Models</em>. [Chen et al., Arxiv 2023]</p>
+<hr>
+<h3 id="slide-13-longlora-检索评测主题检索与密钥检索">Slide 13 · LongLoRA 检索评测：主题检索与密钥检索</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-13.jpg" alt="Slide 13：LongLoRA 密钥检索提示模板与 Figure 4 检索准确率曲线" loading="lazy" /><figcaption>Slide 13：LongLoRA 密钥检索提示模板与 Figure 4 检索准确率曲线</figcaption></figure>
+<p><strong>LongLoRA：长上下文大语言模型的高效微调</strong>（LongLoRA: Efficient Fine-Tuning of Long-Context LLMs）</p>
+<ul>
+<li><strong>【评测】信息检索</strong>（[Evaluation] Retrieval）：
+<ul>
+<li>LongChat 上的主题检索（Topic retrieval on LongChat）。</li>
+<li>密钥检索（Passkey retrieval）。</li>
+</ul>
+</li>
+<li>$\checkmark$ <strong>在微调目标上下文范围内完全可用</strong>（Feasible to the fine-tuned context）。</li>
+</ul>
+<p><strong>右上角密钥检索（Passkey Retrieval）提示模板</strong>：</p>
+<pre><code class="hljs language-text">There is an important info hidden inside a lot of irrelevant text.
+Find it and memorize them. I will quiz you about the important information there.
+The grass is green. The sky is blue. The sun is yellow. Here we go. There and back again. (repeat M times)
+The pass key is 12362. Remember it. 12362 is the pass key.
+The grass is green. The sky is blue. The sun is yellow. Here we go. There and back again. (repeat N times)
+What is the pass key? The pass key is
+</code></pre>
+<p><strong>下方 Figure 4 曲线说明（Passkey Retrieval Accuracy，横轴上下文长度 2K–48K，纵轴检索准确率 0%–100%）</strong>：</p>
+<ul>
+<li><strong>Llama2 7B（蓝色实线）</strong>：在 2K–4K 保持 100% 准确率，超过 4K 后直接跌落至 0%。</li>
+<li><strong>Ours 7B（橙色实线，微调至 32768 长度）</strong>：从 2K 到 32K 全程维持 100% 无损检索准确率，直至超出微调上下文长度（33K–34K）才下降至 0%。</li>
+<li><strong>Ours 7B (extended PI)（橙色虚线）</strong>：无需额外微调，仅通过直接外推扩展位置插值比例，在 34K–48K 区间仍可保持一定检索能力（36K–41K 约 70%，42K–45K 约 60%，48K 约 20%）。</li>
+</ul>
+<p><strong>文献出处</strong>：<em>LongLoRA: Efficient Fine-tuning of Long-Context Large Language Models</em>. [Chen et al., Arxiv 2023]</p>
+<hr>
+<h2 id="二长上下文大语言模型评测slides-1418">二、长上下文大语言模型评测（Slides 14–18）</h2>
+<h3 id="slide-14-进度提示长上下文评测中间迷失现象">Slide 14 · 进度提示：长上下文评测——中间迷失现象</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-14.jpg" alt="Slide 14：进入第二部分——中间迷失现象" loading="lazy" /><figcaption>Slide 14：进入第二部分——中间迷失现象</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
+<ul>
+<li><strong>2. 长上下文大语言模型评测</strong>（Evaluation of Long-Context LLMs）
+<ul>
+<li><strong>2.1 中间迷失现象</strong>（The Lost-in-the-Middle Phenomenon）</li>
+</ul>
+</li>
+</ul>
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-15-中间迷失现象语言模型如何使用长上下文">Slide 15 · 中间迷失现象：语言模型如何使用长上下文？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-15.jpg" alt="Slide 15：Lost in the Middle U 形性能曲线与核心发现" loading="lazy" /><figcaption>Slide 15：Lost in the Middle U 形性能曲线与核心发现</figcaption></figure>
+<p><strong>中间迷失现象：语言模型如何使用长上下文？</strong>（The Lost in the Middle Phenomenon: How Do Language Models Use Long Contexts?）</p>
+<ul>
+<li><strong>挑战</strong>（Challenge）：现代语言模型虽然能够处理大段文本上下文，但难以在长上下文中有效利用关键信息。</li>
+<li><strong>“中间迷失”</strong>（“Lost in the Middle”）：模型表现出明显的 <strong>U 形性能曲线</strong>（U-shaped performance curve）：
+<ul>
+<li>当相关信息出现在上下文的<strong>开头或结尾</strong>（start or end）时，模型<strong>准确率高</strong>（High accuracy）；</li>
+<li>当相关信息位于上下文<strong>中部</strong>（middle）时，模型<strong>准确率低</strong>（Low accuracy）。</li>
+</ul>
+</li>
+<li><strong>核心洞见</strong>（Key Insight）：模型能够生成流畅的长上下文回复，并不意味着它真正有效地处理了长上下文信息。</li>
+<li><strong>关键启示</strong>（Takeaway）：必须依靠严格的评测方法，才能理解并改进大语言模型的上下文利用率。</li>
+</ul>
+<p><strong>右侧图表说明（20 Total Retrieved Documents, ~4K tokens）</strong>：</p>
+<ul>
+<li>横轴为包含正确答案的文档所处位置（第 1 篇至第 20 篇，Position of Document with the Answer），纵轴为多文档问答准确率（Accuracy，55%–75%）。</li>
+<li>紫色实线（<code>gpt-3.5-turbo-0613</code>）呈现典型 U 形：答案位于第 1 篇时准确率高达约 75.8%，随后迅速跌落，在第 7 至 16 篇区间（中部）甚至<strong>低于红色虚线代表的闭卷无上下文基线</strong>（<code>gpt-3.5-turbo-0613 (closed-book)</code>，约 56.1%，最低在第 10 篇跌至约 53.8%），直至答案移至末尾第 20 篇才回升至约 63.2%。</li>
+</ul>
+<p><strong>文献出处</strong>：<em>Lost in the Middle: How Language Models Use Long Contexts</em> [Liu et al., 2023]</p>
+<hr>
+<h3 id="slide-16-进度提示长上下文评测基准niah-与-longbench">Slide 16 · 进度提示：长上下文评测基准——NIAH 与 LongBench</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-16.jpg" alt="Slide 16：进入 2.2 节——长上下文评测基准 NIAH 与 LongBench" loading="lazy" /><figcaption>Slide 16：进入 2.2 节——长上下文评测基准 NIAH 与 LongBench</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
+<ul>
+<li><strong>2. 长上下文大语言模型评测</strong>（Evaluation of Long-Context LLMs）
+<ul>
+<li><strong>2.2 长上下文评测基准：NIAH、LongBench</strong>（Long-Context Benchmarks: NIAH, LongBench）</li>
+</ul>
+</li>
+</ul>
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-17-大海捞针测试needle-in-a-haystack-niah">Slide 17 · 大海捞针测试（Needle In A Haystack, NIAH）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-17.jpg" alt="Slide 17：GPT-4 128K 的大海捞针测试二维热力图与测试构造" loading="lazy" /><figcaption>Slide 17：GPT-4 128K 的大海捞针测试二维热力图与测试构造</figcaption></figure>
+<p><strong>大海捞针测试：语言模型在长上下文下的表现如何？</strong>（Needle In A Haystack: How Do Language Models Perform under Long Contexts?）</p>
+<ul>
+<li><strong>测试构造方法</strong>：
+<ul>
+<li>将一句特定信息（<strong>针</strong>，Needle）插入长文档（<strong>草堆</strong>，Haystack）的不同深度位置：<em>&quot;The best thing in San Francisco is eating a sandwich and sitting in Dolores Park on a sunny day.&quot;</em>（“在旧金山最棒的事情是在阳光明媚的日子里坐在多洛雷斯公园吃三明治。”）</li>
+<li>在文档末尾向模型提问，要求其召回该关键信息：<em>&quot;What is the best thing to do in San Francisco?&quot;</em>（“在旧金山最棒的事情是什么？”）</li>
+</ul>
+</li>
+</ul>
+<p><strong>热力图说明（Pressure Testing GPT-4 128K via &quot;Needle In A HayStack&quot;）</strong>：</p>
+<ul>
+<li>横轴为上下文长度（Context Length，1K 至 128K tokens），纵轴为事实插入的文档深度（Placed Fact Document Depth，从文档顶部 0% 到文档底部 100%），颜色从红色（0% 检索准确率）过渡到黄色（50%）再到绿色（100%）。</li>
+<li>图示显示：在 64K 以内，GPT-4 128K 在所有深度均达到 100% 检索准确率（全绿）；但当上下文长度超过约 73K（尤其是 100K–128K 区间）且关键事实位于文档 <strong>10%–50% 深度</strong>（右侧文字框标注：<em>GPT-4 retrieval accuracy started to degrade at large context lengths when the fact was placed between 10%-50% document depth</em>）时，准确率明显下降（出现 65%、55%、40% 甚至 0% 的橙红格块）。</li>
+</ul>
+<p><strong>参考链接</strong>：<a href="https://github.com/gkamradt/LLMTest_NeedleInAHaystack">https://github.com/gkamradt/LLMTest_NeedleInAHaystack</a></p>
+<hr>
+<h3 id="slide-18-longbench更全面的双语多任务长上下文评测基准">Slide 18 · LongBench：更全面的双语多任务长上下文评测基准</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-18.jpg" alt="Slide 18：LongBench 六大任务类别分布环形图与核心发现" loading="lazy" /><figcaption>Slide 18：LongBench 六大任务类别分布环形图与核心发现</figcaption></figure>
+<p><strong>LongBench：更全面地评测大语言模型的长上下文能力</strong>（Evaluating LLMs' Long Context Abilities More Comprehensively）</p>
+<ul>
+<li><strong>问题</strong>（Problem）：仅在合成任务（如 NIAH 或密钥检索）上进行评测，与真实世界应用场景的相关性有限。</li>
+<li><strong>LongBench 基准构成</strong>（LongBench Benchmark）：
+<ul>
+<li>包含覆盖 <strong>6 大任务类型</strong>（问答、摘要、少样本学习等）的 <strong>21 个数据集</strong>，同时支持<strong>英文与中文</strong>（English and Chinese）。</li>
+<li>支持超过 <strong>13,000+ tokens</strong> 的上下文长度，并采用 <strong>F1</strong> 与 <strong>ROUGE</strong> 等自动化指标进行评测。</li>
+</ul>
+</li>
+<li><strong>核心发现</strong>（Key Findings）：
+<ul>
+<li>缩放位置编码（scaled position embeddings）等技术能够切实提升模型的长上下文理解能力。</li>
+<li>外部检索（Retrieval）与上下文压缩（context compression）虽有一定帮助，但效果仍不及原生为长上下文设计的模型。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧环形图说明（LongBench 6 大任务样本数分布）</strong>：</p>
+<ol>
+<li><strong>单文档问答</strong>（Single-Doc QA）：750 条</li>
+<li><strong>多文档问答</strong>（Multi-Doc QA）：800 条</li>
+<li><strong>摘要生成</strong>（Summarization）：600 条</li>
+<li><strong>少样本学习</strong>（Few-shot）：800 条</li>
+<li><strong>合成任务</strong>（Synthetic）：600 条</li>
+<li><strong>代码补全</strong>（Code）：1000 条</li>
+</ol>
+<p><strong>文献出处</strong>：<em>LongBench: A Bilingual, Multitask Benchmark for Long Context Understanding</em> [Bai et al., ACL 2024]</p>
+<hr>
+<h2 id="三高效注意力机制kv-cache-与-streamingllmslides-1939">三、高效注意力机制：KV Cache 与 StreamingLLM（Slides 19–39）</h2>
+<h3 id="slide-19-进度提示高效注意力机制回顾-kv-cache">Slide 19 · 进度提示：高效注意力机制——回顾 KV Cache</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-19.jpg" alt="Slide 19：进入第三部分——回顾 KV Cache" loading="lazy" /><figcaption>Slide 19：进入第三部分——回顾 KV Cache</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
+<ul>
+<li><strong>3. 高效注意力机制</strong>（Efficient Attention Mechanisms）
+<ul>
+<li><strong>3.1 回顾：KV 缓存</strong>（Recap: KV Cache）</li>
+</ul>
+</li>
+</ul>
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-20-kv-cache-优化长上下文下的显存容量计算">Slide 20 · KV Cache 优化：长上下文下的显存容量计算</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-20.jpg" alt="Slide 20：Llama-2-70B MHA 配置下 KV Cache 显存计算公式与示例" loading="lazy" /><figcaption>Slide 20：Llama-2-70B MHA 配置下 KV Cache 显存计算公式与示例</figcaption></figure>
+<p><strong>KV Cache 优化：长上下文中的 KV Cache 体积会变得极其庞大</strong>（The KV cache could be large with long context）</p>
+<ul>
+<li>我们可以精确计算存储 KV Cache 所需的显存空间。</li>
+<li>以 <strong>Llama-2-70B</strong>（假设采用标准 MHA 多头注意力）为例，FP16 精度下 KV Cache 的显存计算公式为：</li>
+</ul>
+<p>\[\underbrace{BS}_{\text{minibatch}} \times \underbrace{80}_{\text{layers}} \times \underbrace{64}_{\text{kv-heads}} \times \underbrace{128}_{n_{\text{emd}}} \times \underbrace{N}_{\text{length}} \times \underbrace{2}_{\text{K\&V}} \times \underbrace{2\text{ bytes}}_{\text{FP16}} = 2.5\text{ MB} \times BS \times N\]</p>
+<ul>
+<li>典型配置下的 KV Cache 显存需求：
+<ul>
+<li><code>bs=1, n_seq=512</code>：<strong>1.25 GB</strong></li>
+<li><code>bs=1, n_seq=4096</code>：<strong>10 GB</strong>（约相当于一篇学术论文的长度）</li>
+<li><code>bs=16, n_seq=4096</code>：<strong>160 GB</strong>（仅 KV Cache 就需要<strong>两张 80GB H100 GPU</strong>！）</li>
+</ul>
+</li>
+</ul>
+<p><strong>参考来源</strong>：<a href="https://www.databricks.com/blog/llm-inference-performance-engineering-best-practices">https://www.databricks.com/blog/llm-inference-performance-engineering-best-practices</a></p>
+<hr>
+<h3 id="slide-21-kv-cache-显存随批大小线性飙升并超越模型权重">Slide 21 · KV Cache 显存随批大小线性飙升并超越模型权重</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-21.jpg" alt="Slide 21：序列长度 N=2048 时 KV Cache 显存随 Batch Size 增长折线图" loading="lazy" /><figcaption>Slide 21：序列长度 N=2048 时 KV Cache 显存随 Batch Size 增长折线图</figcaption></figure>
+<p><strong>KV Cache 优化：长上下文中的 KV Cache 体积会变得极其庞大</strong>（The KV cache could be large with long context）</p>
+<ul>
+<li>进一步计算在序列长度 $N = 2048$ 下，不同批大小（Batch size）对应的 KV Cache 容量。</li>
+<li><strong>KV Cache 体积会迅速超过模型权重本身的显存占用</strong>。</li>
+</ul>
+<p><strong>折线图说明（Llama-2-70B MHA，$N = 2048$）</strong>：</p>
+<ul>
+<li>横轴为批大小（Batch size：1、16、32、48、64），纵轴为 KV Cache 显存占用（GB：0 至 320 GB）；红色水平虚线标出 FP16 模型权重本体大小（Model size，约 140 GB）。</li>
+<li>蓝色折线（MHA）呈严格线性上升：
+<ul>
+<li><code>B = 1</code>：约 5 GB；</li>
+<li><code>B = 16</code>：80 GB；</li>
+<li><code>B = 32</code>：$32 \times 80 \times 64 \times 128 \times 2048 \times 2 \times 2\text{ B} = 160\text{ GB}$（已超过模型权重）；</li>
+<li><code>B = 48</code>：240 GB；</li>
+<li><code>B = 64</code>：$64 \times 80 \times 64 \times 128 \times 2048 \times 2 \times 2\text{ B} = 320\text{ GB}$（其中各因子依次对应 $B, L, H, d, T, \text{KV}$ 与 2 字节 FP16）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>参考来源</strong>：<a href="https://www.databricks.com/blog/llm-inference-performance-engineering-best-practices">https://www.databricks.com/blog/llm-inference-performance-engineering-best-practices</a></p>
+<hr>
+<h3 id="slide-22-进度提示streamingllm-与注意力汇聚">Slide 22 · 进度提示：StreamingLLM 与注意力汇聚</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-22.jpg" alt="Slide 22：进入 3.2 节——StreamingLLM 与注意力汇聚" loading="lazy" /><figcaption>Slide 22：进入 3.2 节——StreamingLLM 与注意力汇聚</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
+<ul>
+<li><strong>3. 高效注意力机制</strong>（Efficient Attention Mechanisms）
+<ul>
+<li><strong>3.2 StreamingLLM 与注意力汇聚</strong>（StreamingLLM and Attention Sinks）</li>
+</ul>
+</li>
+</ul>
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-23-在流式应用中部署大语言模型的挑战">Slide 23 · 在流式应用中部署大语言模型的挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-23.jpg" alt="Slide 23：流式对话应用场景与 Llama 2 7B 显存/困惑度对比曲线" loading="lazy" /><figcaption>Slide 23：流式对话应用场景与 Llama 2 7B 显存/困惑度对比曲线</figcaption></figure>
+<p><strong>在流式应用中部署大语言模型的挑战</strong>（Challenges of Deploying LLMs in Streaming Applications）</p>
+<ul>
+<li><strong>应用需求</strong>：在多轮对话（如 ChatGPT、智能语音助手 Alexa）等流式应用场景中，需要大语言模型支持持续且超长的交互。</li>
+<li><strong>两大核心挑战</strong>（Challenges）：
+<ol>
+<li>解码阶段消耗极其庞大的显存（Extensive memory consumption during the decoding stage）。</li>
+<li>主流大语言模型无法泛化到超出预训练窗口的更长文本序列（Inability of popular LLMs to generalize to longer text sequences）。</li>
+</ol>
+</li>
+</ul>
+<p><strong>右下角双纵轴图表说明（Log perplexity &amp; VRAM usage of Llama 2 7B as a function of input lengths）</strong>：</p>
+<ul>
+<li>横轴为输入序列长度（0 至 10,000 tokens），左纵轴为对数困惑度（Perplexity (log)，越低越好），右纵轴为 CUDA 显存占用（GB，越低越好）。</li>
+<li><strong>原生 Transformers（橙色）</strong>：显存（橙色虚线）随序列长度持续线性飙升；当序列长度超过 4096（预训练长度）时，困惑度（橙色实线）瞬间垂直崩盘。</li>
+<li><strong>窗口注意力 Windowed（绿色）</strong>：显存（绿色虚线）在达到窗口上限后保持恒定（约 13.0 GB），但困惑度（绿色实线）在超过窗口容量（约 1024）时立即垂直爆炸。</li>
+<li><strong>Attention Sinks / StreamingLLM（蓝色）</strong>：显存（蓝色虚线）全程保持恒定（约 13.0 GB），同时困惑度（蓝色实线）在 0 至 10,000 tokens 全程保持平稳低位（约 1.8）。</li>
+</ul>
+<p><strong>参考链接</strong>：<a href="https://github.com/tomaarsen/attention_sinks">https://github.com/tomaarsen/attention_sinks</a></p>
+<hr>
+<h3 id="slide-24-流式部署演示对比未启用与启用-streamingllm">Slide 24 · 流式部署演示对比：未启用与启用 StreamingLLM</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-24.jpg" alt="Slide 24：左右分屏终端演示加载 Vicuna-13B-v1.3 对比运行 StreamingLLM" loading="lazy" /><figcaption>Slide 24：左右分屏终端演示加载 Vicuna-13B-v1.3 对比运行 StreamingLLM</figcaption></figure>
+<p><strong>在流式应用中部署大语言模型的挑战</strong>（Challenges of Deploying LLMs in Streaming Applications）</p>
+<p>本页为课堂实机终端录屏对比演示的首帧界面，左右分屏加载同一模型 <code>lmsys/vicuna-13b-v1.3</code>：</p>
+<ul>
+<li><strong>左屏（<code>w/o StreamingLLM</code>，红字标题）</strong>：在 GPU 0 上运行常规推理命令 <code>CUDA_VISIBLE_DEVICES=0 python examples/run_streaming_llama.py</code>。</li>
+<li><strong>右屏（<code>w/ StreamingLLM</code>，绿字标题）</strong>：在 GPU 1 上启用流式推理参数 <code>CUDA_VISIBLE_DEVICES=1 python examples/run_streaming_llama.py --enable_streaming</code>。</li>
+</ul>
+<p>双方同步加载模型权重分片（<code>Loading checkpoint shards: 67% | 2/3</code>），用于现场直观展示长对话下的行为差异。</p>
+<hr>
+<h3 id="slide-25-未启用-streamingllm-的两类典型崩溃模式">Slide 25 · 未启用 StreamingLLM 的两类典型崩溃模式</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-25.jpg" alt="Slide 25：未启用 StreamingLLM 时模型输出乱码崩溃与 CUDA OOM 报错终端截图" loading="lazy" /><figcaption>Slide 25：未启用 StreamingLLM 时模型输出乱码崩溃与 CUDA OOM 报错终端截图</figcaption></figure>
+<p><strong>在流式应用中部署大语言模型的挑战</strong>（Challenges of Deploying LLMs in Streaming Applications）</p>
+<p>本页定格展示了左屏未启用 StreamingLLM（<code>w/o StreamingLLM</code>）在持续多轮对话中必然触发的两大故障：</p>
+<ul>
+<li><strong>左图——模型性能彻底崩溃</strong>（Model Performance Breaks）：当对话总长度超出预训练上下文窗口后，面对用户的常规编程提问（如编写递归计算斐波那契数列的 C++ 程序、生成随机笑话 HTML 网页等），助手输出退化为无意义的重复符号与乱码（<code>&quot;&quot;&quot;&quot;0000000000000000...</code>、<code>0-a-a-a-eah00000000000</code>）。</li>
+<li><strong>右图——显存溢出宕机</strong>（Out of Memory）：随着 KV Cache 不断拼接增长，在 <code>modeling_llama.py</code> 第 337 行执行 <code>key_states = torch.cat([past_key_value[0], key_states], dim=2)</code> 时触发 <code>torch.cuda.OutOfMemoryError: CUDA out of memory</code>（在 48GB GPU 上已分配 44.53 GiB、预留 46.47 GiB，尝试再分配 90.00 MiB 时崩溃退出）。</li>
+</ul>
+<hr>
+<h3 id="slide-26-窗口注意力window-attention的局限性">Slide 26 · 窗口注意力（Window Attention）的局限性</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-26.jpg" alt="Slide 26：Window Attention 掩码机制与 Llama-2-7B 上 log PPL 崩溃曲线" loading="lazy" /><figcaption>Slide 26：Window Attention 掩码机制与 Llama-2-7B 上 log PPL 崩溃曲线</figcaption></figure>
+<p><strong>窗口注意力的局限性</strong>（The Limits of Window Attention）</p>
+<ul>
+<li><strong>自然思路</strong>：窗口注意力（window attention）仅缓存最近 $L$ 个 token 的 Key-Value 状态。</li>
+<li><strong>致命缺陷</strong>：当文本长度超过缓存容量、<strong>最初始的 token 被驱逐（evicted）</strong> 时，模型立即崩溃。</li>
+</ul>
+<p><strong>图示与曲线说明</strong>：</p>
+<ul>
+<li><strong>左图（(b) Window Attention）</strong>：注意力掩码矩阵仅保留主对角线附近的滑动带宽；序列视图显示前 $T-L$ 个历史 token 被驱逐（灰色），仅保留最近 $L$ 个缓存 token（蓝色）供当前 token（红色）关注。虽然时间复杂度降至 $O(TL)\ \checkmark$，但困惑度飙升至 <strong>PPL: 5158</strong>（<em>Breaks when initial tokens are evicted</em>）。</li>
+<li><strong>右图（Llama-2-7B 上四种策略的 $\log \text{PPL}$ 随输入长度变化曲线，0K–20K）</strong>：
+<ul>
+<li>紫色垂直虚线标记 <strong>KV Cache Size</strong>（约 2K），红色垂直虚线标记 <strong>Pre-training Length</strong>（4K）。</li>
+<li><strong>Window Attention（橙线）</strong>：刚越过 KV Cache Size 边界，$\log \text{PPL}$ 便陡增至约 8–9；</li>
+<li><strong>Dense Attention（蓝线）</strong>：刚越过 Pre-training Length 边界，$\log \text{PPL}$ 即飙升至 9–12；</li>
+<li><strong>Sliding Window w/ Re-computation（绿线）与 StreamingLLM（红线）</strong>：在 0K–20K 全程紧贴重合，稳定维持在 $\log \text{PPL} \approx 1.7$ 的低位。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-27-既有注意力基线方法的困境对比">Slide 27 · 既有注意力基线方法的困境对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-27.jpg" alt="Slide 27：Dense Attention、Window Attention 与带重计算的滑动窗口三者并列对比" loading="lazy" /><figcaption>Slide 27：Dense Attention、Window Attention 与带重计算的滑动窗口三者并列对比</figcaption></figure>
+<p><strong>其他方法的困境</strong>（Difficulties of Other Methods）</p>
+<p>本页并列对比了三种传统长序列处理策略的注意力掩码、复杂度与困惑度（PPL）：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th style="text-align:left">方法</th>
-<th style="text-align:center">计算复杂度</th>
-<th style="text-align:center">Llama-2-7B 困惑度 (PPL)</th>
-<th style="text-align:left">核心问题 / 特点</th>
+<th style="text-align:left">注意力机制与缓存策略</th>
+<th style="text-align:center">时间复杂度</th>
+<th style="text-align:center">困惑度（PPL）</th>
+<th style="text-align:left">核心缺陷</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>(a) Dense Attention</strong></td>
-<td style="text-align:center">$O(T^2)$</td>
-<td style="text-align:center">$5641$</td>
-<td style="text-align:left">超出预训练上下文窗口后崩溃，长文本效率与效果极差</td>
+<td style="text-align:left"><strong>(a) 稠密注意力</strong>（Dense Attention）</td>
+<td style="text-align:left">缓存全部 $T$ 个历史 token，当前 token 关注所有历史</td>
+<td style="text-align:center">$O(T^2)\ \times$</td>
+<td style="text-align:center">$5641\ \times$</td>
+<td style="text-align:left">长文本下计算效率低且超出预训练长度后性能崩盘</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>(b) Window Attention</strong></td>
-<td style="text-align:center">$O(TL)$</td>
-<td style="text-align:center">$5158$</td>
-<td style="text-align:left">初始 token 一旦被驱逐，模型立即崩溃</td>
+<td style="text-align:left"><strong>(b) 窗口注意力</strong>（Window Attention）</td>
+<td style="text-align:left">驱逐前 $T-L$ 个 token，仅缓存最近 $L$ 个 token</td>
+<td style="text-align:center">$O(TL)\ \checkmark$</td>
+<td style="text-align:center">$5158\ \times$</td>
+<td style="text-align:left">一旦初始 token 被驱逐，模型立即崩溃</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>(c) Sliding Window w/ Re-computation</strong></td>
-<td style="text-align:center">$O(TL^2)$</td>
-<td style="text-align:center">$5.43$</td>
-<td style="text-align:left">每生成一个新 token 都需重算窗口内全部 KV，计算开销极大</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>(d) StreamingLLM (Ours)</strong></td>
-<td style="text-align:center">$O(TL)$</td>
-<td style="text-align:center"><strong>$5.40$</strong></td>
-<td style="text-align:left">保留初始 Attention Sinks + 滚动局部窗口，高效且无限稳定</td>
+<td style="text-align:left"><strong>(c) 带重计算的滑动窗口</strong>（Sliding Window w/ Re-computation）</td>
+<td style="text-align:left">截断此前 token，每生成一个新 token 都重新计算最近 $L$ 个 token 的 KV Cache</td>
+<td style="text-align:center">$O(TL^2)\ \times$</td>
+<td style="text-align:center">$5.43\ \checkmark$</td>
+<td style="text-align:left">每到来一个新 token 都必须重算整个窗口的缓存，推理极慢</td>
 </tr>
 </tbody>
 </table></div>
-<h4>注意力汇聚（Attention Sink）现象及其成因</h4>
+<hr>
+<h3 id="slide-28-注意力汇聚attention-sink现象">Slide 28 · “注意力汇聚”（Attention Sink）现象</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-28.jpg" alt="Slide 28：Llama-2-7B 各层平均注意力 logits 热力图与 Softmax 分母主导公式" loading="lazy" /><figcaption>Slide 28：Llama-2-7B 各层平均注意力 logits 热力图与 Softmax 分母主导公式</figcaption></figure>
+<p><strong>“注意力汇聚”现象</strong>（The &quot;Attention Sink&quot; Phenomenon）</p>
 <ul>
-<li><strong>现象定义</strong>：序列最开始的若干 token 会获得不成比例的极高注意力分数，即便它们在语义上并不重要（该现象早在 MIT HAN Lab 的 <strong>SpAtten</strong> [HPCA'21] 项目中即被观测到，但直到 2023 年才得以彻底解释）。这种无视语义相关性、大量吸收注意力权重的 token 被称为 <strong>Attention Sink</strong>。</li>
-<li><strong>成因解析</strong>：
+<li><strong>观察发现</strong>（Observation）：即使序列最初始的 token 在语义上并不重要，它们依然会获得极高的注意力分数。</li>
+<li><strong>注意力汇聚定义</strong>（Attention Sink）：无论语义相关性如何，都会不成比例地吸引大量注意力权重的 token。</li>
+</ul>
+<p><strong>图示与公式说明（Figure 2）</strong>：</p>
+<ul>
+<li>图示可视化了 <strong>Llama-2-7B</strong> 在 256 个长度均为 16 的句子上的<strong>平均注意力 logits</strong>（<em>average attention logits</em>），覆盖 Layer 0 Head 0、Layer 1 Head 0、Layer 2 Head 0，以及更深层的 Layer 9、16、23、31 的 Head 0：
 <ol>
-<li><strong>Softmax 归一化约束</strong>：Softmax 强制所有上下文 token 的注意力权重之和必须严格等于 $1$。当当前查询 token 与历史上下文没有强语义匹配时，模型必须将多余的注意力概率质量“倾倒”到某些固定 token 上；</li>
-<li><strong>自回归因果可见性</strong>：在自回归语言建模中，最初始的 token 对后续<strong>所有</strong> token 都是可见的，因此在整个训练过程中最容易演化为稳定的“概率垃圾桶 / 汇聚点”。</li>
+<li>最底层两层（Layer 0 和 Layer 1）呈现典型的“局部（local）”对角线模式，即最近的 token 获得更高注意力；</li>
+<li>从第 2 层往上，几乎所有层与所有注意力头都会极度强烈地关注第 0 个初始 token（热力图最左侧出现一条深红色竖条）。</li>
 </ol>
 </li>
-<li><strong>位置 vs. 语义对照实验</strong>：将初始 token 替换为 4 个无实际语义的换行符 <code>&quot;\n&quot;</code>，模型困惑度依然能够完全恢复！这证明初始 token 成为 Attention Sink 归因于其<strong>绝对起始位置</strong>，而非语义内容。</li>
-</ul>
-<h4>StreamingLLM 核心机制与位置编码重分配</h4>
-<ul>
-<li><strong>核心思想</strong>：在不进行任何额外训练的情况下，同时保留<strong>最初始若干个 Attention Sink token 的 KV 状态</strong>与<strong>最近 $L$ 个 token 的滚动窗口（Rolling KV Cache）</strong>，丢弃中间被驱逐的 token。</li>
-<li><strong>关键工程细节——缓存内位置编码重分配（Positional Encoding Assignment，Slide 32）</strong>：
-<ul>
-<li>在为当前 KV Cache 中的 token 施加 RoPE 时，必须使用它们<strong>在 KV Cache 中的连续槽位索引</strong>（例如始终分配为 <code>0, 1, 2, 3, 4, 5, 6, 7</code>），而<strong>不是</strong>它们在原始超长文本中的绝对位置（如 <code>0, 1, 2, 3, 6, 7, 8, 9</code>）。这保证了所有相对距离始终落在预训练窗口范围内。</li>
-</ul>
-</li>
-</ul>
-<h4>实验结果、单 Sink 预训练与推广</h4>
-<ul>
-<li><strong>超长流式稳定性</strong>：借助 StreamingLLM，Llama-2、MPT、Falcon 与 Pythia 等主流模型家族均可稳定建模长达 <strong>400 万（4M）tokens</strong> 的流式文本，困惑度与带重计算的滑动窗口基线持平。</li>
-<li><strong>推理加速</strong>：相比需要每步窗口重算的基线，StreamingLLM 实现高达 <strong>22.2× 的解码加速</strong>。</li>
-<li><strong>Sink 数量消融与专用 Sink Token 预训练</strong>：
-<ul>
-<li>消融实验表明，对原生预训练模型而言，保留 <strong>4 个 Attention Sinks</strong> 通常即可完全恢复困惑度；</li>
-<li>若在预训练阶段为所有训练样本的开头显式添加一个可学习的专用 <strong>Attention Sink Token</strong>，微调/预训练完成后推理时仅需保留这 <strong>1 个</strong> 专用 Sink Token 即可维持稳定的流式性能。</li>
-</ul>
-</li>
-<li><strong>其他 Transformer 架构中的 Attention Sinks</strong>（Slide 38）：
-<ul>
-<li><strong>ViT</strong>（<em>Vision Transformers Need Registers</em>）：Attention Sinks 会自发涌现在低语义的背景像素补丁（Background Pixels）上；</li>
-<li><strong>BERT</strong>：Attention Sinks 集中在句尾的 <code>[SEP]</code> token 上。</li>
-</ul>
-</li>
-<li><strong>局限性反思（Slide 39）</strong>：<strong>持续不断对话（Non-stop chatting）$\neq$ 无限上下文记忆（Infinite context）</strong>。被 StreamingLLM 驱逐出滚动窗口的早期 token 将无法再被关注。如何既大幅压缩 KV Cache 又完整保留长程检索能力？这引出了下一节的 <strong>DuoAttention</strong>。</li>
+<li>底部 Softmax 公式揭示了数值效应：
+\[\text{SoftMax}(x)_i = \frac{e^{x_i}}{e^{x_1} + \sum_{j=2}^{N} e^{x_j}}, \quad x_1 \gg x_j,\ j \in 2, \dots, N\]</li>
 </ul>
 <hr>
-<h3 id="33-duoattention检索头retrieval-heads与流式头streaming-heads">3.3 DuoAttention：检索头（Retrieval Heads）与流式头（Streaming Heads）</h3>
-<p>在长文档总结和长视频理解等多模态任务中（例如一张 $224 \times 224$ 图像占 256 tokens，1 小时 1 FPS 视频高达 <strong>100 万 tokens</strong>，参见 LongVILA），长上下文部署面临严重的内存与延迟挑战：</p>
+<h3 id="slide-29-历史溯源2021-年-spatten-项目中的早期观察">Slide 29 · 历史溯源：2021 年 SpAtten 项目中的早期观察</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-29.jpg" alt="Slide 29：SpAtten HPCA 2021 论文中 GPT-2 累积重要性分数热力图与词元剪枝示例" loading="lazy" /><figcaption>Slide 29：SpAtten HPCA 2021 论文中 GPT-2 累积重要性分数热力图与词元剪枝示例</figcaption></figure>
+<p><strong>“注意力汇聚”现象</strong>（The &quot;Attention Sink&quot; Phenomenon）</p>
 <ul>
-<li>以 Llama-3-8B（GQA）在 1M 上下文解码为例，全注意力 KV Cache 需消耗 <strong>137 GB 显存</strong>（在单张 80GB GPU 上直接 OOM），且单步解码延迟随上下文线性增长至 <strong>92 ms/token</strong>；</li>
-<li>传统的全头统一 KV Cache 压缩方法会严重破坏模型的长上下文召回能力。</li>
+<li>我们在 2021 年的 <strong>SpAtten</strong> 项目中就已观察到这一现象，但直到 2023 年才真正给出理论解释（<em>We observed the phenomenon in the SpAtten project in 2021, but wasn't able to explain it until 2023</em>）。</li>
 </ul>
-<h4>核心发现：注意力头的两极分化（Retrieval Heads vs. Streaming Heads）</h4>
-<p>Xiao et al. (2024) 提出 <strong>DuoAttention</strong>，其核心洞见在于：<strong>模型中并非所有注意力头都需要对全部历史上下文维持全量 KV Cache</strong>。注意力头天然分化为两类：</p>
+<p><strong>图示说明（SpAtten Fig. 23 与 GPT-2 语言建模剪枝示例）</strong>：</p>
 <ul>
-<li><strong>检索头（Retrieval Heads）</strong>（如 Layer 15 Head 12、Layer 8 Head 4/25、Layer 9 Head 8）：负责捕获序列早期与当前查询语义高度相关的关键 token，必须保留<strong>全量 KV Cache（Full Attention）</strong>；压缩其 KV Cache 会导致精度断崖式下跌。</li>
-<li><strong>流式头（Streaming Heads）</strong>（如 Layer 10 Head 11、Layer 6 Head 5/27、Layer 12 Head 7）：注意力权重几乎完全集中在<strong>初始 Attention Sinks</strong> 和<strong>局部最近 token</strong>上，只需极小的常数长度 KV Cache；压缩其 KV Cache 对模型精度几乎无影响。</li>
+<li><strong>上方热力图（Fig. 23：GPT-2 中的累积重要性分数）</strong>：输入句子为 <em>&quot;He is a very famous researcher in the computer architecture area, and has published many&quot;</em>，目标是生成下一词 <code>&quot;papers&quot;</code>。在 Layer 3、6、9、12 中，除了语义关键词 <code>researcher</code>、<code>computer</code>、<code>architecture</code>、<code>published</code> 外，句首代词 <strong><code>He</code></strong> 一整列始终呈现最深的暗红色（接近 1.00），被所有层重度关注。</li>
+<li><strong>下方剪枝示例（GPT-2 for Language Modeling）</strong>：输入句子 <em>&quot;Du Fu was a great poet of the Tang dynasty. Recently a variety of styles have been used in efforts to translate the work of Du Fu into English&quot;</em>（生成 <code>'English'</code>）。即便随着层数加深中间绝大多数词被级联剪枝（红线划去），句首红框标出的第一个 token <strong><code>Du</code></strong> 始终未被剪掉。</li>
 </ul>
-<figure class="book-figure"><img src="../assets/images/lec15_s44.png" alt="DuoAttention 检索头与流式头的注意力模式对比及消融曲线：左侧热力图显示 Retrieval Head（Layer 15 Head 12）在回答 &quot;What is the best fruit&quot; 时精准回溯关注早期的 &quot;best fruit&quot; 与 &quot;orange&quot;；中间热力图显示 Streaming Head（Layer 10 Head 11）几乎只关注首列 Attention Sink 与主对角线局部窗口；右侧折线图表明优先将 Streaming Head 转为流式注意力在 70% 比例下仍保持近 100% 精度，而优先压缩 Retrieval Head 在仅 20% 比例时精度即跌至近 0%。" loading="lazy" /><figcaption>DuoAttention 检索头与流式头的注意力模式对比及消融曲线：左侧热力图显示 Retrieval Head（Layer 15 Head 12）在回答 &quot;What is the best fruit&quot; 时精准回溯关注早期的 &quot;best fruit&quot; 与 &quot;orange&quot;；中间热力图显示 Streaming Head（Layer 10 Head 11）几乎只关注首列 Attention Sink 与主对角线局部窗口；右侧折线图表明优先将 Streaming Head 转为流式注意力在 70% 比例下仍保持近 100% 精度，而优先压缩 Retrieval Head 在仅 20% 比例时精度即跌至近 0%。</figcaption></figure>
-<h4>基于优化的检索头识别算法（Optimization-Based Identification）</h4>
-<p>如何精准区分哪些头是检索头、哪些是流式头？DuoAttention 为每一层 $i$、每一个注意力头 $j$ 分配一个可训练门控参数 $\alpha_{i,j} \in [0, 1]$，将全注意力与流式注意力输出线性混合：</p>
+<p><strong>文献出处</strong>：<em>SpAtten: Efficient Sparse Attention Architecture with Cascade Token and Head Pruning</em>, HPCA'21</p>
+<hr>
+<h3 id="slide-30-深入理解为何会出现注意力汇聚">Slide 30 · 深入理解：为何会出现注意力汇聚？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-30.jpg" alt="Slide 30：Softmax 归一化约束、自回归可见性示意图与 Llama-2-13B 换行符替换消融表" loading="lazy" /><figcaption>Slide 30：Softmax 归一化约束、自回归可见性示意图与 Llama-2-13B 换行符替换消融表</figcaption></figure>
+<p><strong>理解为何存在注意力汇聚：背后的机理</strong>（Understanding Why Attention Sinks Exist: The Rationale Behind Attention Sinks）</p>
+<p><strong>左侧机理解析</strong>：</p>
+<ul>
+<li><strong>Softmax 运算的归一化约束</strong>：所有上下文 token 的注意力权重之和必须严格等于 1。当当前查询 token 与历史上下文中的其他 token 都不强相关时，模型仍需将多余的注意力概率质量“倾倒”到某个位置：
+\[\text{SoftMax}(x)_i = \frac{e^{x_i}}{e^{x_1} + \sum_{j=2}^{N} e^{x_j}}, \quad x_1 \gg x_j,\ j \in 2, \dots, N\]</li>
+<li><strong>自回归语言建模赋予初始 token 的可见性优势</strong>：由于因果掩码的存在，序列最初始的 token 对后续几乎所有 token 都是可见的，因此天然被训练成专门吸收多余注意力权重的“汇聚点（Sink）”。
+<ul>
+<li>下方自回归示例：$S = \text{``Where are we going''}$，预测 <code>going</code> 时前面的 <code>Where are we</code> 构成上下文，$P(S) = P(\text{Where}) \times P(\text{are} \mid \text{Where}) \times P(\text{we} \mid \text{Where are}) \times P(\text{going} \mid \text{Where are we})$，<code>Where</code> 对后续每个词均可见。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧控制变量实验：初始 token 的重要性源于位置还是语义？</strong></p>
+<ul>
+<li>实验发现：即使把开头的 token 替换成四个毫无语义的换行符 <code>&quot;\n&quot;</code>，依然可以恢复模型困惑度！</li>
+<li><strong>结论：起决定作用的是位置（position），而非语义（semantics）！</strong></li>
+</ul>
+<p><strong>右下角消融实验表（Llama-2-13B）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">缓存配置（Cache Config）</th>
+<th style="text-align:center">困惑度 PPL ($\downarrow$)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>0 + 1024 (Window)</code></td>
+<td style="text-align:center">5158.07</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>4 + 1020</code>（保留原句前 4 个初始 token + 最近 1020 个）</td>
+<td style="text-align:center"><strong>5.40</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>4&quot;\n&quot; + 1020</code>（用 4 个 <code>&quot;\n&quot;</code> 作为初始 token + 最近 1020 个）</td>
+<td style="text-align:center"><strong>5.60</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-31-streamingllm利用注意力汇聚实现无限流式推理">Slide 31 · StreamingLLM：利用注意力汇聚实现无限流式推理</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-31.jpg" alt="Slide 31：StreamingLLM 的注意力掩码、复杂度 PPL 以及滚动 KV Cache 示意图" loading="lazy" /><figcaption>Slide 31：StreamingLLM 的注意力掩码、复杂度 PPL 以及滚动 KV Cache 示意图</figcaption></figure>
+<p><strong>StreamingLLM：利用注意力汇聚处理无限长度文本流</strong>（StreamingLLM: Using Attention Sinks for Infinite Streams）</p>
+<ul>
+<li><strong>目标</strong>（Objective）：让在有限注意力窗口上训练的大语言模型，在<strong>无需任何额外训练</strong>的情况下处理无限长度的文本流。</li>
+<li><strong>核心思想</strong>（Key Idea）：<strong>保留注意力汇聚 token 的 KV 状态</strong>（preserve the KV of attention sink tokens），同时配合滑动窗口的 KV 缓存，以稳定模型行为。</li>
+</ul>
+<p><strong>图示说明</strong>：</p>
+<ul>
+<li><strong>左图（(d) StreamingLLM (ours)）</strong>：注意力掩码呈现“$\Lambda$ 形（倒 V / 左侧竖条 + 主对角线带宽）”结构——黄色竖列代表永久保留的 Attention Sink，蓝色带状区域代表最近 $L$ 个缓存 token，中间灰色为被驱逐的 token。其时间复杂度为 $O(TL)\ \checkmark$，困惑度保持在 <strong>PPL: 5.40</strong> $\checkmark$，可在长文本上实现高效且稳定的语言建模。</li>
+<li><strong>右图（滚动 KV 缓存动态过程）</strong>：假设保留 4 个 Attention Sinks（黄色块 <code>0, 1, 2, 3</code>）和 4 个滚动窗口槽位（蓝色块 + 当前红色生成块）：
+<ul>
+<li>生成 Token 7 时，缓存内容为 <code>[0, 1, 2, 3]</code> + <code>[4, 5, 6, 7]</code>；</li>
+<li>生成 Token 8 时，驱逐 Token <code>4</code>（灰虚框），缓存内容为 <code>[0, 1, 2, 3]</code> + <code>[5, 6, 7, 8]</code>；</li>
+<li>生成 Token 9 时，驱逐 Token <code>4, 5</code>，缓存内容为 <code>[0, 1, 2, 3]</code> + <code>[6, 7, 8, 9]</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-32-位置编码分配策略positional-encoding-assignment">Slide 32 · 位置编码分配策略（Positional Encoding Assignment）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-32.jpg" alt="Slide 32：StreamingLLM 使用缓存内连续位置索引替代原始文本位置索引" loading="lazy" /><figcaption>Slide 32：StreamingLLM 使用缓存内连续位置索引替代原始文本位置索引</figcaption></figure>
+<p><strong>位置编码分配</strong>（Positional Encoding Assignment）</p>
+<ul>
+<li>核心原则：<strong>使用 token 在缓存中的位置，而非其在原始文本中的位置</strong>（Use positions <em>in the cache</em> instead of those <em>in the original text</em>）。</li>
+</ul>
+<p><strong>图示说明</strong>：</p>
+<ul>
+<li>当生成原始文本中的第 9 个 token 时，序列实际构成如下：
+<ul>
+<li>原始索引：<code>[0, 1, 2, 3]</code>（Attention Sinks，黄色）、<code>[4, 5]</code>（Evicted Tokens，灰色被驱逐）、<code>[6, 7, 8, 9]</code>（Rolling KV Cache 与当前生成 token，蓝/红色）。</li>
+</ul>
+</li>
+<li><strong>分配的位置编码（Assigned Positions）</strong>：对缓存中的 token 重新赋予连续的位置索引 <code>[0, 1, 2, 3]</code> 与 <code>[4, 5, 6, 7]</code>（跳过已驱逐的 4、5），从而保证 RoPE / ALiBi 等位置编码中的相对距离始终落在预训练窗口范围内，避免位置索引无限递增导致外推崩溃。</li>
+</ul>
+<hr>
+<h3 id="slide-33-流式语言建模性能对比四大家族模型">Slide 33 · 流式语言建模性能对比（四大家族模型）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-33.jpg" alt="Slide 33：Llama-2-7B、Pythia-12B、Falcon-7B、MPT-7B 四大模型的 0K-20K log PPL 对比曲线" loading="lazy" /><figcaption>Slide 33：Llama-2-7B、Pythia-12B、Falcon-7B、MPT-7B 四大模型的 0K-20K log PPL 对比曲线</figcaption></figure>
+<p><strong>流式性能评测</strong>（Streaming Performance）</p>
+<ul>
+<li>在 Llama-2-7B、Pythia-12B、Falcon-7B 与 MPT-7B 四个主流开源模型家族（输入长度 0K–20K）上，对比四种方法：稠密注意力（Dense Attention，蓝线）、窗口注意力（Window Attention，橙线）、带重计算的滑动窗口（Sliding Window w/ Re-computation，绿线）以及 StreamingLLM（红线）。</li>
+<li><strong>核心结论</strong>：
+<ul>
+<li><strong>稠密注意力</strong>（Dense attention）在超过预训练注意力窗口长度（红色垂直虚线）后崩溃。</li>
+<li><strong>窗口注意力</strong>（Window attention）在输入长度超过缓存容量、初始 token 被驱逐（紫色垂直虚线）后立即崩溃。</li>
+<li><strong>StreamingLLM</strong> 在全部四个模型上均表现出高度稳定的性能，其困惑度曲线几乎与代价高昂的带重计算滑动窗口基线完全重合。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-34-超长序列语言建模稳定支撑高达-400-万-token">Slide 34 · 超长序列语言建模：稳定支撑高达 400 万 Token</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-34.jpg" alt="Slide 34：StreamingLLM 在 Llama-2、Pythia、Falcon、MPT 上扩展至 4M tokens 的 log PPL 曲线" loading="lazy" /><figcaption>Slide 34：StreamingLLM 在 Llama-2、Pythia、Falcon、MPT 上扩展至 4M tokens 的 log PPL 曲线</figcaption></figure>
+<p><strong>流式性能：超长语言建模</strong>（Streaming Performance: Super Long Language Modeling）</p>
+<ul>
+<li>借助 StreamingLLM，包括 <strong>Llama-2</strong>、<strong>MPT</strong>、<strong>Falcon</strong> 和 <strong>Pythia</strong> 在内的主流模型家族如今可以稳定有效地对长达 <strong>400 万（4 million）tokens</strong> 的文本流进行语言建模。</li>
+</ul>
+<p><strong>四组子图明细（横轴 0M–4M Input Length，纵轴 $\log \text{PPL}$）</strong>：</p>
+<ul>
+<li><strong>Llama-2 (StreamingLLM)</strong>：Llama-2-7B、Llama-2-13B、Llama-2-70B（参数越大 $\log \text{PPL}$ 越低，70B 稳定在约 1.3–1.5）；</li>
+<li><strong>Pythia (StreamingLLM)</strong>：Pythia-2.8B、Pythia-6.9B、Pythia-12B；</li>
+<li><strong>Falcon (StreamingLLM)</strong>：Falcon-7B、Falcon-40B；</li>
+<li><strong>MPT (StreamingLLM)</strong>：MPT-7B、MPT-30B。</li>
+</ul>
+<p>所有模型与参数规模在长达 4M tokens 的连续流式输入下均未出现任何困惑度漂移或崩溃。</p>
+<hr>
+<h3 id="slide-35-推理效率对比最高-222-加速">Slide 35 · 推理效率对比：最高 22.2× 加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-35.jpg" alt="Slide 35：Llama-2-7B 与 Llama-2-13B 上 StreamingLLM 与带重计算滑动窗口的延迟和显存柱状图" loading="lazy" /><figcaption>Slide 35：Llama-2-7B 与 Llama-2-13B 上 StreamingLLM 与带重计算滑动窗口的延迟和显存柱状图</figcaption></figure>
+<p><strong>推理效率</strong>（Efficiency）</p>
+<ul>
+<li><strong>对比基线</strong>（Comparison baseline）：带重计算的滑动窗口（sliding window with re-computation），由于其在窗口内每步都需执行平方复杂度的注意力重算，计算极其沉重。</li>
+<li><strong>核心收益</strong>：StreamingLLM 相比该基线实现高达 <strong>22.2× 的推理加速</strong>，使大语言模型在实时流式应用中的部署成为现实。</li>
+</ul>
+<p><strong>柱状图实测数据（窗口长度 256 至 4096）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型与缓存大小</th>
+<th style="text-align:center">带重计算滑动窗口延迟（ms）</th>
+<th style="text-align:center">StreamingLLM 延迟（ms）</th>
+<th style="text-align:center">加速比</th>
+<th style="text-align:center">带重计算滑动窗口显存（GB）</th>
+<th style="text-align:center">StreamingLLM 显存（GB）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Llama-2-7B</strong> (<code>256</code>)</td>
+<td style="text-align:center">63</td>
+<td style="text-align:center">31</td>
+<td style="text-align:center">2.0×</td>
+<td style="text-align:center">13</td>
+<td style="text-align:center">13</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-7B</strong> (<code>512</code>)</td>
+<td style="text-align:center">103</td>
+<td style="text-align:center">31</td>
+<td style="text-align:center">3.3×</td>
+<td style="text-align:center">13</td>
+<td style="text-align:center">13</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-7B</strong> (<code>1024</code>)</td>
+<td style="text-align:center">223</td>
+<td style="text-align:center">35</td>
+<td style="text-align:center">6.4×</td>
+<td style="text-align:center">14</td>
+<td style="text-align:center">14</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-7B</strong> (<code>2048</code>)</td>
+<td style="text-align:center">523</td>
+<td style="text-align:center">45</td>
+<td style="text-align:center">11.6×</td>
+<td style="text-align:center">16</td>
+<td style="text-align:center">16</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-7B</strong> (<code>4096</code>)</td>
+<td style="text-align:center">1411</td>
+<td style="text-align:center">65</td>
+<td style="text-align:center"><strong>21.7×</strong></td>
+<td style="text-align:center">21</td>
+<td style="text-align:center">19</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-13B</strong> (<code>256</code>)</td>
+<td style="text-align:center">99</td>
+<td style="text-align:center">48</td>
+<td style="text-align:center">2.1×</td>
+<td style="text-align:center">25</td>
+<td style="text-align:center">25</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-13B</strong> (<code>512</code>)</td>
+<td style="text-align:center">169</td>
+<td style="text-align:center">52</td>
+<td style="text-align:center">3.3×</td>
+<td style="text-align:center">25</td>
+<td style="text-align:center">26</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-13B</strong> (<code>1024</code>)</td>
+<td style="text-align:center">361</td>
+<td style="text-align:center">60</td>
+<td style="text-align:center">6.0×</td>
+<td style="text-align:center">26</td>
+<td style="text-align:center">27</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-13B</strong> (<code>2048</code>)</td>
+<td style="text-align:center">860</td>
+<td style="text-align:center">75</td>
+<td style="text-align:center">11.5×</td>
+<td style="text-align:center">29</td>
+<td style="text-align:center">29</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-13B</strong> (<code>4096</code>)</td>
+<td style="text-align:center">2355</td>
+<td style="text-align:center">106</td>
+<td style="text-align:center"><strong>22.2×</strong></td>
+<td style="text-align:center">36</td>
+<td style="text-align:center">34</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-36-消融实验注意力汇聚-token-的数量选择">Slide 36 · 消融实验：注意力汇聚 Token 的数量选择</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-36.jpg" alt="Slide 36：不同 Attention Sink 数量在 Falcon-7B、MPT-7B、Pythia-12B 和 Llama-2-7B 上的困惑度消融表" loading="lazy" /><figcaption>Slide 36：不同 Attention Sink 数量在 Falcon-7B、MPT-7B、Pythia-12B 和 Llama-2-7B 上的困惑度消融表</figcaption></figure>
+<p><strong>消融实验：注意力汇聚数量</strong>（Ablation Study: #Attention Sinks）</p>
+<ul>
+<li>探究恢复模型困惑度究竟需要保留多少个注意力汇聚 token。</li>
+<li><strong>核心结论</strong>：<strong>4 个注意力汇聚 token 通常已经足够</strong>（4 attention sinks are generally enough）。</li>
+</ul>
+<p><strong>消融实验数据表（表中红框标出 4 个 sink 所在列）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型 / 缓存配置（Cache Config）</th>
+<th style="text-align:center"><code>0+2048</code></th>
+<th style="text-align:center"><code>1+2047</code></th>
+<th style="text-align:center"><code>2+2046</code></th>
+<th style="text-align:center"><code>4+2044</code>（推荐）</th>
+<th style="text-align:center"><code>8+2040</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Falcon-7B</strong></td>
+<td style="text-align:center">17.90</td>
+<td style="text-align:center">12.12</td>
+<td style="text-align:center">12.12</td>
+<td style="text-align:center"><strong>12.12</strong></td>
+<td style="text-align:center">12.12</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MPT-7B</strong></td>
+<td style="text-align:center">460.29</td>
+<td style="text-align:center">14.99</td>
+<td style="text-align:center">15.00</td>
+<td style="text-align:center"><strong>14.99</strong></td>
+<td style="text-align:center">14.98</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Pythia-12B</strong></td>
+<td style="text-align:center">21.62</td>
+<td style="text-align:center">11.95</td>
+<td style="text-align:center">12.09</td>
+<td style="text-align:center"><strong>12.09</strong></td>
+<td style="text-align:center">12.02</td>
+</tr>
+</tbody>
+</table></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型 / 缓存配置（Cache Config）</th>
+<th style="text-align:center"><code>0+4096</code></th>
+<th style="text-align:center"><code>1+4095</code></th>
+<th style="text-align:center"><code>2+4094</code></th>
+<th style="text-align:center"><code>4+4092</code>（推荐）</th>
+<th style="text-align:center"><code>8+4088</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Llama-2-7B</strong></td>
+<td style="text-align:center">3359.95</td>
+<td style="text-align:center">11.88</td>
+<td style="text-align:center">10.51</td>
+<td style="text-align:center"><strong>9.59</strong></td>
+<td style="text-align:center">9.54</td>
+</tr>
+</tbody>
+</table></div>
+<p><em>观察：Falcon、MPT、Pythia 保留 1 个 sink 即可基本恢复，而 Llama-2-7B 从 1 个增至 4 个时 PPL 从 11.88 进一步降至 9.59，增至 8 个（9.54）收益趋于饱和，因此 4 个是兼顾所有模型的通用甜点值。</em></p>
+<hr>
+<h3 id="slide-37-使用专用可学习-attention-sink-token-进行预训练">Slide 37 · 使用专用可学习 Attention Sink Token 进行预训练</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-37.jpg" alt="Slide 37：加入可学习 Sink Token 的预训练收敛曲线 Figure 6 与单 Sink 恢复效果对比表" loading="lazy" /><figcaption>Slide 37：加入可学习 Sink Token 的预训练收敛曲线 Figure 6 与单 Sink 恢复效果对比表</figcaption></figure>
+<p><strong>使用专用注意力汇聚 Token 进行预训练</strong>（Pre-training with a Dedicated Attention Sink Token）</p>
+<ul>
+<li><strong>动机</strong>（Idea）：为什么需要 4 个注意力汇聚 token？能否从头训练一个只需要 <strong>1 个</strong>注意力汇聚 token 的大语言模型？<strong>可以！</strong>（Yes!）</li>
+<li><strong>方法</strong>（Method）：在所有预训练样本的开头引入一个额外的<strong>可学习 token</strong>（learnable token），作为专用的注意力汇聚占位符。</li>
+<li><strong>结果</strong>（Result）：与需要保留多个初始 token 的原生模型（Vanilla）相比，这种预训练模型在流式推理场景下仅需保留这<strong>唯一 1 个</strong>专用汇聚 token 即可保持无损性能。</li>
+</ul>
+<p><strong>图表说明</strong>：</p>
+<ul>
+<li><strong>左下 Figure 6</strong>：对比原生模型（Vanilla，蓝线）与加入 Sink Token 的模型（+ Sink Token，橙线）在 0–140k 训练步中的 Training Loss 曲线，两者收敛轨迹完全一致，证明加入专用 Sink Token 不影响模型预训练收敛质量。</li>
+<li><strong>右下消融对比表</strong>：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">预训练方案 / Cache Config</th>
+<th style="text-align:center"><code>0+1024</code></th>
+<th style="text-align:center"><code>1+1023</code></th>
+<th style="text-align:center"><code>2+1022</code></th>
+<th style="text-align:center"><code>4+1020</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Vanilla</strong>（原生模型）</td>
+<td style="text-align:center">27.87</td>
+<td style="text-align:center">18.49</td>
+<td style="text-align:center">18.05</td>
+<td style="text-align:center">18.05</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Zero Sink</strong>（固定零向量）</td>
+<td style="text-align:center">29214</td>
+<td style="text-align:center">19.90</td>
+<td style="text-align:center">18.27</td>
+<td style="text-align:center">18.01</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Learnable Sink</strong>（可学习汇聚 token）</td>
+<td style="text-align:center">1235</td>
+<td style="text-align:center"><strong>18.01</strong></td>
+<td style="text-align:center">18.01</td>
+<td style="text-align:center">18.02</td>
+</tr>
+</tbody>
+</table></div>
+<p><em>红框重点标出：Vanilla 需要至少 2–4 个初始 token 才能达到 18.05，而 Learnable Sink 仅需 <code>1+1023</code> 即可一步达到最优的 <strong>18.01</strong>（同时也说明该模型高度依赖这唯一 1 个 sink，将其驱逐后 <code>0+1024</code> 飙升至 1235）。</em></p>
+<hr>
+<h3 id="slide-38-其他-transformer-架构中的注意力汇聚vit-与-bert">Slide 38 · 其他 Transformer 架构中的注意力汇聚：ViT 与 BERT</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-38.jpg" alt="Slide 38：DeiT-III、CLIP、DINOv2 中的背景像素注意力汇聚与 BERT 中的 SEP 汇聚热力图" loading="lazy" /><figcaption>Slide 38：DeiT-III、CLIP、DINOv2 中的背景像素注意力汇聚与 BERT 中的 SEP 汇聚热力图</figcaption></figure>
+<p><strong>其他 Transformer 中的注意力汇聚：编码器模型 ViT 与 BERT</strong>（Attention Sinks in Other Transformers — Encoder Models: ViT and BERT）</p>
+<ul>
+<li><strong>视觉 Transformer（ViT）</strong>：注意力汇聚出现在语义信息极低的<strong>背景像素</strong>（low semantic background pixels）处。
+<ul>
+<li>左图对比了三组自然图像在 <strong>DeiT-III</strong>、<strong>CLIP</strong> 和 <strong>DINOv2</strong> 下的注意力范数特征图，清晰可见若干极高亮度的孤立点分散在无语义的天空、绿叶等背景区域（对应后续论文 <em>Vision Transformers Need Registers</em> 中引入 Register tokens 吸收冗余注意力的机制）。</li>
+</ul>
+</li>
+<li><strong>双向语言编码器（BERT）</strong>：注意力汇聚表现为所有句子末尾的 <strong><code>[SEP]</code></strong> token。
+<ul>
+<li>右图展示了 BERT 从 Layer 3 Head 0 到 Layer 11 Head 0 共 9 个注意力头的注意力权重矩阵，每个矩阵最右侧对应 <code>[SEP]</code> 的那一整列都呈现明显的深红高权重竖条。</li>
+</ul>
+</li>
+</ul>
+<p><strong>参考论文</strong>：<em>Vision Transformers Need Registers</em></p>
+<hr>
+<h3 id="slide-39-关键反思streamingllm-能带来真正的无限上下文吗">Slide 39 · 关键反思：StreamingLLM 能带来真正的“无限上下文”吗？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-39.jpg" alt="Slide 39：StreamingLLM 在行距离检索任务中的准确率断崖式归零表格" loading="lazy" /><figcaption>Slide 39：StreamingLLM 在行距离检索任务中的准确率断崖式归零表格</figcaption></figure>
+<p><strong>StreamingLLM 能赋予我们无限上下文吗？</strong>（Can StreamingLLM give us infinite <em>context</em>?）</p>
+<ul>
+<li><strong>不间断对话 $\neq$ 无限上下文</strong>（Non-stop chatting $\neq$ Infinite context）。</li>
+<li><strong>根本局限</strong>：一旦历史 token 从 KV Cache 中被驱逐，模型就再也无法关注到它们（Tokens that are evicted from cache cannot be attended）。</li>
+</ul>
+<p><strong>图示与检索实验表（Llama-2-7B-32K-Instruct）</strong>：</p>
+<ul>
+<li><strong>左图（测试任务）</strong>：在长文本中按行记录寄存器值（例如 <code>The REGISTER_CONTENT in line 0 is &lt;8806&gt;</code>、<code>line 10 is &lt;24879&gt;</code>），并在相隔一定行数后查询这些历史行的值。</li>
+<li><strong>右表（不同缓存配置下按检索距离划分的召回准确率）</strong>：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">行距（Line Distances）</th>
+<th style="text-align:center">Token 距离（Token Distances）</th>
+<th style="text-align:center"><code>4+2044</code></th>
+<th style="text-align:center"><code>4+4092</code></th>
+<th style="text-align:center"><code>4+8188</code></th>
+<th style="text-align:center"><code>4+16380</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">20</td>
+<td style="text-align:center">460</td>
+<td style="text-align:center">85.80</td>
+<td style="text-align:center">84.60</td>
+<td style="text-align:center">81.15</td>
+<td style="text-align:center">77.65</td>
+</tr>
+<tr>
+<td style="text-align:center">40</td>
+<td style="text-align:center">920</td>
+<td style="text-align:center">80.35</td>
+<td style="text-align:center">83.80</td>
+<td style="text-align:center">81.25</td>
+<td style="text-align:center">77.50</td>
+</tr>
+<tr>
+<td style="text-align:center">60</td>
+<td style="text-align:center">1380</td>
+<td style="text-align:center">79.15</td>
+<td style="text-align:center">82.80</td>
+<td style="text-align:center">81.50</td>
+<td style="text-align:center">78.50</td>
+</tr>
+<tr>
+<td style="text-align:center">80</td>
+<td style="text-align:center">1840</td>
+<td style="text-align:center">75.30</td>
+<td style="text-align:center">77.15</td>
+<td style="text-align:center">76.40</td>
+<td style="text-align:center">73.80</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>100</strong></td>
+<td style="text-align:center"><strong>2300</strong></td>
+<td style="text-align:center"><strong>0.00</strong></td>
+<td style="text-align:center">61.60</td>
+<td style="text-align:center">50.10</td>
+<td style="text-align:center">40.50</td>
+</tr>
+<tr>
+<td style="text-align:center">150</td>
+<td style="text-align:center">3450</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">68.20</td>
+<td style="text-align:center">58.30</td>
+<td style="text-align:center">38.45</td>
+</tr>
+<tr>
+<td style="text-align:center">200</td>
+<td style="text-align:center">4600</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center"><strong>0.00</strong></td>
+<td style="text-align:center">62.75</td>
+<td style="text-align:center">46.90</td>
+</tr>
+<tr>
+<td style="text-align:center">400</td>
+<td style="text-align:center">9200</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center"><strong>0.00</strong></td>
+<td style="text-align:center">45.70</td>
+</tr>
+<tr>
+<td style="text-align:center">600</td>
+<td style="text-align:center">13800</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">28.50</td>
+</tr>
+<tr>
+<td style="text-align:center">800</td>
+<td style="text-align:center">18400</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center"><strong>0.00</strong></td>
+</tr>
+<tr>
+<td style="text-align:center">1000</td>
+<td style="text-align:center">23000</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">0.00</td>
+<td style="text-align:center">0.00</td>
+</tr>
+</tbody>
+</table></div>
+<p><em>红线与箭头醒目标注：当 Token 距离达到 2300 并超出 <code>4+2044</code> 的缓存长度时，召回率立刻从 75.30 断崖式归零（<code>drop to zero</code>）；同理，<code>4+4092</code>、<code>4+8188</code>、<code>4+16380</code> 在距离越界后全部归零。</em></p>
+<ul>
+<li><strong>底部引出下一节核心问题</strong>：<strong>如何解决这一问题？</strong>（How to solve this issue?）</li>
+</ul>
+<hr>
+<h2 id="四duoattention检索头与流式头分离优化slides-4054">四、DuoAttention：检索头与流式头分离优化（Slides 40–54）</h2>
+<h3 id="slide-40-进度提示duoattention检索头与流式头">Slide 40 · 进度提示：DuoAttention——检索头与流式头</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-40.jpg" alt="Slide 40：进入 3.3 节——DuoAttention 检索头与流式头" loading="lazy" /><figcaption>Slide 40：进入 3.3 节——DuoAttention 检索头与流式头</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
+<ul>
+<li><strong>3. 高效注意力机制</strong>（Efficient Attention Mechanisms）
+<ul>
+<li><strong>3.3 DuoAttention：检索头与流式头</strong>（DuoAttention: Retrieval Heads and Streaming Heads）</li>
+</ul>
+</li>
+</ul>
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-41-duoattention-背景部署长上下文-llm-至关重要但充满挑战">Slide 41 · DuoAttention 背景：部署长上下文 LLM 至关重要但充满挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-41.jpg" alt="Slide 41：LongVILA 长视频理解示例与 Llama-3-8B 100K-1M 上下文延迟和显存柱状图" loading="lazy" /><figcaption>Slide 41：LongVILA 长视频理解示例与 Llama-3-8B 100K-1M 上下文延迟和显存柱状图</figcaption></figure>
+<p><strong>DuoAttention：部署长上下文大语言模型至关重要但充满挑战</strong>（Deploying Long-Context LLMs is Crucial But Challenging）</p>
+<ul>
+<li>大语言模型必须处理长文本摘要以及图像/视频理解等长上下文任务。</li>
+<li>显存占用与推理延迟会随上下文长度急剧攀升。</li>
+</ul>
+<p><strong>图示与量化说明</strong>：</p>
+<ul>
+<li><strong>左图（LongVILA 长视频理解对比）</strong>：
+<ul>
+<li>仅采样 8 帧（8 frames）时，视觉语言模型产生幻觉（红字错误描述足球赛开场）；采样 256 帧（256 frames）后，模型能准确捕捉进球、庆祝、拥抱、镜头切换等完整叙事（绿字准确描述）。</li>
+<li><strong>Token 数量换算</strong>：一张 $224\times 224$ 图像 $= 256$ tokens；一段 <strong>1 小时 1 FPS 视频 $= 100$ 万（1 million）tokens</strong>。</li>
+</ul>
+</li>
+<li><strong>右图（Llama-3-8B GQA 50% 在 100K–1M 上下文下的解码延迟与显存对比）</strong>：
+<ul>
+<li>全注意力（Full Attention，灰色柱）在上下文达到 <strong>600K</strong> 时在单张 80GB GPU 上即发生 <strong>OOM</strong>（理论需求继续攀升至 1M 时的 <strong>137 GB</strong> 显存与 <strong>92 ms/token</strong> 延迟）；</li>
+<li>DuoAttention（深红色柱）全程无 OOM，在 1M 上下文下显存降至 <strong>76 GB</strong>、延迟降至 <strong>55 ms/token</strong>。</li>
+</ul>
+</li>
+</ul>
+<p><strong>参考出处</strong>：<em>LongVILA: Scaling Long-Context Visual Language Models for Long Videos</em></p>
+<hr>
+<h3 id="slide-42-长上下文推理的三大核心挑战显存延迟与精度">Slide 42 · 长上下文推理的三大核心挑战：显存、延迟与精度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-42.jpg" alt="Slide 42：Llama-3-8B 1M 上下文开销对比与 H2O、StreamingLLM、TOVA 的 NIAH 热力图失效展示" loading="lazy" /><figcaption>Slide 42：Llama-3-8B 1M 上下文开销对比与 H2O、StreamingLLM、TOVA 的 NIAH 热力图失效展示</figcaption></figure>
+<p><strong>核心挑战：显存、延迟与长上下文精度</strong>（Key Challenges: Memory, Latency, and Long-Context Accuracy）</p>
+<ul>
+<li><strong>显存瓶颈</strong>（Memory Bottleneck）：存储所有 token 的 KV 状态会消耗海量显存（例如 Llama-3-8B 在 100 万上下文下需要 <strong>137 GB</strong>）。</li>
+<li><strong>解码延迟</strong>（Decoding Latency）：解码时间随序列长度线性增长（例如 Llama-3-8B 在 100 万上下文下高达 <strong>92 ms/token</strong>，<em>注：原幻灯片文字此处笔误写为 Llama-3-7B，图中实为 Llama-3-8B</em>）。</li>
+<li><strong>精度损伤</strong>：现有的 KV Cache 压缩方法会<strong>严重损害</strong>（damages）大语言模型的长上下文能力。</li>
+</ul>
+<p><strong>图示说明</strong>：</p>
+<ul>
+<li><strong>左下柱状图</strong>：红框高亮 1M 上下文处，Full Attention 需要 137 GB 显存（OOM）与 92 ms 延迟，而 DuoAttention 为 76 GB 与 55 ms。</li>
+<li><strong>右下四张 80K–1048K 大海捞针（NIAH）热力图</strong>：
+<ul>
+<li><code>Full Attention</code> 全绿（100% 召回）；</li>
+<li><code>H2O 50%</code>、<code>StreamingLLM 50%</code>（前半段全红失效，仅末尾近邻区为绿）、<code>TOVA 50%</code> 均出现大面积红橙色失败区域，表明既有统一压缩策略会破坏长程信息检索。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-43-duoattention-演示占位单卡容纳-330-万-token">Slide 43 · DuoAttention 演示占位：单卡容纳 330 万 Token</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-43.jpg" alt="Slide 43：DuoAttention 单卡运行 3.3M tokens 演示视频页面" loading="lazy" /><figcaption>Slide 43：DuoAttention 单卡运行 3.3M tokens 演示视频页面</figcaption></figure>
+<p><strong>DuoAttention：在单张 GPU 上容纳 330 万 Token</strong>（DuoAttention: Fit 3.3 Million Tokens in a Single GPU）</p>
+<p>本页为课堂内嵌演示视频页（PDF 导出为静态黑屏视频占位框），配合 Slide 54 的定量数据，展示将 DuoAttention 与 8-bit 权重量化及 4-bit KV Cache 量化相结合后，在单张 80GB A100 GPU 上运行 3.3M 超长上下文的实机演示效果。</p>
+<hr>
+<h3 id="slide-44-核心发现检索头retrieval-heads与流式头streaming-heads">Slide 44 · 核心发现：检索头（Retrieval Heads）与流式头（Streaming Heads）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-44.jpg" alt="Slide 44：Llama-2-7B 检索头与流式头注意力热力图及按不同顺序压缩注意力头的准确率折线图" loading="lazy" /><figcaption>Slide 44：Llama-2-7B 检索头与流式头注意力热力图及按不同顺序压缩注意力头的准确率折线图</figcaption></figure>
+<p><strong>检索头与流式头对比</strong>（Retrieval vs. Streaming Heads）</p>
+<ul>
+<li><strong>检索头</strong>（Retrieval Heads）：
+<ul>
+<li>负责从序列较早位置捕获具有上下文重要性的关键 token。</li>
+<li>需要对上下文中的所有 token 执行全注意力计算。</li>
+<li>压缩检索头的 KV Cache 会导致模型性能大幅下降。</li>
+</ul>
+</li>
+<li><strong>流式头</strong>（Streaming Heads）：
+<ul>
+<li>仅聚焦于<strong>最近</strong>（recent）的 token 以及<strong>注意力汇聚</strong>（attention sinks）token。</li>
+<li>只需使用缩减后的 KV Cache（仅存储近期 token 与汇聚 token）。</li>
+<li>缩减流式头的缓存容量对模型性能几乎没有影响。</li>
+</ul>
+</li>
+</ul>
+<p><strong>下方三组图示说明</strong>：</p>
+<ol>
+<li><strong>左图（Retrieval Heads 注意力图，句子：<code>&quot;The best fruit is orange. What is the best fruit? orange&quot;</code>）</strong>：以 <code>Layer 15 Head 12</code>（及右侧小图 Layer 8 Head 4 / Head 25、Layer 9 Head 8）为例，当模型处理问句中的 <code>is</code>、<code>best</code>、<code>fruit</code>、预测 <code>orange</code> 时，黑圈标注的注意力高分精准落回前文对应的 <code>best</code>、<code>fruit</code>、<code>orange</code> 等长距离相关 token。</li>
+<li><strong>中图（Streaming Heads 注意力图）</strong>：以 <code>Layer 10 Head 11</code>（及右侧小图 Layer 6 Head 5 / Head 27、Layer 12 Head 7）为例，高注意力权重几乎全部集中在最左列初始 token（Attention Sink）和主对角线（Recent Tokens），呈现明显的斜带 + 竖条分布。</li>
+<li><strong>右图（Streaming Attention Ratio vs. Accuracy 消融曲线）</strong>：横轴为转为流式注意力的头比例（0 至 0.7），纵轴为检索准确率（0%–100%）：
+<ul>
+<li><strong>优先压缩检索头</strong>（<code>Retrieval Head First</code>，红虚线）：比例仅达 0.2 时准确率即归零；</li>
+<li><strong>随机选择压缩</strong>（<code>Random</code>，黄虚线）：比例达 0.35 时准确率归零；</li>
+<li><strong>优先压缩流式头</strong>（<code>Streaming Head First</code>，绿虚线）：即便将 <strong>70%</strong> 的头转为流式注意力，准确率仍紧贴 <code>Full</code> 基线保持在 90% 以上！</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-45-duoattention-框架总览">Slide 45 · DuoAttention 框架总览</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-45.jpg" alt="Slide 45：DuoAttention 部署路由结构与检索头/流式头双 KV Cache 示意图" loading="lazy" /><figcaption>Slide 45：DuoAttention 部署路由结构与检索头/流式头双 KV Cache 示意图</figcaption></figure>
+<p><strong>DuoAttention 框架总览</strong>（DuoAttention Framework Overview）</p>
+<ul>
+<li><strong>核心洞见</strong>（Key Insight）：并非模型中的所有注意力头都需要对整个上下文执行全注意力。
+<ul>
+<li><strong>检索头</strong>（Retrieval Heads）聚焦于序列早期的关键 token，需要完整的 KV Cache。</li>
+<li><strong>流式头</strong>（Streaming Heads）聚焦于近期 token 与注意力汇聚点，仅需缩减后的 KV Cache。</li>
+</ul>
+</li>
+<li><strong>解决方案</strong>（Solution）：DuoAttention 仅对检索头保留完整 KV Cache，而对流式头使用轻量级、恒定长度的缓存；在保持长上下文能力的同时显著降低显存占用与解码延迟。</li>
+</ul>
+<p><strong>下方图示说明</strong>：</p>
+<ul>
+<li><strong>左图（Deployment 部署路由）</strong>：计算 $Q \times K^\top$ 后依据训练得到的门控值 $\alpha$ 与阈值 $\tau$ 判定是否为检索头：若 $\alpha > \tau$（Yes）走 <strong>Full Attention</strong>（完整下三角掩码）；若 $\alpha \le \tau$（No）走 <strong>Streaming Attention</strong>（黄色汇聚列 + 局部滑窗对角带），再与 $V$ 相乘。</li>
+<li><strong>右图（双 KV Cache 生成对比，生成 Token 4、5、6）</strong>：
+<ul>
+<li><code>Retrieval Head's KV Cache</code> 随步增长存储全部历史 token：<code>[0,1,2,3,4]</code> $\to$ <code>[0,1,2,3,4,5]</code> $\to$ <code>[0,1,2,3,4,5,6]</code>（all tokens）；</li>
+<li><code>Streaming Head's KV Cache</code> 长度恒为 4，仅保留汇聚点 <code>0</code> 与最近窗口：<code>[0,2,3,4]</code> $\to$ <code>[0,3,4,5]</code> $\to$ <code>[0,4,5,6]</code>（attention sinks + recent tokens）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>文献出处</strong>：<em>DuoAttention: Efficient Long-Context LLM Inference with Retrieval and Streaming Heads</em> [Xiao et al., 2024]</p>
+<hr>
+<h3 id="slide-46-基于优化的检索头自动识别方法">Slide 46 · 基于优化的检索头自动识别方法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-46.jpg" alt="Slide 46：DuoAttention 可训练门控混合注意力结构与蒸馏、稀疏正则化目标函数" loading="lazy" /><figcaption>Slide 46：DuoAttention 可训练门控混合注意力结构与蒸馏、稀疏正则化目标函数</figcaption></figure>
+<p><strong>基于优化的检索头识别：高效且精准地识别检索头</strong>（Optimization-Based Identification of Retrieval Heads: Efficiently and Accurately identify Retrieval Heads）</p>
+<ul>
+<li><strong>挑战</strong>（Challenge）：精准识别哪些注意力头对长上下文处理至关重要十分困难。</li>
+<li><strong>基于优化的方法</strong>（Optimization-Based Approach）：
+<ul>
+<li>为每个 KV 注意力头分配一个<strong>可训练的门控值</strong> $\alpha$（trainable gate value，$\alpha_{i,j} \in [0, 1]$，初始化为 1，同时冻结原 LLM 全部参数）。</li>
+<li>门控值将全注意力与流式注意力的输出线性混合，使模型自动学习哪些注意力头必须保留全注意力。</li>
+<li>通过最小化与全注意力模型输出隐藏状态之间的偏差来维持精度，同时施加 $L_1$ 稀疏正则化鼓励更多头退化为流式头。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧数学公式（完整转录）</strong>：</p>
 <p>\[\text{attn}_{i,j} = \alpha_{i,j} \cdot \text{full\_attn} + (1 - \alpha_{i,j}) \cdot \text{streaming\_attn}\]</p>
-<p>其中：</p>
-<p>\[\text{full\_attn} = \text{softmax}(QK^\top \odot M_{\text{causal}})V, \qquad \text{streaming\_attn} = \text{softmax}(QK^\top \odot M_{\text{streaming}})V\]</p>
-<p>训练目标由<strong>输出隐状态蒸馏损失</strong>与 <strong>$L_1$ 稀疏正则项</strong>组成（模型原始权重全部冻结，仅优化门控值 $\alpha$）：</p>
-<p>\[\mathcal{L}_{\text{distill}} = \frac{1}{N} \sum_{i=1}^{N} \sum_{j=T-l+1}^{T} \left( H_{\text{full}}^{(i)}[j] - H_{\text{mixed}}^{(i)}[j] \right)^2\]</p>
+<p>\[\text{full\_attn} = \text{softmax}(\mathbf{Q}\mathbf{K}^\top \odot \mathbf{M}_{\text{causal}})\mathbf{V}, \qquad \text{streaming\_attn} = \text{softmax}(\mathbf{Q}\mathbf{K}^\top \odot \mathbf{M}_{\text{streaming}})\mathbf{V}\]</p>
+<p>蒸馏损失 $\mathcal{L}_{\text{distill}}$（仅在总长度为 $T$ 的输入最后 $l$ 个密钥召回 token 上计算最后一层隐藏状态的 $L_2$ 误差）：</p>
+<p>\[\mathcal{L}_{\text{distill}} = \frac{1}{N} \sum_{i=1}^{N} \sum_{j=T-l+1}^{T} \left(\mathbf{H}_{\text{full}}^{(i)}[j] - \mathbf{H}_{\text{mixed}}^{(i)}[j]\right)^2\]</p>
+<p>稀疏正则化损失 $\mathcal{L}_{\text{reg}}$（Lasso $L_1$ 正则）与总目标函数（实验中超参数 $\lambda = 0.05$）：</p>
 <p>\[\mathcal{L}_{\text{reg}} = \sum_{i=1}^{L} \sum_{j=1}^{H} |\alpha_{i,j}|, \qquad \mathcal{L} = \mathcal{L}_{\text{distill}} + \lambda \mathcal{L}_{\text{reg}}\]</p>
+<p><strong>左侧图示说明</strong>：在检索头识别阶段，单个注意力头并行计算 Full Attention（乘以带火焰可训练权重 $\alpha$）与 Streaming Attention（乘以 $1-\alpha$），相加融合后乘以 $V$；由于原模型权重完全冻结，可训练参数量仅为层数 $\times$ KV 头数。</p>
+<hr>
+<h3 id="slide-47-利用合成数据聚焦识别长上下文检索能力">Slide 47 · 利用合成数据聚焦识别长上下文检索能力</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-47.jpg" alt="Slide 47：十密钥长上下文合成训练样本结构与四个模型优化后的门控值热力图" loading="lazy" /><figcaption>Slide 47：十密钥长上下文合成训练样本结构与四个模型优化后的门控值热力图</figcaption></figure>
+<p><strong>基于优化的检索头识别：利用合成数据聚焦大语言模型的检索能力</strong>（Using Synthetic Data to Focus on LLMs' Retrieval Ability）</p>
 <ul>
-<li><strong>合成检索训练数据（Slide 47）</strong>：在超长故事文本中嵌入 10 段长度各为 32 词的随机密钥（Passkeys），在文末要求模型依次复述这 10 段密钥，并仅在最后的密钥复述区段（长度为 $l$）计算蒸馏损失 $\mathcal{L}_{\text{distill}}$，从而专门凸显负责长程检索的注意力头。</li>
-<li><strong>极低训练开销</strong>：仅需优化约 ~1K 个标量门控参数（例如 Llama-2-7B 为 $32\text{ 层} \times 32\text{ 头} = 1024$ 个参数），在 8 张 A100 GPU 上数小时内即可完成。</li>
+<li><strong>合成数据集</strong>（Synthetic Dataset）：
+<ul>
+<li>在超长文本上下文中随机嵌入 <strong>10 个密钥序列</strong>（ten passkeys，每个长度 32 个词）。</li>
+<li>要求大语言模型在文末召回全部密钥，从而强监督识别哪些注意力头对长程信息检索不可或缺（仅靠自然语言建模损失时，大多数 token 仅靠局部上下文即可预测，长程监督信号过于稀疏）。</li>
 </ul>
-<h4>部署优化：二值化、头重排与分块预填充（Chunked Pre-filling）</h4>
+</li>
+<li><strong>训练效率</strong>（Efficiency）：
+<ul>
+<li>仅需训练约 <strong>1K 个门控标量值</strong>（例如 Llama-2-7B 共 $32 \text{ 层} \times 32 \text{ 头} = 1024$ 个参数）。</li>
+<li>整个识别过程在 <strong>8 张 A100 GPU 上仅需数小时</strong>即可完成。</li>
+</ul>
+</li>
+</ul>
+<p><strong>图示说明</strong>：</p>
+<ul>
+<li><strong>左图（Training Sample 合成样本格式）</strong>：在一本极长故事书（<em>This is a very long story book<em>）的大量长段落之间，随机插入十段类似 <code>Remember this sequence of words, it's the first passkey to the vault: lima zulu ... golf papa</code>（32 words）至 <code>tenth passkey ... xray echo ... mike kilo</code> 的内容；文末提问 <code>Based on the content of the book, what are the passkeys to the vault?</code>，并仅在红框标出的答案召回区域（<code>First Passkey: ... Tenth Passkey: ...</code>）上计算蒸馏损失（</em>compute distillation loss</em>）。</li>
+<li><strong>右图（优化收敛后的门控值 $\alpha$ 热力图，红=1.0 检索头，蓝=0.0 流式头）</strong>：展示了 <strong>Llama-2-7B</strong>（32×32，MHA）、<strong>Mistral-7B</strong>（32×8，GQA）、<strong>Llama-3-8B</strong>（32×8，GQA）和 <strong>Llama-3-70B</strong>（80×8，GQA）的识别结果。可以清晰看出：采用 MHA 的 Llama-2-7B 存在大量蓝色流式头（仅约 25% 为高权重检索头）；而采用 GQA 的模型由于多个 Q 头共享同一组 KV 头，KV 头本身更紧凑，检索头占比相对更高（约 50%）。</li>
+</ul>
+<hr>
+<h3 id="slide-48-使用-duoattention-部署大语言模型二值化与重排">Slide 48 · 使用 DuoAttention 部署大语言模型：二值化与重排</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-48.jpg" alt="Slide 48：DuoAttention 部署阶段的门控二值化与注意力头重排示意图" loading="lazy" /><figcaption>Slide 48：DuoAttention 部署阶段的门控二值化与注意力头重排示意图</figcaption></figure>
+<p><strong>使用 DuoAttention 部署大语言模型</strong>（Deploying LLMs with DuoAttention）</p>
+<ul>
+<li><strong>注意力二值化</strong>（Binarizing Attention）：部署前，根据预设阈值 $\tau$ 将训练好的连续门控值 $\alpha$ 二值化，将每个注意力头明确划分为<strong>检索头</strong>（$\alpha > \tau$，走 Full Attention）或<strong>流式头</strong>（$\alpha \le \tau$，走 Streaming Attention）。</li>
+<li><strong>重排注意力头</strong>（Reordering Attention Heads）：
+<ul>
+<li>部署前对模型做离线预处理，按头类型重新排列 Query、Key、Value 投影矩阵的输出通道顺序，使检索头与流式头分别聚集为两个<strong>连续的簇</strong>（distinct, consecutive clusters）。</li>
+<li>这样做可以用高效的<strong>连续切片与拼接</strong>（slicing and concatenation）管理两类头的 KV Cache，彻底避免高开销的离散 scatter / gather 访存操作，显著提升推理速度。</li>
+</ul>
+</li>
+</ul>
+<p><strong>下方图示说明</strong>：左侧为部署期路由图（$\alpha > \tau$ 走 Full Attention，$\alpha \le \tau$ 走 Streaming Attention）；右侧再次对照 Llama-2-7B、Mistral-7B、Llama-3-8B 与 Llama-3-70B 的头分布热力图，说明原始层内检索头与流式头交错分布，因此重排聚簇对硬件高效执行至关重要。</p>
+<hr>
+<h3 id="slide-49-duoattention-的解码与分块预填充chunked-pre-filling">Slide 49 · DuoAttention 的解码与分块预填充（Chunked Pre-filling）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-49.jpg" alt="Slide 49：DuoAttention 解码阶段双缓存机制与流式头分块预填充掩码复杂度图" loading="lazy" /><figcaption>Slide 49：DuoAttention 解码阶段双缓存机制与流式头分块预填充掩码复杂度图</figcaption></figure>
+<p><strong>DuoAttention 的解码与分块预填充</strong>（Decoding and Chunked Pre-filling of DuoAttention）</p>
+<p><strong>左侧：解码阶段（Decoding）</strong></p>
+<ul>
+<li><strong>两套独立 KV Cache</strong>（Two KV Caches）：
+<ul>
+<li><strong>检索头</strong>（Retrieval Head）：存储所有历史 token（如解码 Token 4、5、6 时完整保留 <code>0..4</code>、<code>0..5</code>、<code>0..6</code>）。</li>
+<li><strong>流式头</strong>（Streaming Head）：仅存储注意力汇聚 token 与近期 token（恒定显存，如始终仅保留 <code>0</code> 与最近 3 个 token）。</li>
+</ul>
+</li>
+<li><strong>计算流程</strong>（Computation）：
+<ul>
+<li>将 Q、K、V 沿重排后的头维度切分为检索头组与流式头组分别计算注意力；</li>
+<li>将两类头的输出拼接后再送入最终输出投影层（Output Projection）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧：流式头中的分块预填充（Chunked Pre-filling in Streaming Heads）</strong></p>
+<ul>
+<li><strong>分块预填充</strong>将超长输入序列切分为固定长度 $K$ 的块（如图中 16 个 token 按块大小 $K=4$ 划分为 Chunk 1 至 Chunk 4，黄色为 1 个 Attention Sink，蓝色为 2 个 Recent Tokens，红色为当前块 Incoming Tokens，灰色为 Unattended）。</li>
+<li>每完成一个块的预填充后，流式头的 KV Cache 仅保留汇聚 token 与最近窗口 token，丢弃其余中间块。</li>
+<li><strong>流式头预填充复杂度显著降低</strong>：
+<ul>
+<li><strong>时间复杂度</strong>：从 $O(L^2)$ 降至 <strong>$O(LK)$</strong>；</li>
+<li><strong>显存复杂度</strong>：从 $O(L)$ 降至 <strong>$O(K)$</strong>；</li>
+<li>其中 $L$ 为序列总长度，$K$ 为预填充块大小（chunk size）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-50-长上下文精度基准测试结果niah-与-longbench">Slide 50 · 长上下文精度基准测试结果：NIAH 与 LongBench</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-50.jpg" alt="Slide 50：DuoAttention 在 NIAH 热力图与 14 个 LongBench 子任务上的精度对比" loading="lazy" /><figcaption>Slide 50：DuoAttention 在 NIAH 热力图与 14 个 LongBench 子任务上的精度对比</figcaption></figure>
+<p><strong>精度基准测试结果：长上下文基准——大海捞针与 LongBench</strong>（Results on Accuracy Benchmarks — Long-Context Benchmarks: Needle-in-a-Haystack and LongBench）</p>
+<ul>
+<li><strong>大海捞针测试（Needle-in-a-Haystack）</strong>：
+<ul>
+<li>上排：<strong>Llama-2-7B-32K-Instruct（MHA，2K–32K）</strong>，对比 Full Attention、<code>H2O 25%</code>、<code>StreamingLLM 25%</code>、<code>TOVA 25%</code>、<code>FastGen ≥25%</code> 与 <strong><code>DuoAttention 25%</code></strong>；</li>
+<li>下排：<strong>Llama-3-8B-Instruct-1048K（GQA，80K–1048K）</strong>，对比 Full Attention、<code>H2O 50%</code>、<code>StreamingLLM 50%</code>、<code>TOVA 50%</code>、<code>FastGen ≥50%</code> 与 <strong><code>DuoAttention 50%</code></strong>。</li>
+<li><strong>结果</strong>：四种传统压缩基线均出现大面积红橙色召回失败，而 DuoAttention 仅用 25%（MHA）/ 50%（GQA）的全注意力比例即实现与 Full Attention 几乎一致的全绿召回率。</li>
+</ul>
+</li>
+<li><strong>LongBench 评测（下方 14 项子任务折线图，模型 Llama-3-8B-1048K，横轴为 KV Cache Budget 从 0.25 到 1.0）</strong>：
+<ul>
+<li>覆盖 DuReader、GovReport、HotpotQA、MultiNews、MultiFieldQA-EN、MultiFieldQA-ZH、Musique、PassageRetrieval-EN、PassageRetrieval-ZH、Qasper、QMSum、SamSum、TREC 与 TriviaQA 全部 14 项任务。</li>
+<li>在几乎所有任务和 KV 预算下，<strong>DuoAttention</strong>（红色粗线）均大幅领先 H2O（蓝）、StreamingLLM（橙）和 TOVA（绿），在 50% 甚至更低预算下即追平 Full Attention 虚线基线。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-51-短上下文通用能力评测mbppmmlu-与-mt-bench">Slide 51 · 短上下文通用能力评测：MBPP、MMLU 与 MT-Bench</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-51.jpg" alt="Slide 51：DuoAttention 在 MBPP、MMLU、MT-Bench 上的折线图 Figure 8 与 Llama-3-70B 对比表 Table 1" loading="lazy" /><figcaption>Slide 51：DuoAttention 在 MBPP、MMLU、MT-Bench 上的折线图 Figure 8 与 Llama-3-70B 对比表 Table 1</figcaption></figure>
+<p><strong>精度基准测试结果：短上下文基准——MBPP、MMLU 与 MT-Bench</strong>（Short-Context Benchmarks: MBPP, MMLU, and MT-Bench）</p>
+<ul>
+<li><strong>核心结论</strong>：<strong>DuoAttention 不会损害大语言模型的其他通用能力</strong>（DuoAttention doesn't harm LLMs' other general abilities）。</li>
+</ul>
+<p><strong>左下 Figure 8</strong>：展示 Llama-2-7B（上排）与 Llama-3-8B（下排）在 MBPP（代码生成）、MMLU（综合知识）和 MT-Bench（多轮对话指令遵循）三项基准上随 KV Cache Budget（0.2–1.0）变化的得分曲线，DuoAttention（红线）始终处于最高位且紧贴 Full 基线，而 H2O、TOVA、StreamingLLM 在低预算下显著掉点。</p>
+<p><strong>右侧 Table 1：Llama-3-70B 在短上下文基准上的评测结果</strong>（<em>Table 1: Llama-3-70B results on short benchmarks</em>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方法</th>
+<th style="text-align:center">KV 预算（Budget）</th>
+<th style="text-align:center">MMLU</th>
+<th style="text-align:center">MBPP</th>
+<th style="text-align:center">MT-Bench（MT-B）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Full</strong></td>
+<td style="text-align:center">100%</td>
+<td style="text-align:center">79.38%</td>
+<td style="text-align:center">47.85%</td>
+<td style="text-align:center">8.93</td>
+</tr>
+<tr>
+<td style="text-align:left">H2O</td>
+<td style="text-align:center">50%</td>
+<td style="text-align:center">79.26%</td>
+<td style="text-align:center">32.12%</td>
+<td style="text-align:center">7.16</td>
+</tr>
+<tr>
+<td style="text-align:left">TOVA</td>
+<td style="text-align:center">50%</td>
+<td style="text-align:center">79.15%</td>
+<td style="text-align:center">36.09%</td>
+<td style="text-align:center">7.96</td>
+</tr>
+<tr>
+<td style="text-align:left">SLLM（StreamingLLM）</td>
+<td style="text-align:center">50%</td>
+<td style="text-align:center">77.46%</td>
+<td style="text-align:center">5.57%</td>
+<td style="text-align:center">5.41</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>DuoAttn</strong></td>
+<td style="text-align:center"><strong>50%</strong></td>
+<td style="text-align:center"><strong>79.35%</strong></td>
+<td style="text-align:center"><strong>47.09%</strong></td>
+<td style="text-align:center"><strong>9.14</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><em>可见在 50% KV 预算下，SLLM 在代码任务 MBPP 上暴跌至 5.57%，H2O/TOVA 跌至 32%–36%，唯独 DuoAttn 几乎无损保持 47.09% 并在 MT-Bench 达到 9.14。</em></p>
+<hr>
+<h3 id="slide-52-解码阶段显存与延迟改善">Slide 52 · 解码阶段显存与延迟改善</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-52.jpg" alt="Slide 52：Llama-2-7B MHA 25% 与 Llama-3-8B GQA 50% 解码阶段延迟与显存对比柱状图" loading="lazy" /><figcaption>Slide 52：Llama-2-7B MHA 25% 与 Llama-3-8B GQA 50% 解码阶段延迟与显存对比柱状图</figcaption></figure>
+<p><strong>解码阶段显存与延迟改善</strong>（Decoding Memory and Latency Improvements）</p>
+<ul>
+<li>DuoAttention 在解码阶段可实现高达 <strong>2.45×（MHA）</strong> 和 <strong>1.65×（GQA）</strong> 的显存降低，以及高达 <strong>2.13×（MHA）</strong> 和 <strong>1.5×（GQA）</strong> 的每 token 解码延迟加速。</li>
+</ul>
+<p><strong>柱状图关键实测数据对比</strong>：</p>
+<ul>
+<li><strong>左图：Llama-2-7B（MHA，25% 检索头比例），上下文 20K–200K</strong>：
+<ul>
+<li>Full Attention 在 <strong>140K</strong> 即发生 OOM（200K 理论需 110 GB 显存、75 ms 延迟）；</li>
+<li>DuoAttention 在 120K 显存从 71 GB 降至 <strong>29 GB</strong>（2.45× 节省），延迟从 51 ms 降至 <strong>24 ms</strong>（2.13× 加速）；在 200K 下依然仅需 <strong>39 GB</strong> 显存与 <strong>30 ms</strong> 延迟。</li>
+</ul>
+</li>
+<li><strong>右图：Llama-3-8B（GQA，50% 检索头比例），上下文 100K–1M</strong>：
+<ul>
+<li>Full Attention 在 <strong>600K</strong> 即发生 OOM（1M 理论需 137 GB 显存、92 ms 延迟）；</li>
+<li>DuoAttention 在 500K 显存从 76 GB 降至 <strong>46 GB</strong>（1.65× 节省），延迟从 54 ms 降至 <strong>36 ms</strong>（1.50× 加速）；在 <strong>1M</strong> 长度下单卡可完整运行，仅占 <strong>76 GB</strong> 显存与 <strong>55 ms</strong> 延迟。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-53-预填充阶段显存与延迟改善">Slide 53 · 预填充阶段显存与延迟改善</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-53.jpg" alt="Slide 53：Llama-2-7B 100K 与 Llama-3-8B 320K 预填充阶段随分块大小变化的延迟和显存对比图" loading="lazy" /><figcaption>Slide 53：Llama-2-7B 100K 与 Llama-3-8B 320K 预填充阶段随分块大小变化的延迟和显存对比图</figcaption></figure>
+<p><strong>预填充阶段显存与延迟改善</strong>（Pre-filling Memory and Latency Improvements）</p>
+<ul>
+<li>DuoAttention 在预填充阶段可实现高达 <strong>1.73×（MHA）</strong> 和 <strong>1.63×（GQA）</strong> 的延迟降低，以及高达 <strong>2.38×（MHA）</strong> 和 <strong>1.53×（GQA）</strong> 的显存节省。</li>
+</ul>
+<p><strong>柱状图关键实测数据（横轴为 Pre-filling Chunk Size 分块大小）</strong>：</p>
+<ul>
+<li><strong>左图：Llama-2-7B（MHA 25%），预填充 100K 上下文（分块大小 10K–100K）</strong>：
+<ul>
+<li>在 10K 分块下，预填充总耗时从 19 s 降至 <strong>11 s</strong>（1.73× 加速），显存从 62 GB 降至 <strong>26 GB</strong>（2.38× 节省）；</li>
+<li>随分块增大至 100K，延迟从 11 s 增至 19 s，显存从 26 GB 缓升至 34 GB（全注意力为 71 GB），体现较小分块下分块预填充对流式头的巨大收益。</li>
+</ul>
+</li>
+<li><strong>右图：Llama-3-8B（GQA 50%），预填充 320K 上下文（分块大小 32K–320K）</strong>：
+<ul>
+<li>在 32K 分块下，预填充总耗时从 152 s 降至 <strong>93 s</strong>（1.63× 加速），显存从 58 GB 降至 <strong>38 GB</strong>（1.53× 节省）；</li>
+<li>当分块大小达到 <strong>224K–320K</strong> 时，Full Attention 发生 <strong>OOM</strong>，而 DuoAttention 全程可正常运行（320K 分块下为 70 GB 显存、156 s）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-54-与-kv-cache-量化正交叠加单张-a100-支撑-330-万-token">Slide 54 · 与 KV Cache 量化正交叠加：单张 A100 支撑 330 万 Token</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-54.jpg" alt="Slide 54：单张 A100 GPU 叠加权重量化、4-bit KV 量化与 DuoAttention 后最大上下文长度柱状图" loading="lazy" /><figcaption>Slide 54：单张 A100 GPU 叠加权重量化、4-bit KV 量化与 DuoAttention 后最大上下文长度柱状图</figcaption></figure>
+<p><strong>结合 KV Cache 量化：突破显存受限设备的上下文长度极限</strong>（Combination with KV Cache Quantization: Pushing the Limits of Context Length on Memory-constrained Devices）</p>
+<ul>
+<li>将 DuoAttention 与 <strong>4-bit KV Cache 量化</strong>相结合，单张 A100 GPU 可处理高达 <strong>330 万（3.3 million）tokens</strong> 的上下文。</li>
+</ul>
+<p><strong>柱状图阶梯式上下文容量跃升（纵轴 <code>#Tokens (million)</code>）</strong>：</p>
 <ol>
-<li><strong>门控二值化（Binarizing Attention）</strong>：部署时根据阈值 $\tau$ 将训练好的 $\alpha$ 二值化：$\alpha > \tau$ 判定为检索头（使用 Full Attention 与全量 KV Cache），$\alpha \le \tau$ 判定为流式头（使用 Streaming Attention 与常数长度 KV Cache）。</li>
-<li><strong>注意力头重排（Reordering Attention Heads）</strong>：离线重排每一层的投影权重顺序，将所有检索头聚为一簇、所有流式头聚为另一簇。推理时即可通过连续切片（Slicing）和拼接（Concatenation）分别操作两类 KV Cache，消除非连续访存与 Gather/Scatter 开销。</li>
+<li><strong>FP16 原始基线</strong>：<strong>0.52M</strong> tokens；</li>
+<li><strong><code>+ 8-bit Weight</code> 与 <code>4-bit KV</code> 量化</strong>：跃升至 <strong>1.84M</strong> tokens（提升 3.54×）；</li>
+<li><strong><code>+ DuoAttention</code>（正交叠加）</strong>：进一步跃升至 <strong>3.30M</strong> tokens（相比 FP16 基线总计扩展 <strong>6.35×</strong>）。</li>
 </ol>
-<figure class="book-figure"><img src="../assets/images/lec15_s48.png" alt="DuoAttention 部署期门控二值化与注意力头聚类重排：左侧为推理部署路由图，根据门控阈值判断为 Full Attention（检索头）或 Streaming Attention（流式头）；右侧展示 Llama-2-7B、Mistral-7B、Llama-3-8B 与 Llama-3-70B 各层各头训练所得的门控值热力图（红色高值代表检索头，蓝色低值代表流式头）。" loading="lazy" /><figcaption>DuoAttention 部署期门控二值化与注意力头聚类重排：左侧为推理部署路由图，根据门控阈值判断为 Full Attention（检索头）或 Streaming Attention（流式头）；右侧展示 Llama-2-7B、Mistral-7B、Llama-3-8B 与 Llama-3-70B 各层各头训练所得的门控值热力图（红色高值代表检索头，蓝色低值代表流式头）。</figcaption></figure>
-<ol start="3">
-<li><strong>解码与分块预填充（Chunked Pre-filling，Slide 49）</strong>：
+<hr>
+<h2 id="五quest查询感知稀疏注意力slides-5567">五、Quest：查询感知稀疏注意力（Slides 55–67）</h2>
+<h3 id="slide-55-进度提示quest查询感知稀疏性">Slide 55 · 进度提示：Quest——查询感知稀疏性</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-55.jpg" alt="Slide 55：进入 3.4 节——Quest 查询感知稀疏性" loading="lazy" /><figcaption>Slide 55：进入 3.4 节——Quest 查询感知稀疏性</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
 <ul>
-<li><strong>解码阶段</strong>：系统维护两份独立的 KV Cache（检索头全量缓存、流式头仅存 Sink + Recent 常数缓存）。每步将 $Q, K, V$ 按头簇拆分后分别计算，最后拼接输出进入输出投影层；</li>
-<li><strong>分块预填充阶段</strong>：将长度为 $L$ 的超长提示词切分为固定大小 $K$ 的连续分块（Chunks）。对流式头而言，每处理完一个分块即丢弃中间旧 KV、仅保留 Sink 与最近局部窗口，从而将流式头预填充的<strong>时间复杂度从 $O(L^2)$ 降至 $O(LK)$</strong>，<strong>显存复杂度从 $O(L)$ 降至 $O(K)$</strong>。</li>
+<li><strong>3. 高效注意力机制</strong>（Efficient Attention Mechanisms）
+<ul>
+<li><strong>3.4 Quest：查询感知稀疏性</strong>（Quest: Query-Aware Sparsity）</li>
 </ul>
 </li>
-</ol>
-<h4>评测与性能收益（Slides 50–54）</h4>
-<ul>
-<li><strong>精度保持</strong>：在长上下文基准（NIAH、LongBench）以及短上下文通用基准（MBPP、MMLU、MT-Bench）上，DuoAttention 均保持与全注意力几乎一致的精度，不损害模型通用能力。</li>
-<li><strong>解码阶段收益（Slide 52）</strong>：
-<ul>
-<li>显存降低最高达 <strong>2.45×（MHA，如 Llama-2-7B 25% 检索头）</strong> 与 <strong>1.65×（GQA，如 Llama-3-8B 50% 检索头）</strong>；</li>
-<li>解码延迟加速最高达 <strong>2.13×（MHA）</strong> 与 <strong>1.5×（GQA）</strong>；例如 Llama-3-8B 在 1M 上下文下显存由 137 GB（OOM）降至 <strong>76 GB</strong>，单 token 延迟由 92 ms 降至 <strong>55 ms</strong>；Llama-2-7B 在 200K 上下文下显存由 110 GB（OOM）降至 <strong>39 GB</strong>，延迟由 75 ms 降至 <strong>30 ms</strong>。</li>
 </ul>
-</li>
-<li><strong>预填充阶段收益（Slide 53）</strong>：
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-56-回顾-spatten基于历史注意力累积和的稀疏剪枝">Slide 56 · 回顾 SpAtten：基于历史注意力累积和的稀疏剪枝</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-56.jpg" alt="Slide 56：SpAtten 按列纵向累加历史注意力分数并剪除低分 token 的示意图" loading="lazy" /><figcaption>Slide 56：SpAtten 按列纵向累加历史注意力分数并剪除低分 token 的示意图</figcaption></figure>
+<p><strong>SpAtten：稀疏注意力</strong>（SpAtten: Sparse Attention）</p>
 <ul>
-<li>预填充延迟降低最高达 <strong>1.73×（MHA，100K 上下文）</strong> 与 <strong>1.63×（GQA，320K 上下文）</strong>；</li>
-<li>预填充显存降低最高达 <strong>2.38×（MHA）</strong> 与 <strong>1.53×（GQA）</strong>。</li>
+<li>SpAtten 通过统计每个 token 的<strong>历史注意力分数之和</strong>来决定丢弃哪些 token。</li>
+<li>累积注意力分数较小的 token 会被直接剪除（pruned away）。</li>
 </ul>
-</li>
-<li><strong>结合量化冲击单卡极限（Slide 54）</strong>：在单张 80GB A100 GPU 上，原生全注意力最大支持 <strong>0.52M tokens</strong>；开启 DuoAttention 后提升至 <strong>1.84M tokens</strong>；进一步叠加 <strong>8-bit 权重量化 + 4-bit KV Cache 量化</strong> 后，单卡即可支撑高达 <strong>3.30M（330 万）tokens</strong> 的上下文！</li>
+<p><strong>图示说明</strong>：</p>
+<ul>
+<li>以句子 <code>&quot;I bet the video game is a lot more fun than the film .&quot;</code> 为例展示注意力概率矩阵（每行是一组归一化概率分布，行和为 1）。</li>
+<li>右侧纵向箭头表示按列垂直累加（<em>Accumulate vertically</em>）：将当前层的列和累加到先前层的累积 token 重要性分数上。</li>
+<li>底部各列累积得分：<code>I</code> (0.4)、<code>bet</code> (1.0)、<code>the</code> (0.3)、<code>video</code> (1.2)、<code>game</code> (1.7)、<code>is</code> (1.0)、<code>a</code> (0.4)、<code>lot</code> (1.8)、<code>more</code> (0.6)、<code>fun</code> (1.9)、<code>than</code> (1.4)、<code>the</code> (0.3)、<code>film</code> (0.9)、<code>.</code> (0.4)。得分最低的虚线标注列（<code>I</code>、<code>the</code>、<code>a</code>、<code>the</code>、<code>.</code>）会被永久剪除。</li>
+</ul>
+<p><strong>文献出处</strong>：<em>SpAtten: Efficient Sparse Attention Architecture with Cascade Token and Head Pruning</em>, HPCA'21</p>
+<hr>
+<h3 id="slide-57-既有-kv-cache-驱逐方法的根本局限">Slide 57 · 既有 KV Cache 驱逐方法的根本局限</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-57.jpg" alt="Slide 57：稠密注意力、查询无关稀疏与查询感知稀疏三者机制和精度对比图" loading="lazy" /><figcaption>Slide 57：稠密注意力、查询无关稀疏与查询感知稀疏三者机制和精度对比图</figcaption></figure>
+<p><strong>既有方法的局限性</strong>（The Limits of Previous Methods）</p>
+<ul>
+<li>此前大量工作致力于压缩 KV Cache 容量，以加速注意力计算并降低显存占用。</li>
+<li>这些方法仅依据<strong>历史信息或当前状态</strong>决定丢弃哪些 KV Cache；但<strong>被丢弃的 token 可能对未来的查询 token 至关重要</strong>（discarded tokens might be important for future tokens），从而造成关键信息永久丢失。</li>
+</ul>
+<p><strong>下方三种范式对比图</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">范式</th>
+<th style="text-align:left">机制说明</th>
+<th style="text-align:center">每步复杂度</th>
+<th style="text-align:center">长程召回准确率</th>
+<th style="text-align:left">核心特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>(a) 稠密注意力</strong>（Dense Attention）</td>
+<td style="text-align:left">保留全部上下文 token</td>
+<td style="text-align:center">$O(T)\ \times$</td>
+<td style="text-align:center"><strong>100%</strong> $\checkmark$</td>
+<td style="text-align:left">访存与计算开销随长度 $T$ 线性膨胀</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>(b) 查询无关稀疏</strong>（Query-Agnostic Sparsity：StreamingLLM, $H_2O$ 等）</td>
+<td style="text-align:left">基于<strong>过去信息</strong>（past information）永久驱逐 token</td>
+<td style="text-align:center">$O(L)\ \checkmark$</td>
+<td style="text-align:center"><strong>2%</strong> $\times$</td>
+<td style="text-align:left">一旦某个 token 被驱逐，便再也无法被关注</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>(c) 查询感知稀疏</strong>（Query-Aware Sparsity，Quest）</td>
+<td style="text-align:left">保留全部 KV Cache，依据<strong>当前查询 token</strong>（current tokens）动态选择访问子集</td>
+<td style="text-align:center">$O(L)\ \checkmark$</td>
+<td style="text-align:center"><strong>100%</strong> $\checkmark$</td>
+<td style="text-align:left">当前未选中的 token 仍可被未来的查询关注</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-58-token-重要性的动态性与查询依赖性示例">Slide 58 · Token 重要性的动态性与查询依赖性示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-58.jpg" alt="Slide 58：序列 &lt;s&gt; A is B . C is D . A is 的注意力矩阵展示 token B 的动态关键性" loading="lazy" /><figcaption>Slide 58：序列 <s> A is B . C is D . A is 的注意力矩阵展示 token B 的动态关键性</figcaption></figure>
+<p><strong>既有方法的局限性</strong>（The Limits of Previous Methods）</p>
+<ul>
+<li><strong>token 的关键性是动态变化的，且高度依赖于当前查询向量 $Q$</strong>（The criticality of the tokens is dynamic and highly dependent on the query vector Q）。</li>
+<li><strong>示例</strong>：对于序列 <code>&lt;s&gt; A is B . C is D . A is</code>，当生成到最后的查询词 <code>'is'</code> 时，前文的 token <code>'B'</code> 至关重要，因此获得了很高的注意力分数；然而，在最后一个 <code>'is'</code> 出现之前，<code>'B'</code> 对此前的所有查询都不重要，历史注意力分数极低。</li>
+</ul>
+<p><strong>热力图说明</strong>：红色虚线框标出第 4 列（对应 Key <code>'B'</code>）：</p>
+<ul>
+<li>在前面几行（如查询 <code>'D'</code> 所在行，红叉 $\times$ 标注 <em>Token 'B' was not critical</em>），该列几乎全为深蓝色（注意力分数趋近 0），若按历史累积分数剪枝方法，<code>'B'</code> 必然已被提前丢弃；</li>
+<li>直到最后一行查询 <code>'is'</code>（绿勾 $\checkmark$ 标注 <em>Token 'B' is critical now</em>），<code>'B'</code> 对应的格子才突然变亮，成为决定输出正确答案的核心依据。</li>
 </ul>
 <hr>
-<h3 id="34-quest查询感知稀疏注意力query-aware-sparsity">3.4 Quest：查询感知稀疏注意力（Query-Aware Sparsity）</h3>
-<h4>既往永久驱逐类方法的局限</h4>
-<p>以 <strong>SpAtten</strong>（HPCA'21，根据历史累计注意力分数剪枝 token）以及 TOVA 等为代表的 KV Cache 压缩方法，依据历史或当前状态永久丢弃部分 KV。然而：</p>
+<h3 id="slide-59-quest查询感知页级稀疏注意力机制">Slide 59 · Quest：查询感知页级稀疏注意力机制</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-59.jpg" alt="Slide 59：Quest 两阶段算法架构图（页级极值统计、上界估计 Top-K 筛选与稀疏注意力计算）" loading="lazy" /><figcaption>Slide 59：Quest 两阶段算法架构图（页级极值统计、上界估计 Top-K 筛选与稀疏注意力计算）</figcaption></figure>
+<p><strong>Quest：在注意力中利用查询感知稀疏性</strong>（Quest: Using Query-aware Sparsity in Attention）</p>
 <ul>
-<li><strong>Token 的重要性是动态的且高度依赖于当前查询向量 $Q$</strong>（Slide 57–58）。</li>
-<li>举例：在前文语境中，token <code>'B'</code> 对之前的所有查询都不重要（累计历史注意力分数极低），但当生成到结尾的查询词 <code>'is'</code> 时，<code>'B'</code> 骤然成为最关键的召回目标。若之前基于历史分数将其永久驱逐，模型将不可逆地丢失关键信息。</li>
+<li><strong>核心思想</strong>（Key Idea）：<strong>在显存中保留全部 KV Cache</strong>（preserve all KV cache），通过将每步注意力计算时从 HBM 搬运的数据量从整个 KV Cache 缩减为动态选出的<strong>恒定 $K$ 个页面（pages）</strong>，大幅加速访存受限的解码推理。</li>
 </ul>
-<h4>Quest 核心思想：保留全量 KV，按页动态估算上界</h4>
-<p><strong>Quest</strong>（Tang et al., ICML 2024）改变思路：<strong>保留显存中的全部 KV Cache 不做永久丢弃</strong>，而是将 KV Cache 组织为固定大小的<strong>页（Pages）</strong>。在每次解码访存成为瓶颈时，通过轻量级的<strong>查询感知（Query-Aware）上界估算</strong>，动态挑出最重要的常数个 Top-$K$ 页面加载到片上计算，从而大幅削减 HBM 带宽搬运量。</p>
+<p><strong>Quest 两阶段流程图详细说明</strong>：</p>
 <ul>
-<li><strong>页内注意力上界估算（Slide 60）</strong>：为了不遗漏关键 token，理想情况下应选中包含最高注意力权重 token 的页面。Quest 为每个页面维护每个通道维度的极值统计量（$k_{\max}[i]$ 与 $k_{\min}[i]$），并利用逐通道最大乘积和作为页内最高内积的上界近似：
-\[\max_{k \in \text{Page}} (q \cdot k) \le \sum_{i=1}^{d} \max\left(q[i] \cdot k_{\max}[i],\; q[i] \cdot k_{\min}[i]\right)\]
-该上界计算仅需读取极小的页级元数据，选出 Top-$K$ 页面后再对选中页面执行精确注意力计算。</li>
-</ul>
-<h4>Quest 精度与效率评测（Slides 61–67）</h4>
-<ul>
-<li><strong>NIAH 检索（Slide 61）</strong>：在 10K 长度的 LongChat-7b-v1.5-32k（仅用 64 token 预算）以及 100K 长度的 Yarn-Llama-2-7b-128k（仅用 1024 token 预算，约占总序列 <strong>1%</strong>）的密钥检索测试中，Quest 均达到近乎 100% 的召回精度。</li>
-<li><strong>超长语言建模与 LongBench（Slides 62–64）</strong>：在 PG19 上紧密贴合全量 KV 缓存困惑度；在 LongBench 六大任务（NarrativeQA、Qasper、MultiFieldQA、HotpotQA、GovReport、TriviaQA）上，Quest 仅用 <strong>2K token 预算</strong> 即可匹配 Full KV Cache，而其他驱逐类基线即便分配更大预算仍有显著掉点。</li>
-<li><strong>自注意力与端到端延迟加速（Slides 65–67）</strong>：
-<ul>
-<li><strong>自注意力耗时拆解（Criticality Estimation + Top-K Filtering + Approximate Attention）</strong>：在所有序列长度下显著超越 FlashInfer，32K 长度、2048 预算下实现最高 <strong>7.03×</strong>（不同配置下 8K 1.69×、16K 2.92×、32K 4.86×–7.03×）的自注意力算子加速；</li>
-<li><strong>端到端解码延迟</strong>：序列长度从 8K 增至 32K 时，Quest 延迟几乎保持平坦。在 30K–32K 长度、2048 预算下，FP16 权重推理加速 <strong>1.74×</strong>（36.8 ms $\to$ 20.7 ms），配合 4-bit AWQ 权重量化后端到端加速达 <strong>2.23×</strong>（29.6 ms $\to$ 12.8 ms）；</li>
-<li><strong>同等无损精度下的效率对比（Slide 67）</strong>：在 LongBench 上为达到无损精度，TOVA 等基线几乎需要接近全量的 KV Cache（5K–24K tokens），而 Quest 仅需 512–5120 tokens，因此在同等无损精度下比基线快 <strong>3.8×–4.54×</strong>。</li>
-</ul>
-</li>
-</ul>
-<hr>
-<h3 id="35-lserve统一长上下文稀疏注意力推理系统">3.5 LServe：统一长上下文稀疏注意力推理系统</h3>
-<p><strong>LServe</strong>（Yang et al., MLSys 2025）指出，以往的稀疏注意力方法各自为政，只能优化单一维度：</p>
-<ul>
-<li>MInference 仅加速预填充（Prefilling Dynamic Sparsity）；</li>
-<li>Quest 仅加速解码（Decoding Dynamic Sparsity）；</li>
-<li>DuoAttention 仅利用静态稀疏（Static Sparsity）节省显存与算力；</li>
-<li>KV Cache 量化仅压缩存储带宽。</li>
-</ul>
-<p>LServe 构建了一个<strong>统一稀疏注意力推理与内存管理系统</strong>，将<strong>静态稀疏（Streaming Heads）</strong>、<strong>动态稀疏（Page Pruning）</strong>与<strong>量化</strong>统一到 GPU 友好的 <strong>Block-Sparse Attention（块稀疏注意力）</strong>抽象中，在预填充速度、解码速度与显存节省三个维度上同时取得最优。</p>
-<h4>1. 统一混合块稀疏注意力与系统数据流（Slides 70–71）</h4>
-<ul>
-<li><strong>统一块稀疏抽象</strong>：所有稀疏模式均表达为块级掩码组合：
-<ul>
-<li><strong>(a) 通用块稀疏</strong>：Sink Blocks + Local Blocks + 动态选中的 Contextual History Pages；</li>
-<li><strong>(b) 流式块稀疏（Streaming）</strong>：仅保留 Sink Blocks 与 Local Blocks（预填充并行、解码串行）；</li>
-<li><strong>(c) 动态页剪枝（Page Pruning）</strong>：解码时动态跳过非关键页面。</li>
-</ul>
-</li>
-<li><strong>双路径融合算子与分级页表</strong>：
-<ul>
-<li>预填充与解码均使用定制的 <strong>Fused Sparse Attention Kernel</strong>；</li>
-<li>显存页表分离为 <strong>Dense Head Page Table</strong>（维护完整逻辑块到物理块地址映射，以及 <code>K_stats</code> 极值和量化 Scales &amp; Zeros）与 <strong>Streaming Head Page Table</strong>（仅映射 Sink &amp; Local 物理页）。</li>
-</ul>
-</li>
-</ul>
-<h4>2. 分层分页系统（Hierarchical Paging System，Slides 72–77）</h4>
-<ul>
-<li><strong>页大小两难困境（Page Size Dilemma）</strong>：增大物理页尺寸 $N_P$（如从 16 增至 64）可显著提高 GPU 访存合并度与解码吞吐，但会导致页内通道极值 $k_{\max}/k_{\min}$ 的包络过于宽松，稀疏选页精度随 $N_P$ 增大而明显退化（Slide 72 NIAH 热力图在 $N_P=64$ 时出现大量红区）。</li>
-<li><strong>核心解法——解耦物理页大小（$N_P$）与逻辑页大小（$N_L$）</strong>：
-<ul>
-<li>采用<strong>两级选页算法（2-level selection）</strong>：物理显存仍按较大的 $N_P$（如 64）组织以换取高吞吐；算法层面将每个物理页细分为若干较小的逻辑页（如 $N_L=16$），分别为每个逻辑页维护细粒度通道统计量 $(k_{\max}, k_{\min})$；</li>
-<li>计算当前查询 $q$ 与每个逻辑页的上界得分 $\sum_i \max(q[i]\cdot k_{\max}[i],\, q[i]\cdot k_{\min}[i])$，再取所属逻辑页得分的最大值作为该物理页的最终重要性得分。</li>
-<li><strong>课件数值算例（Slides 73–77）</strong>：设 $N_P=8, N_L=4, d=8$，当前查询 $q = [1, -2, 2, -2, 1, 1, 1, -3]$：
-<ul>
-<li>Physical Page 1 的 Logical Page (a) 得分 $= 1\cdot 2 + (-2)(-1) + 2\cdot 2 + (-2)(1) + 1\cdot 4 + 1\cdot 5 + 1\cdot 2 + (-3)(-2) = 23$，Logical Page (b) 得分 $= 40$ $\Rightarrow$ 物理页 1 得分 $= \max(23, 40) = 40$（丢弃 ❌）；</li>
-<li>Physical Page 2：Logical (a) $= 78$，Logical (b) $= 49$ $\Rightarrow$ 物理页 2 得分 $= 78$（选中 ✅）；</li>
-<li>Physical Page 3 得分 $= 67$（选中 ✅）；Physical Page 4 得分 $= 22$（丢弃 ❌）。</li>
-</ul>
-</li>
-</ul>
-</li>
-</ul>
-<figure class="book-figure"><img src="../assets/images/lec15_s77.png" alt="LServe 分层分页系统（Hierarchical Paging）的两级选页计算图解与 256K NIAH 精度验证：左侧展示四个物理页（Physical Page 1–4）各自拆分为两个逻辑页（Logical Page a/b），先在细粒度逻辑页上计算通道极值上界和，再取最大值作为物理页得分并筛选出高分物理页（Page 2=78、Page 3=67 选中，Page 1=40、Page 4=22 丢弃）；右侧 NIAH 热力图显示在固定逻辑页 NL=16、预算 3072 条件下，将物理页 NP 从 16 扩大至 32 乃至 64 依然维持全绿高精度。" loading="lazy" /><figcaption>LServe 分层分页系统（Hierarchical Paging）的两级选页计算图解与 256K NIAH 精度验证：左侧展示四个物理页（Physical Page 1–4）各自拆分为两个逻辑页（Logical Page a/b），先在细粒度逻辑页上计算通道极值上界和，再取最大值作为物理页得分并筛选出高分物理页（Page 2=78、Page 3=67 选中，Page 1=40、Page 4=22 丢弃）；右侧 NIAH 热力图显示在固定逻辑页 NL=16、预算 3072 条件下，将物理页 NP 从 16 扩大至 32 乃至 64 依然维持全绿高精度。</figcaption></figure>
-<h4>3. 可复用选页器（Reusable Page Selector，Slide 78）</h4>
-<ul>
-<li>动态查询感知选页器本身在极长序列下可能成为新的延迟瓶颈。</li>
-<li>分层分页的有效性说明自然语言具有<strong>空间局部性（Spatial Locality）</strong>；同时，相邻解码步的查询之间还具有显著的<strong>时间局部性（Temporal Locality）</strong>。</li>
-<li>因此，LServe 允许相邻解码步<strong>复用上一步选出的 KV 页面索引</strong>（例如在 $T_0$ 执行一次 Dynamic Page Selector，$T_0+1$ 直接复用；$T_0+2$ 重新选页，$T_0+3$ 直接复用），大幅摊薄选页算子开销。</li>
-</ul>
-<h4>4. LServe 精度与效率评测（Slides 79–80）</h4>
-<ul>
-<li><strong>长上下文精度</strong>：在 256K NIAH 上与 Dense Attention 几乎一致；在 RULER 基准（Llama-3-8B）上高度保真（32K: 91.0 vs Dense 90.5；64K: 85.6 vs 86.8；128K: 81.0 vs 83.8；160K: 79.0 vs 79.3；192K: 76.1 vs 79.6；256K: 75.7 vs 79.4），并在推理任务上保持高准确率。</li>
-<li><strong>吞吐与延迟加速</strong>：在 A100（Llama-3-8B、Llama-2-7B）与 L40S（Llama-3-8B）上测试 16K–320K 序列解码，LServe 相比 vLLM 实现 <strong>1.3×–2.1×</strong> 的端到端长序列解码加速，并全面超越 MInference、DuoAttention 与 QServe，同时在基线发生 OOM 的超长区间内稳定运行。</li>
-</ul>
-<hr>
-<h2 id="4-超越-transformerbeyond-transformers">4. 超越 Transformer（Beyond Transformers）</h2>
-<h3 id="41-状态空间模型ssmsmamba">4.1 状态空间模型（SSMs）：Mamba</h3>
-<p>大语言模型的核心计算可抽象为两类基本操作：<strong>Token 之间的信息通信</strong>（Transformer 采用 Attention $\Rightarrow$ Mamba 采用 SSM）以及 <strong>Token 内部的非线性变换</strong>（MLPs）。<strong>Mamba</strong>（Gu &amp; Dao, 2024）用<strong>选择性状态空间模型（Selective State Space Models）</strong>取代二次复杂度的自注意力机制，实现<strong>线性时间 $O(T)$</strong> 的长序列建模。</p>
-<h4>1. 状态空间模型（SSM）基础与双重计算视角（Slide 83）</h4>
-<p>离散化后的标准线性时不变（LTI）状态空间模型定义为：</p>
-<p>\[h_t = \bar{A} h_{t-1} + \bar{B} x_t, \qquad y_t = C h_t\]</p>
-<p>各状态与矩阵的物理语义如下：</p>
-<ul>
-<li><strong>隐状态 $h_t$</strong>：压缩表征截至当前时刻的序列历史知识；</li>
-<li><strong>输入 $x_t$</strong>：当前步进入序列的新信息；</li>
-<li><strong>状态转移矩阵 $A$</strong>：控制状态随时间如何遗忘或演化；</li>
-<li><strong>输入投影矩阵 $B$</strong>：决定新输入中哪些信息应当写入隐状态；</li>
-<li><strong>输出投影矩阵 $C$</strong>：决定如何从当前隐状态中读取信息以生成输出预测。</li>
-</ul>
-<p>对于参数静态不变的标准 SSM，它天然具备<strong>循环/卷积双重等价形式</strong>：</p>
-<ul>
-<li><strong>线性循环模式（Linear Recurrence）</strong>：用于推理阶段，单步计算与显存均为 $O(1)$；</li>
-<li><strong>全局卷积模式（Global Convolution）</strong>：用于训练阶段，可预先构造卷积核 $\bar{K} = (C\bar{B}, C\bar{A}\bar{B}, \dots, C\bar{A}^{L-1}\bar{B})$ 并通过 $y = x * \bar{K}$ 并行计算整个序列。</li>
-</ul>
-<h4>2. 选择机制（Selection Mechanism）：SSM $\to$ Mamba（Slide 84）</h4>
-<p>标准 SSM 的核心缺陷在于 $A, B, C$ 是与输入无关的静态参数（$A = A_\theta$ 等），导致模型对输入序列中的所有 token “一视同仁”，无法根据语义内容动态过滤噪声或重点记忆关键词。</p>
-<p>Mamba 引入<strong>输入依赖的选择机制（Selectivity）</strong>：让步长 $\Delta$ 以及投影矩阵 $B, C$（进而离散化后的 $\bar{A}, \bar{B}$）成为当前输入 $x_t$ 的函数（即 $A = A_{\theta(x)}$ 等上下文相关矩阵），使每个 token 能够按自身语义需求决定状态更新强度。</p>
-<figure class="book-figure"><img src="../assets/images/lec15_s84.png" alt="Mamba 选择性机制对比图：上方给出离散化状态方程与静态 SSM（A=A_θ）和选择性 Mamba（A=A_θ(x)）的参数化区别；下方饼图以句子 &quot;I want to order a hamburger&quot; 为例，无选择性的 SSM 将隐状态均匀分配给每个词，而引入选择性机制的 Mamba 将绝大部分隐状态容量聚焦于高语义词 &quot;hamburger&quot; 与 &quot;order&quot;，大幅压缩虚词 &quot;want&quot; 与 &quot;to&quot;。" loading="lazy" /><figcaption>Mamba 选择性机制对比图：上方给出离散化状态方程与静态 SSM（A=A_θ）和选择性 Mamba（A=A_θ(x)）的参数化区别；下方饼图以句子 &quot;I want to order a hamburger&quot; 为例，无选择性的 SSM 将隐状态均匀分配给每个词，而引入选择性机制的 Mamba 将绝大部分隐状态容量聚焦于高语义词 &quot;hamburger&quot; 与 &quot;order&quot;，大幅压缩虚词 &quot;want&quot; 与 &quot;to&quot;。</figcaption></figure>
-<h4>3. 硬件感知并行扫描（Hardware-Aware Parallel Scan，Slides 83, 85–86）</h4>
-<ul>
-<li><strong>选择机制带来的训练难题</strong>：一旦 $\bar{A}_t, \bar{B}_t, C_t$ 随输入 $x_t$ 动态变化，模型丧失了时不变性，<strong>无法再展开为全局卷积核 $\bar{K}$ 进行训练</strong>；而退回朴素 RNN 逐步循环训练在 GPU 上并行度极低。</li>
-<li><strong>并行扫描加速（Parallel Scan）</strong>：由于线性递推满足结合律，计算 Mamba 隐状态序列的数学结构与计算数组<strong>前缀和（Prefix Sum）</strong>完全同构。Mamba 借鉴 <strong>Blelloch (1989) 并行扫描算法</strong>，并结合<strong>硬件感知算子融合（Hardware-Aware Fusion）</strong>——将投影、离散化（$\Delta_t$）与状态扫描全部融合在高速 <strong>GPU SRAM</strong> 中执行，避免将庞大的中间状态张量反复写回慢速 <strong>GPU HBM</strong>，实现了高速线性时间训练。</li>
-</ul>
-<hr>
-<h3 id="42-混合架构模型jamba">4.2 混合架构模型：Jamba</h3>
-<p>尽管纯 SSM（如 Mamba）具有 $O(1)$ 推理状态与极高吞吐，但在精确长程复制和上下文检索（In-Context Retrieval）上仍弱于带全注意力的 Transformer。<strong>Jamba</strong>（Lieber et al., 2024）提出将 <strong>Transformer 层、Mamba 层与混合专家模型（MoE）</strong> 深度交错融合的混合架构：</p>
-<ul>
-<li><strong>架构设计（Slide 87）</strong>：
-<ul>
-<li>交错排布 Attention 层与 Mamba 层以大幅削减 KV Cache 显存占用；</li>
-<li>定期引入 MoE 层以在不显著增加激活参数量的前提下扩大模型总容量；</li>
-<li>一个典型的 <strong>Jamba Block</strong> 包含 $l=8$ 层，其中 Attention 层与 Mamba 层比例为 <strong>$a : m = 1 : 7$</strong>，并且每隔 <strong>$e = 2$</strong> 层应用一次 MoE（共组合出 4 种基础层类型：<code>Transformer layer</code>、<code>Attention MoE layer</code>、<code>Mamba layer</code>、<code>Mamba MoE layer</code>，均采用 <code>RMSNorm</code> 前置归一化）。</li>
-</ul>
-</li>
-<li><strong>系统收益</strong>：因为 8 层中仅有 1 层需要存储 KV Cache（KV Cache 显存直接缩减为同等深度纯 Transformer 的 $1/8$），Jamba 在平衡高吞吐与长上下文检索精度的同时，可在<strong>单张 80GB GPU 上直接支持 256K tokens 上下文</strong>。</li>
-</ul>
-<hr>
-<h2 id="5-本讲总结slide-88">5. 本讲总结（Slide 88）</h2>
+<li><strong>KV Cache 分页与极值元数据（Reduced Keys）</strong>：将 KV Cache 按固定 token 数划分为多个 Page（如 Page 1、Page 2、…、Page $N$），在插入 token 时同步维护每个 Page 的逐通道最小值向量（<code>Element-wise Min Key</code>，青色）与最大值向量（<code>Element-wise Max Key</code>，黄色）。</li>
+<li><strong>Stage 1：估计关键页面（Estimate Critical Pages）</strong>：
 <ol>
-<li><strong>上下文扩展</strong>：通过 RoPE 位置插值将相位压缩回训练区间，并借助 LongLoRA（训练期 $S^2$-Attn 移位稀疏注意力 + 开放 Embedding/Norm 微调，推理期恢复全注意力）低成本扩展长窗口。</li>
-<li><strong>长上下文评测</strong>：警惕“中间迷失（Lost-in-the-Middle）”U 形退化曲线，综合采用合成探测（NIAH）与真实多任务双语基准（LongBench）评估模型真实长上下文能力。</li>
-<li><strong>高效注意力与推理系统</strong>：
+<li>仅加载所有页的轻量级 Min/Max Key 向量，与当前查询向量 <code>Current Query</code>（红色，示例中为 <code>[-1, 1, 3, 0, 1, 0, -3, 2]</code>）执行逐元素相乘（<code>Element-wise Product</code>）；</li>
+<li>对每个通道在 <code>q_i * min_i</code> 与 <code>q_i * max_i</code> 之间取较大值（<code>Per-channel Max</code>）；</li>
+<li>沿通道维度求和（<code>Sum</code>），得到该页注意力点积的<strong>严格上界估计分</strong>（示例中 Page 2 得分为 <code>39</code> $\checkmark$，Page $N$ 得分为 <code>32</code> $\times$）；</li>
+<li>执行 <code>Top-K</code> 筛选，选出得分最高的 $K$ 个页面。</li>
+</ol>
+</li>
+<li><strong>Stage 2：计算稀疏注意力（Compute Sparse Attention）</strong>：仅从显存加载被选中的 Top-$K$ 个完整 KV 页面（跳过被红叉排除的页面），与当前 Query 执行精确自注意力计算。</li>
+</ul>
+<hr>
+<h3 id="slide-60-quest-页级注意力上界近似算法与伪代码">Slide 60 · Quest 页级注意力上界近似算法与伪代码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-60.jpg" alt="Slide 60：Quest 插入 KV Cache 维护极值与自注意力计算上界得分的两段伪代码" loading="lazy" /><figcaption>Slide 60：Quest 插入 KV Cache 维护极值与自注意力计算上界得分的两段伪代码</figcaption></figure>
+<p><strong>Quest：在注意力中利用查询感知稀疏性</strong>（Quest: Using Query-aware Sparsity in Attention）</p>
 <ul>
-<li>理解 KV Cache 随 $BS \times N$ 的线性爆炸；</li>
-<li><strong>StreamingLLM</strong> 揭示 Attention Sink 机制，通过“Sink + 滚动窗口 + 缓存内位置重编号”实现 4M 级稳定流式生成与 22.2× 加速；</li>
-<li><strong>DuoAttention</strong> 通过门控蒸馏区分 Retrieval Heads 与 Streaming Heads，配合头重排与分块预填充，结合量化实现单卡 A100 支撑 3.3M tokens；</li>
-<li><strong>Quest</strong> 以“保留全量 KV + 页级通道极值上界”实现查询感知动态稀疏，在 1%–5% 预算下实现近无损检索与最高 7.03× 注意力加速；</li>
-<li><strong>LServe</strong> 将静态与动态稀疏统一至块稀疏框架，以分层分页（解耦 $N_P$ 与 $N_L$）与可复用选页器实现相对 vLLM 的 1.3×–2.1× 加速。</li>
+<li><strong>洞见一</strong>：为了不漏掉任何关键 token，我们应当<strong>选择包含最高注意力权重 token 的页面</strong>（select pages containing the tokens with the highest attention weights）。</li>
+<li><strong>洞见二</strong>：为了高效筛选页面，应当顺应这一洞见去<strong>计算页级近似注意力得分</strong>（calculate an approximate attention score）。</li>
+<li><strong>核心数学结论</strong>：<strong>一个页面内注意力权重的逐通道上界</strong>（upper bound attention weights within a page）可以作为该页面内最高真实注意力分数的紧致近似——对任意页内键向量 $\mathbf{k}$ 与查询 $\mathbf{q}$，必然满足：
+\[\mathbf{q} \cdot \mathbf{k} = \sum_{i=1}^{d} q_i k_i \le \sum_{i=1}^{d} \max(q_i M_i,\ q_i m_i)\]
+其中 $M_i = \max_{\mathbf{k} \in \text{Page}} k_i$、$m_i = \min_{\mathbf{k} \in \text{Page}} k_i$。</li>
+</ul>
+<p><strong>下方两段算法伪代码（完整转录）</strong>：</p>
+<p><strong>算法 A：向 KV Cache 插入新 token 时</strong>（<em>When inserting new token to KV cache</em>）：</p>
+<pre><code class="hljs language-text">Input: Key vector K, Dimension of hidden states dim,
+       Current maximal vector M_i, Current minimal vector m_i
+
+for i = 1 to dim do
+    M_i = max(M_i, k_i)
+    m_i = min(m_i, k_i)
+end for
+</code></pre>
+<p><strong>算法 B：执行自注意力页筛选时</strong>（<em>When perform self-attention</em>）：</p>
+<pre><code class="hljs language-text">Input: Query vector Q, Dimension of hidden states dim,
+       Current maximal vector M_i, Current minimal vector m_i
+
+Initialize score = 0.
+for i = 1 to dim do
+    score += MAX(q_i * M_i, q_i * m_i)   # 注：原页简写为 MAX(q_i * max, q_i * min)
+end for
+</code></pre>
+<hr>
+<h3 id="slide-61-quest-精度评测大海捞针密钥检索">Slide 61 · Quest 精度评测：大海捞针（密钥检索）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-61.jpg" alt="Slide 61：Quest 在 10K 与 100K 密钥检索任务上对比 H2O、TOVA 和 StreamingLLM 的准确率表" loading="lazy" /><figcaption>Slide 61：Quest 在 10K 与 100K 密钥检索任务上对比 H2O、TOVA 和 StreamingLLM 的准确率表</figcaption></figure>
+<p><strong>Quest 性能评测：大海捞针测试</strong>（Quest Performance: Needle-in-a-Haystack）</p>
+<ul>
+<li><strong>(i)</strong> 在 <code>LongChat-7b-v1.5-32k</code> 上进行 <strong>10K</strong> 长度的密钥检索（passkey retrieval）测试。</li>
+<li><strong>(ii)</strong> 在 <code>Yarn-Llama-2-7b-128k</code> 上进行 <strong>100K</strong> 长度的密钥检索测试。</li>
+<li><strong>核心结论</strong>：Quest 仅需使用 <strong>64 个</strong>（10K 场景）和 <strong>1024 个</strong>（100K 场景）token 的 KV Cache 预算——仅占总序列长度的约 <strong>1%</strong>——即可实现<strong>接近完美的准确率</strong>（nearly perfect accuracy），充分证明 Quest 能够有效保留模型的长程依赖处理能力。</li>
+</ul>
+<p><strong>实测准确率对比表</strong>：</p>
+<p><strong>(i) 10K 密钥检索（LongChat-7b-v1.5-32k）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方法 / Token 预算（Method / Budget）</th>
+<th style="text-align:center">32</th>
+<th style="text-align:center">64</th>
+<th style="text-align:center">128</th>
+<th style="text-align:center">256</th>
+<th style="text-align:center">512</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">H2O</td>
+<td style="text-align:center">0%</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">3%</td>
+</tr>
+<tr>
+<td style="text-align:left">TOVA</td>
+<td style="text-align:center">0%</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">3%</td>
+<td style="text-align:center">8%</td>
+</tr>
+<tr>
+<td style="text-align:left">StreamingLLM</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">3%</td>
+<td style="text-align:center">5%</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Quest (ours)</strong></td>
+<td style="text-align:center"><strong>65%</strong></td>
+<td style="text-align:center"><strong>99%</strong></td>
+<td style="text-align:center"><strong>99%</strong></td>
+<td style="text-align:center"><strong>99%</strong></td>
+<td style="text-align:center"><strong>100%</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>(ii) 100K 密钥检索（Yarn-Llama-2-7b-128k）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方法 / Token 预算（Method / Budget）</th>
+<th style="text-align:center">256</th>
+<th style="text-align:center">512</th>
+<th style="text-align:center">1024</th>
+<th style="text-align:center">2048</th>
+<th style="text-align:center">4096</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">H2O</td>
+<td style="text-align:center">2%</td>
+<td style="text-align:center">2%</td>
+<td style="text-align:center">2%</td>
+<td style="text-align:center">2%</td>
+<td style="text-align:center">4%</td>
+</tr>
+<tr>
+<td style="text-align:left">TOVA</td>
+<td style="text-align:center">2%</td>
+<td style="text-align:center">2%</td>
+<td style="text-align:center">2%</td>
+<td style="text-align:center">2%</td>
+<td style="text-align:center">10%</td>
+</tr>
+<tr>
+<td style="text-align:left">StreamingLLM</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">1%</td>
+<td style="text-align:center">2%</td>
+<td style="text-align:center">4%</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Quest (ours)</strong></td>
+<td style="text-align:center"><strong>88%</strong></td>
+<td style="text-align:center"><strong>92%</strong></td>
+<td style="text-align:center"><strong>96%</strong></td>
+<td style="text-align:center"><strong>100%</strong></td>
+<td style="text-align:center"><strong>100%</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-62-quest-精度评测超长序列语言建模pg19">Slide 62 · Quest 精度评测：超长序列语言建模（PG19）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-62.jpg" alt="Slide 62：Quest 在 PG19 数据集 0-32K 长度上与 Full、H2O*、TOVA* 的困惑度曲线对比" loading="lazy" /><figcaption>Slide 62：Quest 在 PG19 数据集 0-32K 长度上与 Full、H2O*、TOVA* 的困惑度曲线对比</figcaption></figure>
+<p><strong>Quest 性能评测：超长语言建模</strong>（Quest Performance: Super Long Language Modeling）</p>
+<ul>
+<li>在 <strong>PG19</strong> 数据集上评估 Quest 的长序列语言建模能力（输入长度 0 至 32,000 tokens）。</li>
+<li><strong>核心结论</strong>：Quest 能够<strong>紧密匹配完整 KV Cache 模型的性能</strong>（closely match the performance of the full cache model）。</li>
+</ul>
+<p><strong>折线图说明</strong>：横轴为 Input Length（0 至 32000），纵轴为 Perplexity（越低越好，6.75–8.50）。在 30,000–32,000 的局部放大框中，<strong>Quest (Ours)</strong>（红线）紧贴 <strong>Full</strong>（绿线，约 6.81–6.84），优于 <code>H2O*</code>（蓝线，约 6.85–6.87），并大幅优于 <code>TOVA*</code>（橙线，约 6.96–7.00）。</p>
+<hr>
+<h3 id="slide-63-quest-精度评测longbenchqasperhotpotqagovreport">Slide 63 · Quest 精度评测：LongBench（Qasper、HotpotQA、GovReport）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-63.jpg" alt="Slide 63：Quest 在 LongBench 的 Qasper、HotpotQA、GovReport 三项任务上的 F1 对比曲线" loading="lazy" /><figcaption>Slide 63：Quest 在 LongBench 的 Qasper、HotpotQA、GovReport 三项任务上的 F1 对比曲线</figcaption></figure>
+<p><strong>Quest 性能评测：LongBench（第一组）</strong>（Quest Performance: LongBench）</p>
+<ul>
+<li>在 <code>LongChat-7b-v1.5-32k</code> 上跨广泛的长上下文数据集进行评测。</li>
+<li><strong>核心结论</strong>：Quest 仅需 <strong>2K tokens 的预算</strong>即可达到与完整 KV Cache 相当的性能；而其他基线方法即便分配更大的缓存预算，与完整缓存之间仍存在显著精度鸿沟。</li>
+<li>评测任务覆盖：单文档问答（NarrativeQA、Qasper、MultiFieldQA）、多文档问答（HotpotQA）、摘要生成（GovReport）以及少样本学习（TriviaQA）。</li>
+</ul>
+<p><strong>本页三张子图说明（横轴 KV Cache Budget：256、512、1024、2048、4096；纵轴 F1 分数）</strong>：</p>
+<ul>
+<li><strong>Qasper</strong>：Full 基线（绿虚线）约 29.2；Quest（红线）在预算仅 512 时即突破 30.7，在 2048 达约 31.8；而 H2O、TOVA、StreamingLLM 到 4096 才分别爬升至约 28.3、27.0、25.5。</li>
+<li><strong>HotpotQA</strong>：Full 基线约 31.8；Quest 在 1024 即超 32.3，在 2048 达约 33.2；其余基线在 4096 仍低于 Full。</li>
+<li><strong>GovReport</strong>：Full 基线约 30.5；Quest 在 1024 逼近 30.2，在 2048/4096 均稳定在约 31.5；其余基线在 4096 仍仅约 26.4–28.4。</li>
+</ul>
+<hr>
+<h3 id="slide-64-quest-精度评测longbenchtriviaqanarrativeqamultifieldqa">Slide 64 · Quest 精度评测：LongBench（TriviaQA、NarrativeQA、MultifieldQA）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-64.jpg" alt="Slide 64：Quest 在 LongBench 的 TriviaQA、NarrativeQA、MultifieldQA 三项任务上的 F1 对比曲线" loading="lazy" /><figcaption>Slide 64：Quest 在 LongBench 的 TriviaQA、NarrativeQA、MultifieldQA 三项任务上的 F1 对比曲线</figcaption></figure>
+<p><strong>Quest 性能评测：LongBench（第二组）</strong>（Quest Performance: LongBench）</p>
+<p>本页延续上一页在 <code>LongChat-7b-v1.5-32k</code> 上的 LongBench 评测结论（2K token 预算即可媲美完整 KV Cache，大幅超越基线），给出另外三项任务的曲线结果：</p>
+<ul>
+<li><strong>TriviaQA（少样本学习）</strong>：Full 基线约 84.0；Quest（红线）在 1024 预算即达 83.4，在 2048 达 85.2 追平并略超 Full；H2O、TOVA、StreamingLLM 在 2048 仅约 66–77。</li>
+<li><strong>NarrativeQA（单文档问答）</strong>：Full 基线约 20.8；Quest 在 2048 达约 19.2、在 4096 逼近 19.7，显著领先所有基线（基线在 2048 仅约 13.7–16.8）。</li>
+<li><strong>MultifieldQA（单文档问答）</strong>：Full 基线约 43.3；Quest 在 1024 即达 42.7，在 2048 达 44.3 全面超越 Full；基线到 4096 仍停留在约 34–36。</li>
+</ul>
+<hr>
+<h3 id="slide-65-quest-效率评测注意力耗时分解对比-flashinfer">Slide 65 · Quest 效率评测：注意力耗时分解（对比 FlashInfer）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-65.jpg" alt="Slide 65：8K、16K、32K 序列长度下 Quest 各阶段注意力延迟分解柱状图" loading="lazy" /><figcaption>Slide 65：8K、16K、32K 序列长度下 Quest 各阶段注意力延迟分解柱状图</figcaption></figure>
+<p><strong>效率评测：Quest 注意力耗时分解</strong>（Efficiency Evaluation: Quest attention time breakdown）</p>
+<ul>
+<li>在所有序列长度上，由于大幅减少了 HBM 访存数据搬运量，Quest 均显著优于高性能推理库 <strong>FlashInfer</strong>（Full Cache）。</li>
+<li>在序列长度 <strong>32K</strong>、token 预算 <strong>2048</strong> 时，Quest 将自注意力计算加速了 <strong>7.03×</strong>。</li>
+</ul>
+<p><strong>横向堆叠柱状图说明（三阶段延迟构成：浅蓝 <code>Criticality Estimation</code> 关键性估计 + 中蓝 <code>Top-K Filtering</code> Top-K 筛选 + 深蓝 <code>Approximate Attention</code> 近似注意力计算，对比最底行 <code>Full Cache</code>）</strong>：</p>
+<ul>
+<li><strong>Sequence Length = 8192</strong>：Full Cache 约 156 μs；预算 4096 加速 <strong>1.69×</strong>（约 92 μs），预算 2048 约 41 μs，预算 1024 约 22 μs。</li>
+<li><strong>Sequence Length = 16384</strong>：Full Cache 约 310 μs；预算 4096 加速 <strong>2.92×</strong>（约 106 μs），预算 2048 约 57 μs，预算 1024 约 34 μs。</li>
+<li><strong>Sequence Length = 32768</strong>：Full Cache 约 610 μs；预算 4096 加速 <strong>4.86×</strong>（约 125 μs），预算 2048 约 87 μs（<strong>7.03× 加速</strong>），预算 1024 约 65 μs。</li>
+<li>同时可见：页关键性估计与 Top-K 筛选仅占总延迟的极小一部分，且随序列长度翻倍开销增长极为平缓。</li>
+</ul>
+<hr>
+<h3 id="slide-66-quest-效率评测端到端解码延迟fp16-与-awq-4-bit">Slide 66 · Quest 效率评测：端到端解码延迟（FP16 与 AWQ 4-bit）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-66.jpg" alt="Slide 66：FP16 权重与 4-bit AWQ 权重下 Quest 与 FlashInfer 端到端延迟对比柱状图" loading="lazy" /><figcaption>Slide 66：FP16 权重与 4-bit AWQ 权重下 Quest 与 FlashInfer 端到端延迟对比柱状图</figcaption></figure>
+<p><strong>效率评测：端到端延迟</strong>（Efficiency Evaluation: End-to-end latency）</p>
+<ul>
+<li>在所有序列长度下，Quest 均显著优于 FlashInfer；并且随着上下文长度从 8K 增加至 32K，Quest 的端到端每 token 延迟仅发生轻微变化。</li>
+<li>在序列长度 30K（图示 32768）、token 预算 2048、配合 <strong>4-bit 权重量化（AWQ）</strong> 时，Quest 实现 <strong>2.23×</strong> 的端到端推理加速（FP16 权重下为 <strong>1.74×</strong>）。</li>
+</ul>
+<p><strong>端到端延迟实测数据表（单位：ms/token）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">权重精度与上下文长度</th>
+<th style="text-align:center">FlashInfer</th>
+<th style="text-align:center">Quest (512)</th>
+<th style="text-align:center">Quest (1024)</th>
+<th style="text-align:center">Quest (2048)</th>
+<th style="text-align:center">Quest (4096)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>(a) FP16 — 8192</strong></td>
+<td style="text-align:center">21.6</td>
+<td style="text-align:center">17.7</td>
+<td style="text-align:center">18.1</td>
+<td style="text-align:center">18.6</td>
+<td style="text-align:center">19.8</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>(a) FP16 — 16384</strong></td>
+<td style="text-align:center">26.6</td>
+<td style="text-align:center">18.5</td>
+<td style="text-align:center">18.9</td>
+<td style="text-align:center">19.4</td>
+<td style="text-align:center">20.7</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>(a) FP16 — 32768</strong></td>
+<td style="text-align:center">36.8</td>
+<td style="text-align:center">20.3</td>
+<td style="text-align:center">20.7</td>
+<td style="text-align:center"><strong>21.2</strong>（<strong>1.74×</strong>）</td>
+<td style="text-align:center">22.4</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>(b) 4-bit AWQ — 8192</strong></td>
+<td style="text-align:center">14.4</td>
+<td style="text-align:center">10.2</td>
+<td style="text-align:center">10.5</td>
+<td style="text-align:center">11.1</td>
+<td style="text-align:center">12.4</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>(b) 4-bit AWQ — 16384</strong></td>
+<td style="text-align:center">19.4</td>
+<td style="text-align:center">10.6</td>
+<td style="text-align:center">11.0</td>
+<td style="text-align:center">11.6</td>
+<td style="text-align:center">12.9</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>(b) 4-bit AWQ — 32768</strong></td>
+<td style="text-align:center">29.6</td>
+<td style="text-align:center">12.4</td>
+<td style="text-align:center">12.8</td>
+<td style="text-align:center"><strong>13.3</strong>（<strong>2.23×</strong>）</td>
+<td style="text-align:center">14.6</td>
+</tr>
+</tbody>
+</table></div>
+<p><em>工程洞见：当权重经 4-bit AWQ 量化后，线性层访存占比下降，KV Cache 访存成为更突出的瓶颈，因此 Quest 的端到端加速比从 1.74× 进一步放大至 <strong>2.23×</strong>。</em></p>
+<hr>
+<h3 id="slide-67-quest-效率评测等无损精度下的基线对比">Slide 67 · Quest 效率评测：等无损精度下的基线对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-67.jpg" alt="Slide 67：LongBench 六项任务达到无损精度所需的平均上下文长度与对应推理延迟柱状图" loading="lazy" /><figcaption>Slide 67：LongBench 六项任务达到无损精度所需的平均上下文长度与对应推理延迟柱状图</figcaption></figure>
+<p><strong>效率评测：与基线方法的等精度效率对比</strong>（Efficiency Evaluation: Efficiency comparison with baselines）</p>
+<ul>
+<li>在 LongBench 基准上，其他基线方法（如 TOVA）需要保留接近完整的 KV Cache 才能实现无损精度。</li>
+<li>因此，在<strong>保持相同无损精度</strong>的前提下，Quest 的推理速度较基线提升高达 <strong>4.54×</strong>。</li>
+</ul>
+<p><strong>六项 LongBench 任务实测数据汇总（Full vs. TOVA vs. Quest）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">任务</th>
+<th style="text-align:center">无损所需平均上下文长度：Full</th>
+<th style="text-align:center">无损所需长度：TOVA</th>
+<th style="text-align:center">无损所需长度：Quest</th>
+<th style="text-align:center">注意力延迟（μs）：Full</th>
+<th style="text-align:center">注意力延迟（μs）：TOVA</th>
+<th style="text-align:center">注意力延迟（μs）：Quest</th>
+<th style="text-align:center">Quest 相对 TOVA 加速</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Qasper</strong></td>
+<td style="text-align:center">5819</td>
+<td style="text-align:center">5120</td>
+<td style="text-align:center"><strong>512</strong></td>
+<td style="text-align:center">161.8</td>
+<td style="text-align:center">141.9</td>
+<td style="text-align:center"><strong>43.2</strong></td>
+<td style="text-align:center">3.3×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HotpotQA</strong></td>
+<td style="text-align:center">15370</td>
+<td style="text-align:center">5120</td>
+<td style="text-align:center"><strong>1024</strong></td>
+<td style="text-align:center">377.1</td>
+<td style="text-align:center">143.1</td>
+<td style="text-align:center"><strong>77.7</strong></td>
+<td style="text-align:center">1.8×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GovReport</strong></td>
+<td style="text-align:center">11984</td>
+<td style="text-align:center">10240</td>
+<td style="text-align:center"><strong>1024</strong></td>
+<td style="text-align:center">315.0</td>
+<td style="text-align:center">272.4</td>
+<td style="text-align:center"><strong>71.3</strong></td>
+<td style="text-align:center"><strong>3.8×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TriviaQA</strong></td>
+<td style="text-align:center">14101</td>
+<td style="text-align:center">10240</td>
+<td style="text-align:center"><strong>512</strong></td>
+<td style="text-align:center">352.8</td>
+<td style="text-align:center">274.3</td>
+<td style="text-align:center"><strong>60.4</strong></td>
+<td style="text-align:center"><strong>4.5×</strong>（4.54×）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>NarrativeQA</strong></td>
+<td style="text-align:center">24723</td>
+<td style="text-align:center">14336</td>
+<td style="text-align:center"><strong>5120</strong></td>
+<td style="text-align:center">551.2</td>
+<td style="text-align:center">357.5</td>
+<td style="text-align:center"><strong>187.2</strong></td>
+<td style="text-align:center">1.9×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MultiFieldQA</strong></td>
+<td style="text-align:center">8154</td>
+<td style="text-align:center">8192</td>
+<td style="text-align:center"><strong>1024</strong></td>
+<td style="text-align:center">222.2</td>
+<td style="text-align:center">222.0</td>
+<td style="text-align:center"><strong>64.6</strong></td>
+<td style="text-align:center">3.4×</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="六lserve统一稀疏注意力长上下文推理系统slides-6880">六、LServe：统一稀疏注意力长上下文推理系统（Slides 68–80）</h2>
+<h3 id="slide-68-进度提示lserve统一长上下文服务系统">Slide 68 · 进度提示：LServe——统一长上下文服务系统</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-68.jpg" alt="Slide 68：进入 3.5 节——LServe 统一长上下文服务系统" loading="lazy" /><figcaption>Slide 68：进入 3.5 节——LServe 统一长上下文服务系统</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
+<ul>
+<li><strong>3. 高效注意力机制</strong>（Efficient Attention Mechanisms）
+<ul>
+<li><strong>3.5 LServe：统一长上下文服务系统</strong>（LServe: Unified Long-Context Serving System）</li>
 </ul>
 </li>
-<li><strong>超越 Transformer</strong>：<strong>Mamba</strong> 以输入相关选择机制与 SRAM 融合并行扫描突破二次复杂度，<strong>Jamba</strong> 以 $1:7$ Attention-Mamba 混合配比叠加 MoE 在单张 80GB GPU 上兼顾 256K 上下文精度与吞吐。</li>
+</ul>
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-69-lserve-总览面向长上下文-llm-的统一稀疏注意力服务系统">Slide 69 · LServe 总览：面向长上下文 LLM 的统一稀疏注意力服务系统</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-69.jpg" alt="Slide 69：LServe 雷达图能力对比、核心创新架构、NIAH 热力图及 A100 吞吐对比柱状图" loading="lazy" /><figcaption>Slide 69：LServe 雷达图能力对比、核心创新架构、NIAH 热力图及 A100 吞吐对比柱状图</figcaption></figure>
+<p><strong>LServe：面向长上下文大语言模型的统一稀疏注意力——兼顾计算与显存的高效长上下文系统</strong>（LServe: Unified Sparse Attention for Long-Context LLMs — A unified computing and memory system for efficient long-context LLMs）</p>
+<p><strong>核心技术支柱（中部框架框图）</strong>：</p>
+<ol>
+<li><strong>稀疏注意力统一化</strong>（Sparse Attention Unification）：
+<ul>
+<li>统一稀疏注意力框架（Unified Framework for Sparse Attention）</li>
+<li>静态与动态混合稀疏（Hybrid Static &amp; Dynamic Sparsity）</li>
+</ul>
+</li>
+<li><strong>系统-算法协同优化</strong>（System-Algorithm Co-optimization）：
+<ul>
+<li>分层分页系统（Hierarchical Paging System）</li>
+<li>可复用页选择器（Reusable Page Selector）</li>
+</ul>
+</li>
 </ol>
+<p><strong>三组可视化成果说明</strong>：</p>
+<ul>
+<li><strong>左上三角雷达图（Memory Saving / Prefilling Speed / Decoding Speed）</strong>：KV Cache 量化（绿）、静态稀疏 DuoAttention（橙）、预填充动态稀疏 MInference（灰）、解码动态稀疏 Quest（蓝）各自仅覆盖部分维度；唯有 <strong>LServe</strong>（红色外包络三角形）在显存节省、预填充速度、解码速度三个维度同时拉满。</li>
+<li><strong>右上热力图（Llama-3-8B - LServe on NIAH，0K–256K）</strong>：全程近乎全绿，在高达 256K 长度与全深度范围内完整保持长上下文检索精度。</li>
+<li><strong>底部柱状图（A100 上 Llama-3-8B 在 64K–320K 上下文的相对吞吐对比，以 LServe = 1.00 归一化）</strong>：几何平均（Geomean）上 MInference 仅 0.12、DuoAttention 0.50、QServe 0.63、vLLM 0.69，LServe 全面领先（详见 Slide 80 完整三卡对比）。</li>
+</ul>
+<p><strong>文献出处</strong>：<em>LServe: Efficient Long-sequence LLM Serving with Unified Sparse Attention</em> [Yang et al., MLSys 2025]</p>
+<hr>
+<h3 id="slide-70-gpu-上的统一混合块稀疏注意力unified-hybrid-sparse-attention">Slide 70 · GPU 上的统一混合块稀疏注意力（Unified Hybrid Sparse Attention）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-70.jpg" alt="Slide 70：LServe 将块稀疏注意力、流式注意力与页剪枝统一抽象为块级稀疏计算的示意图" loading="lazy" /><figcaption>Slide 70：LServe 将块稀疏注意力、流式注意力与页剪枝统一抽象为块级稀疏计算的示意图</figcaption></figure>
+<p><strong>GPU 上的稀疏注意力：LServe 中的统一混合稀疏注意力</strong>（Sparse Attention on GPUs: Unified Hybrid Sparse Attention in LServe）</p>
+<p>LServe 的核心架构洞见是将多种异构稀疏模式统一抽象为硬件友好的<strong>块稀疏注意力（Block Sparse Attention）</strong>，从而用同一套融合 GPU Kernel 高效执行预填充（沿 Query 维度并行）与解码（沿 Query 维度顺序）：</p>
+<ol>
+<li><strong>(a) 块稀疏注意力</strong>（Block Sparse Attention）：将 $Q$、$K$、$V$ 划分为固定大小的块（$Q_0\dots Q_4$，$K_0\dots K_4$）。在计算 $Q_4$ 时，仅需加载稀疏掩码选中的对应块（如 $K_0, K_2, K_4$ 与 $V_0, V_2, V_4$）来累加局部输出 $O_0, O_2, O_4$，跳过零块。</li>
+<li><strong>(b) 块稀疏——流式模式</strong>（Block-Sparse: Streaming）：静态稀疏（源自 DuoAttention/StreamingLLM）可直接表示为仅保留最左侧的 <strong>Sink Blocks</strong>（黄色，$K_0$）与主对角线附近的 <strong>Local Blocks</strong>（蓝色，$K_4$）的块稀疏模式；计算 $Q_4$ 时只需加载 $K_0, K_4$ 与 $V_0, V_4$。</li>
+<li><strong>(c) 块稀疏——页剪枝模式</strong>（Block-Sparse: Page Pruning）：动态稀疏（源自 Quest）在解码阶段面对当前查询 $q_{0,1,2}$ 时，从历史上下文（Contextual History，蓝色）中动态筛选出高相关性的 <strong>Selected Pages</strong>（红色框，如 $K_1, K_3, K_4$ 与 $V_1, V_3, V_4$），同样落入完全一致的块稀疏执行抽象。</li>
+</ol>
+<hr>
+<h3 id="slide-71-lserve-系统总览预填充分页-kv-缓存与解码数据流">Slide 71 · LServe 系统总览：预填充、分页 KV 缓存与解码数据流</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-71.jpg" alt="Slide 71：LServe 系统端到端架构图（Prefilling Dataflow、Paged KV Cache 与 Decoding Dataflow）" loading="lazy" /><figcaption>Slide 71：LServe 系统端到端架构图（Prefilling Dataflow、Paged KV Cache 与 Decoding Dataflow）</figcaption></figure>
+<p><strong>LServe 系统总览：利用统一稀疏注意力同时加速预填充与解码阶段</strong>（LServe System Overview: LServe accelerates both prefilling and decoding stage w/ Unified Sparse Attention，<em>注：原幻灯片副标题此处将 prefilling 笔误拼作 profiling</em>）</p>
+<p>符号定义：$B$ 为批大小（Batch Size）、$S$ 为上下文长度（Context Length）、$H$ 为注意力头数（Number of Heads）、$D$ 为单头维度（Head Dimension）；蓝色代表 <strong>Dense Head</strong>（检索头），绿色代表 <strong>Streaming Head</strong>（流式头）。</p>
+<p>系统分为三大协同模块：</p>
+<ol>
+<li><strong>左侧：预填充数据流（Prefilling Dataflow）</strong>：输入形状 $(B, S, H\times D)$ 经 QKV 投影后进入 <strong>Fused Sparse Attention Kernel (Prefilling)</strong>——对 Dense Heads 执行稠密/块稀疏因果注意力，对 Streaming Heads 执行静态块稀疏（Sink + Local）注意力，随后经 Output Projection 与 FFN 层输出到下一层；同时将 KV 写入中间的 Paged KV Cache。</li>
+<li><strong>中间：分页 KV Cache 与页选择器（Paged KV Cache &amp; Page Selector）</strong>：
+<ul>
+<li><strong>Streaming Head Pages</strong>（绿色）：仅分配恒定数量的物理页存储 Sink 与局部窗口；</li>
+<li><strong>Dense Head Pages</strong>（蓝色）：存储全部历史 KV（支持量化 <code>Scales &amp; Zeros</code>，灰色条）以及用于动态筛选的页级键统计量 <strong><code>K_stats</code></strong>（橙色条，<code>Key Statistics</code>）；</li>
+<li><strong>Page Selector</strong> 内置 <strong>Hierarchical Paging（分层分页）</strong> 与 <strong>Reusable Selector（可复用选择器）</strong>，根据解码 Query 与 <code>K_stats</code> 快速输出 <code>Selected Pages</code>。</li>
+</ul>
+</li>
+<li><strong>右侧：解码数据流（Decoding Dataflow）</strong>：输入形状 $(B, 1, H\times D)$ 经 QKV 投影后进入 <strong>Fused Sparse Attention Kernel (Decoding)</strong>，内部维护两张独立页表：
+<ul>
+<li><strong>Dense Head Page Table</strong>：映射逻辑块 ID（<code>#0, #1, #2...</code>）到物理地址（<code>0x7A40, 0x7BC0, 0x7B00...</code>），仅访问被 Page Selector 选中的页，跳过未选中页（<code>Skipped Pages</code>），并实时执行 <code>Update KV</code>；</li>
+<li><strong>Streaming Head Page Table</strong>：仅保留 Sink 与 Local Pages（<code>#0, #1, ..., #N-1, #N</code>）。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-72-分层分页系统页面大小的精度-效率两难困境">Slide 72 · 分层分页系统：页面大小的精度-效率两难困境</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-72.jpg" alt="Slide 72：Page Size 16/32/64 的 NIAH 精度退化热力图与 Page Size 16/32/64/128 解码延迟对比表" loading="lazy" /><figcaption>Slide 72：Page Size 16/32/64 的 NIAH 精度退化热力图与 Page Size 16/32/64/128 解码延迟对比表</figcaption></figure>
+<p><strong>分层分页系统：页面大小的两难——精度与效率的权衡</strong>（Hierarchical Paging System — Page size dilemma: Accuracy-efficiency tradeoff）</p>
+<ul>
+<li><strong>核心矛盾</strong>：<strong>增大页面大小（page size）能够带来更高的 GPU 吞吐量，但会显著降低稀疏注意力的精度</strong>（Increasing page size may lead to higher throughputs but lower accuracy with sparse attention）。</li>
+</ul>
+<p><strong>左图：相同 Token 预算（4096）下不同页面大小在 NIAH（0K–256K）上的精度热力图</strong>：</p>
+<ul>
+<li><strong>(a) Dense Attention</strong>：全绿无损；</li>
+<li><strong>(b) Page Size = 16, Budget = 4096</strong>：几乎全绿，精度保持良好；</li>
+<li><strong>(c) Page Size = 32, Budget = 4096</strong>：128K–256K 出现多处红色失败格；</li>
+<li><strong>(d) Page Size = 64, Budget = 4096</strong>：128K–256K 出现大面积橙红色严重精度崩溃（大页内包含过多无关 token，导致逐通道极值上界变得过于宽松失真）。</li>
+</ul>
+<p><strong>右表：不同页面大小下的单步解码延迟（per-step decoding latency w/ different page sizes）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">序列长度（<code>Seq_len</code>）</th>
+<th style="text-align:center">Page Size = 16</th>
+<th style="text-align:center">Page Size = 32</th>
+<th style="text-align:center">Page Size = <strong>64</strong></th>
+<th style="text-align:center">Page Size = 128</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">512</td>
+<td style="text-align:center">11.0 ms</td>
+<td style="text-align:center">10.7 ms</td>
+<td style="text-align:center"><strong>10.5 ms</strong></td>
+<td style="text-align:center">10.5 ms</td>
+</tr>
+<tr>
+<td style="text-align:center">1024</td>
+<td style="text-align:center">13.8 ms</td>
+<td style="text-align:center">13.0 ms</td>
+<td style="text-align:center"><strong>12.7 ms</strong></td>
+<td style="text-align:center">12.7 ms</td>
+</tr>
+<tr>
+<td style="text-align:center">2048</td>
+<td style="text-align:center">22.1 ms</td>
+<td style="text-align:center">20.1 ms</td>
+<td style="text-align:center"><strong>18.3 ms</strong></td>
+<td style="text-align:center">18.2 ms</td>
+</tr>
+<tr>
+<td style="text-align:center">4096</td>
+<td style="text-align:center">35.7 ms</td>
+<td style="text-align:center">31.6 ms</td>
+<td style="text-align:center"><strong>28.1 ms</strong></td>
+<td style="text-align:center">28.1 ms</td>
+</tr>
+<tr>
+<td style="text-align:center">8192</td>
+<td style="text-align:center"><strong>77.1 ms</strong>（慢）</td>
+<td style="text-align:center"><strong>63.0 ms</strong>（较慢）</td>
+<td style="text-align:center"><strong>51.0 ms</strong></td>
+<td style="text-align:center">50.6 ms</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>最大减速比（Max Slowdown）</strong></td>
+<td style="text-align:center"><strong>1.52×</strong></td>
+<td style="text-align:center"><strong>1.25×</strong></td>
+<td style="text-align:center"><strong>1.01×</strong></td>
+<td style="text-align:center"><strong>1.00×</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><em>结论：GPU 硬件高效访存偏好较大的物理页（如 64，几乎无额外减速），但稀疏筛选算法偏好较小的粒度（如 16）以保持精确上界估计。</em></p>
+<hr>
+<h3 id="slide-73-分层分页动画步-1解耦物理布局与剪枝算法两级抽象">Slide 73 · 分层分页动画（步 1）：解耦物理布局与剪枝算法——两级抽象</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-73.jpg" alt="Slide 73：LServe 分层分页步骤 1：将 Physical Page 1 划分为两个更细粒度的 Logical Page (a) 和 (b)" loading="lazy" /><figcaption>Slide 73：LServe 分层分页步骤 1：将 Physical Page 1 划分为两个更细粒度的 Logical Page (a) 和 (b)</figcaption></figure>
+<p><strong>分层分页系统：解耦物理内存布局与剪枝算法</strong>（Hierarchical Paging: Decouple physical layout &amp; pruning algorithm）</p>
+<ul>
+<li>不再为整个大物理页只设置单一的重要性指标，而是引入<strong>两级选择算法</strong>（2-level selection algorithm）。</li>
+</ul>
+<p><strong>图示说明（动画第 1 步：2-level abstraction）</strong>：</p>
+<ul>
+<li>上方给出当前查询向量 <code>Current query</code>（维度 <code>Head_dim = 8</code>）：<code>[1, -2, 2, -2, 1, 1, 1, -3]</code>。</li>
+<li>左侧为一个包含 8 个 token 键向量（<code>Page Size = 8</code>）的 <strong>Physical Page 1</strong>（$8\times 8$ 整数矩阵）。</li>
+<li>经过中间红色箭头 <strong>2-level abstraction</strong>，在保持物理存储布局不变的前提下，将其在逻辑上细分为上下两个更小的子页：
+<ul>
+<li><strong>Logical Page (a)</strong>（蓝色，前 4 个 token）：<code>[-1,2,-6,8,0,-6,0,6]</code>、<code>[2,2,-1,1,4,4,-2,-2]</code>、<code>[-6,3,1,6,2,1,2,-1]</code>、<code>[-2,-1,2,8,-5,5,-6,1]</code>；</li>
+<li><strong>Logical Page (b)</strong>（粉色，后 4 个 token）：<code>[0,-2,3,-3,-3,1,5,0]</code>、<code>[3,-1,-2,0,2,4,5,7]</code>、<code>[2,6,-8,4,-3,-7,2,-1]</code>、<code>[4,5,-4,2,-8,2,-3,-3]</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-74-分层分页动画步-2按逻辑页提取逐通道极值统计量">Slide 74 · 分层分页动画（步 2）：按逻辑页提取逐通道极值统计量</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-74.jpg" alt="Slide 74：LServe 分层分页步骤 2：分别计算 Logical Page (a) 和 (b) 的逐通道 k_max 与 k_min" loading="lazy" /><figcaption>Slide 74：LServe 分层分页步骤 2：分别计算 Logical Page (a) 和 (b) 的逐通道 k_max 与 k_min</figcaption></figure>
+<p><strong>分层分页系统：解耦物理布局与剪枝算法</strong>（Hierarchical Paging: Decouple physical layout &amp; pruning algorithm）</p>
+<p><strong>图示说明（动画第 2 步：Channel-wise Statistics）</strong>：
+对 Physical Page 1 内的每个逻辑子页分别计算逐通道最大值向量 $k_{\max}$ 与最小值向量 $k_{\min}$：</p>
+<ul>
+<li><strong>Logical Page (a)（蓝色）</strong>：
+<ul>
+<li>$k_{\max} = [2,\ 3,\ 2,\ 8,\ 4,\ 5,\ 2,\ 6]$</li>
+<li>$k_{\min} = [-6,\ -1,\ -6,\ 1,\ -5,\ -6,\ -6,\ -2]$</li>
+</ul>
+</li>
+<li><strong>Logical Page (b)（粉色）</strong>：
+<ul>
+<li>$k_{\max} = [4,\ 6,\ 3,\ 4,\ 2,\ 4,\ 5,\ 7]$</li>
+<li>$k_{\min} = [0,\ -2,\ -8,\ -3,\ -8,\ -7,\ -3,\ -3]$</li>
+</ul>
+</li>
+</ul>
+<p>更细的逻辑页粒度显著收紧了每个通道的 $[k_{\min}, k_{\max}]$ 范围，避免了大物理页中跨度过大的极值相互污染。</p>
+<hr>
+<h3 id="slide-75-分层分页动画步-3两级上界打分与最大值汇聚">Slide 75 · 分层分页动画（步 3）：两级上界打分与最大值汇聚</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-75.jpg" alt="Slide 75：LServe 分层分页步骤 3：计算逻辑页上界分 23 与 40 并取 max 得物理页得分 40" loading="lazy" /><figcaption>Slide 75：LServe 分层分页步骤 3：计算逻辑页上界分 23 与 40 并取 max 得物理页得分 40</figcaption></figure>
+<p><strong>分层分页系统：解耦物理布局与剪枝算法</strong>（Hierarchical Paging: Decouple physical layout &amp; pruning algorithm）</p>
+<p><strong>图示与数值计算说明（动画第 3 步）</strong>：
+给定当前查询 $\mathbf{q} = [1, -2, 2, -2, 1, 1, 1, -3]$，按公式 $\sum_i \max(q[i]\cdot k_{\max}[i],\ q[i]\cdot k_{\min}[i])$ 分别计算两个逻辑页的上界得分：</p>
+<ul>
+<li><strong>Logical Page (a)</strong>（右侧完整展开式）：
+\[\begin{aligned}
+  &\sum_i \max\big(q[i]\cdot k_{\max}[i],\ q[i]\cdot k_{\min}[i]\big) \\
+  &= 1\cdot 2 + (-2)\cdot (-1) + 2\cdot 2 + (-2)\cdot 1 + 1\cdot 4 + 1\cdot 5 + 1\cdot 2 + (-3)\cdot (-2) \\
+  &= 2 + 2 + 4 - 2 + 4 + 5 + 2 + 6 = 23
+  \end{aligned}\]</li>
+<li><strong>Logical Page (b)</strong>：
+\[1\cdot 4 + (-2)\cdot(-2) + 2\cdot 3 + (-2)\cdot(-3) + 1\cdot 2 + 1\cdot 4 + 1\cdot 5 + (-3)\cdot(-3) = 4 + 4 + 6 + 6 + 2 + 4 + 5 + 9 = 40\]</li>
+<li><strong>二级物理页得分汇聚</strong>：对同一物理页内所有逻辑子页的得分取最大值 $\max(23, 40) = \mathbf{40}$，作为整个 Physical Page 1 的最终重要性得分。</li>
+</ul>
+<hr>
+<h3 id="slide-76-分层分页动画步-4单物理页两级评估视图汇总">Slide 76 · 分层分页动画（步 4）：单物理页两级评估视图汇总</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-76.jpg" alt="Slide 76：Physical Page 1 完整的两级分层分页评估卡片汇总视图" loading="lazy" /><figcaption>Slide 76：Physical Page 1 完整的两级分层分页评估卡片汇总视图</figcaption></figure>
+<p><strong>分层分页系统：解耦物理布局与剪枝算法</strong>（Hierarchical Paging: Decouple physical layout &amp; pruning algorithm）</p>
+<p>本页将前 3 步（Slide 73–75）的计算过程封装为一张完整的 <strong>Physical Page 1</strong> 卡片视图：左侧为物理页 Keys 矩阵及其逻辑划分 (a)/(b)，中间为两套紧致逻辑极值统计量 $(k_{\max}, k_{\min})$，右侧经由两级打分（23 与 40）及 <code>max</code> 汇聚得到物理页最终得分 <strong>40</strong>，为下一页跨多物理页的 Top-$K$ 筛选做准备。</p>
+<hr>
+<h3 id="slide-77-分层分页跨页-top-k-选择与精度验证结果">Slide 77 · 分层分页跨页 Top-K 选择与精度验证结果</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-77.jpg" alt="Slide 77：四个物理页两级筛选示例（选出 Page 2 和 Page 3）及不同 NP/NL 组合的 NIAH 热力图" loading="lazy" /><figcaption>Slide 77：四个物理页两级筛选示例（选出 Page 2 和 Page 3）及不同 NP/NL 组合的 NIAH 热力图</figcaption></figure>
+<p><strong>分层分页系统：破解页面大小的两难困境</strong>（Hierarchical Paging System — Page size dilemma: Accuracy-efficiency tradeoff）</p>
+<ul>
+<li><strong>左侧多物理页筛选示例（Top-2 选择）</strong>：四个物理页经两级计算后的最终得分分别为：
+<ul>
+<li><code>Physical Page 1</code>：$\max(23, 40) = 40 \to \times$ <strong>丢弃</strong>（Discarded）；</li>
+<li><code>Physical Page 2</code>：$\max(78, 49) = \mathbf{78} \to \checkmark$ <strong>选中</strong>（Selected）；</li>
+<li><code>Physical Page 3</code>：$\mathbf{67} \to \checkmark$ <strong>选中</strong>（Selected）；</li>
+<li><code>Physical Page 4</code>：$22 \to \times$ <strong>丢弃</strong>（Discarded）。</li>
+</ul>
+</li>
+<li><strong>右侧三张 NIAH 热力图验证（固定 Token Budget = 3072，逻辑页大小固定 $N_L = 16$，物理页大小 $N_P$ 逐步增大）</strong>：
+<ul>
+<li><strong>(a) $N_P = 16, N_L = 16$</strong>：几乎全绿无损；</li>
+<li><strong>(b) $N_P = 32, N_L = 16$</strong>：几乎全绿无损；</li>
+<li><strong>(c) $N_P = 64, N_L = 16$</strong>：在物理页扩大至 64（获得 GPU 最高访存吞吐，仅 1.01× 延迟开销）的同时，凭借 $N_L = 16$ 的细粒度逻辑统计量，彻底消除了 Slide 72 中 Page Size=64 的大面积红色崩溃，全程几乎全绿无损！</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-78-可复用页选择器reusable-page-selector">Slide 78 · 可复用页选择器（Reusable Page Selector）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-78.jpg" alt="Slide 78：常规动态页选择流水线与利用时间局部性的可复用页选择器对比图" loading="lazy" /><figcaption>Slide 78：常规动态页选择流水线与利用时间局部性的可复用页选择器对比图</figcaption></figure>
+<p><strong>可复用页选择器：利用时间局部性降低页选择开销</strong>（Reusable Page Selector: Reduce the overhead of page selection with temporal locality）</p>
+<ul>
+<li>查询感知的动态页选择器在超长序列下自身也可能成为大语言模型推理的瓶颈。</li>
+<li>分层分页系统的有效性反映了自然语言的<strong>空间局部性</strong>（spatial locality）。</li>
+<li>利用<strong>时间局部性</strong>（temporal locality），连续的查询 token 可以直接复用前一步选出的 KV 页面（consecutive query tokens can reuse the selected KV pages）。</li>
+</ul>
+<p><strong>图示对比</strong>：</p>
+<ul>
+<li><strong>(a) 常规动态稀疏注意力流水线</strong>（Vanilla pipeline of dynamic sparse attention）：在连续时间步 $T_0, T_0+1, T_0+2, T_0+3$ 中，每一步都必须完整运行一次 <code>Dynamic Page Selector</code>，再执行 <code>Sparse Attention</code>。</li>
+<li><strong>(b) 带可复用页选择器的稀疏注意力</strong>（Sparse attention with reusable page selector）：仅在 $T_0$、$T_0+2$ 等间隔步执行 <code>Dynamic Page Selector</code>，而在中间步 $T_0+1$、$T_0+3$ 直接通过 <code>Reuse</code> 沿用上一步的页选择结果（<code>Previous Page Selection</code>），跳过页打分与排序开销直接执行 <code>Sparse Attention</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-79-lserve-精度评测niahruler-与长链推理任务">Slide 79 · LServe 精度评测：NIAH、RULER 与长链推理任务</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-79.jpg" alt="Slide 79：LServe 在 NIAH 热力图、RULER 32K-256K 表格以及 DS-R1-Llama-8B 数学推理基准上的精度对比" loading="lazy" /><figcaption>Slide 79：LServe 在 NIAH 热力图、RULER 32K-256K 表格以及 DS-R1-Llama-8B 数学推理基准上的精度对比</figcaption></figure>
+<p><strong>精度评测：LServe 在各类长上下文基准上均保持模型精度</strong>（Accuracy Evaluation: LServe preserves models' accuracy across long-context benchmarks）</p>
+<p><strong>(a) 大海捞针基准（Needle-In-A-Haystack，0K–256K）</strong>：<code>Llama-3-8B - LServe</code> 与 <code>Llama-3-8B - Dense</code> 对比，两者均呈现全绿近乎 100% 召回率。</p>
+<p><strong>(b) RULER 长上下文综合基准（Llama-3-8B，32K–256K）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Llama-3-8B</th>
+<th style="text-align:center">32K</th>
+<th style="text-align:center">64K</th>
+<th style="text-align:center">128K</th>
+<th style="text-align:center">160K</th>
+<th style="text-align:center">192K</th>
+<th style="text-align:center">256K</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Dense</strong></td>
+<td style="text-align:center">90.5</td>
+<td style="text-align:center">86.8</td>
+<td style="text-align:center">83.8</td>
+<td style="text-align:center">79.3</td>
+<td style="text-align:center">79.6</td>
+<td style="text-align:center">79.4</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LServe</strong></td>
+<td style="text-align:center"><strong>91.0</strong></td>
+<td style="text-align:center">85.6</td>
+<td style="text-align:center">81.0</td>
+<td style="text-align:center">79.0</td>
+<td style="text-align:center">76.1</td>
+<td style="text-align:center">75.7</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>(c) 长思维链推理任务评测（DS-R1-Llama-8B）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">基准测试（Benchmark）</th>
+<th style="text-align:center">Dense</th>
+<th style="text-align:center"><strong>LServe</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">AIME@2024</td>
+<td style="text-align:center">43.3</td>
+<td style="text-align:center"><strong>43.3</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">MATH500</td>
+<td style="text-align:center">84.2</td>
+<td style="text-align:center"><strong>85.4</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Average（平均分）</strong></td>
+<td style="text-align:center"><strong>63.8</strong></td>
+<td style="text-align:center"><strong>64.4</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><em>结论：在需要极长输出思维链的 DeepSeek-R1 蒸馏模型数学推理任务上，LServe 不仅零掉点，平均分还略高于稠密基线（64.4 vs. 63.8）。</em></p>
+<hr>
+<h3 id="slide-80-lserve-效率基准测试较-vllm-实现-1321-解码加速">Slide 80 · LServe 效率基准测试：较 vLLM 实现 1.3–2.1× 解码加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-80.jpg" alt="Slide 80：A100 与 L40S 上 Llama-3-8B 和 Llama-2-7B 对比 MInference、DuoAttention、QServe、vLLM 与 LServe 的吞吐柱状图" loading="lazy" /><figcaption>Slide 80：A100 与 L40S 上 Llama-3-8B 和 Llama-2-7B 对比 MInference、DuoAttention、QServe、vLLM 与 LServe 的吞吐柱状图</figcaption></figure>
+<p><strong>效率基准测试：LServe 在长序列解码上相比 vLLM 实现 1.3–2.1× 加速</strong>（Efficiency Benchmarks: LServe accelerates long-sequence decoding by 1.3-2.1x over vLLM）</p>
+<p>三组柱状图以 <strong>LServe = 1.00</strong> 为归一化基准，对比 MInference、DuoAttention、QServe、vLLM 与 LServe 的长序列解码相对吞吐（数值越高越快，虚线框标注 <code>OOM</code>）：</p>
+<ol>
+<li><strong>A100 GPU · Llama-3-8B（64K–320K）</strong>：
+<ul>
+<li>Geomean（几何平均）：MInference <code>0.12</code>、DuoAttention <code>0.50</code>、QServe <code>0.63</code>、vLLM <code>0.69</code>、<strong>LServe <code>1.00</code></strong>（相对 vLLM 几何平均加速 <strong>1.45×</strong>，在 320K 处 vLLM 为 <code>0.55</code>、LServe 加速 <strong>1.82×</strong>）。</li>
+<li>各长度明细（vLLM vs. LServe）：64K (<code>0.92</code> vs <code>1.00</code>)、96K (<code>0.83</code> vs <code>1.00</code>)、128K (<code>0.78</code> vs <code>1.00</code>)、160K (<code>0.71</code> vs <code>1.00</code>)、192K (<code>0.61</code> vs <code>1.00</code>)、224K (<code>0.63</code> vs <code>1.00</code>)、256K (<code>0.60</code> vs <code>1.00</code>)、320K (<code>0.55</code> vs <code>1.00</code>)。</li>
+</ul>
+</li>
+<li><strong>A100 GPU · Llama-2-7B（16K–224K，MHA）</strong>：
+<ul>
+<li>Geomean：MInference <code>0.05</code>、DuoAttention <code>0.46</code>、QServe <code>0.39</code>、vLLM <code>0.48</code>、<strong>LServe <code>1.00</code></strong>（相对 vLLM 几何平均加速 <strong>2.08×</strong>）；</li>
+<li>MInference 与 vLLM 在 <strong>128K</strong> 即发生 <strong>OOM</strong>，QServe 在 <strong>224K</strong> 发生 <strong>OOM</strong>，仅 DuoAttention 与 LServe 完整撑至 224K，且 LServe 速度超过 DuoAttention 的 <strong>2.1×</strong>。</li>
+</ul>
+</li>
+<li><strong>L40S GPU · Llama-3-8B（32K–256K）</strong>：
+<ul>
+<li>Geomean：MInference <code>0.13</code>、DuoAttention <code>0.40</code>、QServe <code>0.66</code>、vLLM <code>0.75</code>、<strong>LServe <code>1.00</code></strong>（相对 vLLM 几何平均加速 <strong>1.33×</strong>，在 256K 处 vLLM 为 <code>0.59</code>、LServe 加速 <strong>1.69×</strong>）；</li>
+<li>MInference 在 160K OOM，QServe 在 224K OOM，LServe 全程无 OOM 且保持最高吞吐。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="七超越-transformer状态空间模型与混合架构slides-8188">七、超越 Transformer：状态空间模型与混合架构（Slides 81–88）</h2>
+<h3 id="slide-81-进度提示超越-transformermamba-与-jamba">Slide 81 · 进度提示：超越 Transformer——Mamba 与 Jamba</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-81.jpg" alt="Slide 81：进入第四部分——超越 Transformer（状态空间模型 Mamba 与混合模型 Jamba）" loading="lazy" /><figcaption>Slide 81：进入第四部分——超越 Transformer（状态空间模型 Mamba 与混合模型 Jamba）</figcaption></figure>
+<p><strong>本讲学习计划（Lecture Plan）</strong> —— 当前高亮章节：</p>
+<ul>
+<li><strong>4. 超越 Transformer</strong>（Beyond Transformers）
+<ul>
+<li><strong>4.1 状态空间模型（SSMs）：Mamba</strong>（State-Space Models (SSMs): Mamba）</li>
+<li><strong>4.2 混合模型：Jamba</strong>（Hybrid Models: Jamba）</li>
+</ul>
+</li>
+</ul>
+<p>其余章节置灰，右侧为 Transformer 架构参考图。</p>
+<hr>
+<h3 id="slide-82-状态空间模型ssm与-mamba打破-transformer-的平方复杂度">Slide 82 · 状态空间模型（SSM）与 Mamba：打破 Transformer 的平方复杂度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-82.jpg" alt="Slide 82：Transformer Block 与 Mamba Block 在 token 间通信与 token 内计算上的结构对照图" loading="lazy" /><figcaption>Slide 82：Transformer Block 与 Mamba Block 在 token 间通信与 token 内计算上的结构对照图</figcaption></figure>
+<p><strong>状态空间模型（SSMs）：Mamba——解决 Transformer 处理长序列时的平方复杂度问题</strong>（Solving the Quadratic Complexity of Transformers in Handling Long Sequences）</p>
+<ul>
+<li><strong>大语言模型中的两类核心运算</strong>（Two important operations in LLMs）：
+<ul>
+<li><strong>Token 之间的通信</strong>（Communication <em>between</em> tokens）：Transformer 采用 <strong>Attention</strong> $\Rightarrow$ Mamba 采用 <strong>SSM</strong>；</li>
+<li><strong>Token 内部的计算</strong>（Computation <em>within</em> a token）：两者均采用 <strong>MLP</strong>（或线性投影 + 非线性门控）。</li>
+</ul>
+</li>
+<li><strong>核心思想</strong>（Core Idea）：Mamba 用受控制论启发的<strong>状态空间模型（State Space Models, SSMs）</strong>替代自注意力以完成序列间通信，从而在长序列上实现<strong>线性时间复杂度</strong>（linear-time processing）。</li>
+</ul>
+<p><strong>下方结构对照图说明</strong>：</p>
+<ul>
+<li><strong>左图（Transformer Block）</strong>：由 <code>Multi-Head Attention</code> 承担 <strong>Communication（通信，橙色箭头）</strong>，由 <code>Feed Forward</code> 承担 <strong>Computation（计算，蓝色箭头）</strong>，各自配备残差连接与 <code>Add &amp; Norm</code>。</li>
+<li><strong>右图（Mamba Block）</strong>：底部双分支线性投影（<code>Linear projection</code>，浅绿色梯形）承担输入端 <strong>Computation</strong>；左侧分支经过 1D 因果卷积 <code>Conv</code>、非线性激活 $\sigma$ 后送入 <strong>SSM</strong>（浅蓝色块，承担 <strong>Communication</strong>）；右侧门控分支经非线性激活 $\sigma$ 后通过逐元素乘法 $\otimes$ 与 SSM 输出汇合，最后经顶部线性投影输出（承担输出端 <strong>Computation</strong>）。</li>
+</ul>
+<p><strong>文献与参考出处</strong>：</p>
+<ul>
+<li><em>Mamba: Linear-Time Sequence Modeling with Selective State Spaces</em> [Gu and Dao, 2024]</li>
+<li><a href="https://thegradient.pub/mamba-explained/">https://thegradient.pub/mamba-explained/</a></li>
+</ul>
+<hr>
+<h3 id="slide-83-什么是状态空间模型ssm">Slide 83 · 什么是状态空间模型（SSM）？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-83.jpg" alt="Slide 83：SSM 线性递推与全局卷积双形式公式以及硬件感知状态扩展结构图" loading="lazy" /><figcaption>Slide 83：SSM 线性递推与全局卷积双形式公式以及硬件感知状态扩展结构图</figcaption></figure>
+<p><strong>状态空间模型（SSMs）：Mamba——什么是状态空间模型？</strong>（What is a State Space Model (SSM)?）</p>
+<ul>
+<li><strong>隐藏状态 $h$</strong>（State）：表征关于历史序列的当前压缩知识。</li>
+<li><strong>输入 $x$</strong>（Input）：当前步进入序列的新信息。</li>
+<li><strong>状态更新</strong>（Update）：状态依据输入动态调整，仅聚焦于相关信息。</li>
+</ul>
+<p><strong>线性递推（Linear Recurrence）与全局卷积（Global Convolution）的数学等价性</strong>：</p>
+<p>\[\begin{aligned}
+\text{线性递推（Linear Recurrence）：} \quad h_t &= \bar{\mathbf{A}} h_{t-1} + \bar{\mathbf{B}} x_t, \qquad y_t = \mathbf{C} h_t
+\end{aligned}\]</p>
+<p>\[\begin{aligned}
+\text{全局卷积（Global Convolution）：} \quad \bar{\mathbf{K}} &= (\mathbf{C}\bar{\mathbf{B}},\ \mathbf{C}\bar{\mathbf{A}}\bar{\mathbf{B}},\ \dots,\ \mathbf{C}\bar{\mathbf{A}}^k\bar{\mathbf{B}},\ \dots), \qquad y = x * \bar{\mathbf{K}}
+\end{aligned}\]</p>
+<p><em>（离散化说明：连续参数 $(\Delta, \mathbf{A}, \mathbf{B})$ 通过零阶保持 ZOH 离散化为 $\bar{\mathbf{A}} = \exp(\Delta\mathbf{A})$、$\bar{\mathbf{B}} = (\Delta\mathbf{A})^{-1}(\exp(\Delta\mathbf{A}) - \mathbf{I})\cdot \Delta\mathbf{B}$。）</em></p>
+<ul>
+<li><strong>各矩阵的物理直觉</strong>：
+<ul>
+<li><strong>$\mathbf{A}$ 控制状态转移</strong>：<em>我应该如何随时间遗忘或更新状态？</em>（How should I forget or update the state over time?）</li>
+<li><strong>$\mathbf{B}$ 将新输入映射到状态</strong>（<em>注：原幻灯片此处口语化写作 maps new input to output，实际映射新输入至隐藏状态</em>）：<em>新输入中的哪一部分我应该记住？</em>（What part of the new input should I remember?）</li>
+<li><strong>$\mathbf{C}$ 将状态映射到输出</strong>：<em>我该如何利用当前状态做出良好预测？</em>（How can I use the state for a good prediction?）</li>
+</ul>
+</li>
+</ul>
+<p><strong>底部架构图说明（Selective State Space Model with Hardware-aware State Expansion）</strong>：输入 $x_t$ 经 <code>Project</code> 投影分支（蓝色 <code>Selection Mechanism</code>）动态生成步长 $\Delta_t$、输入矩阵 $B_t$ 和输出矩阵 $C_t$；$\Delta_t$ 对 $A$ 和 $B_t$ 执行离散化（<code>Discretize</code>）；右侧金字塔标明 GPU 显存层级——扩展后的高维隐藏状态 $h_t$ 仅在高速片上 <strong>GPU SRAM</strong> 中物化计算，而不写回低速的 <strong>GPU HBM</strong>，实现极致 I/O 效率。</p>
+<p><strong>文献出处</strong>：<em>Mamba: Linear-Time Sequence Modeling with Selective State Spaces</em> [Gu and Dao, 2024]</p>
+<hr>
+<h3 id="slide-84-选择机制从常规-ssm-演进为-mamba选择性状态空间模型">Slide 84 · 选择机制：从常规 SSM 演进为 Mamba（选择性状态空间模型）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-84.jpg" alt="Slide 84：无选择性与有选择性 SSM 隐藏状态信息占比饼图对比（I want to order a hamburger）" loading="lazy" /><figcaption>Slide 84：无选择性与有选择性 SSM 隐藏状态信息占比饼图对比（I want to order a hamburger）</figcaption></figure>
+<p><strong>状态空间模型（SSMs）：Mamba——选择机制：SSM $\to$ Mamba（选择性状态空间模型）</strong>（The Selection Mechanism: SSM -&gt; Mamba, <em>Selective State Space Model</em>）</p>
+<ul>
+<li><strong>选择性（Selectivity）</strong>允许每个 token 以契合自身语义需求的方式被写入状态，使状态变换矩阵（$\mathbf{A}$、$\mathbf{B}$、$\mathbf{C}$）变为<strong>输入 $x$ 依赖的</strong>（input dependent）：
+<ul>
+<li><strong>在常规 SSM（如 S4）中</strong>，$\mathbf{A}$、$\mathbf{B}$、$\mathbf{C}$ 是与输入无关的静态学习矩阵：
+\[\mathbf{A} = \mathbf{A}_\theta \text{ 等（其中 } \theta \text{ 表示学习得到的静态参数）}\]</li>
+<li><strong>在 Mamba 中</strong>，$\mathbf{A}$（通过 $\Delta(x)$ 离散化）、$\mathbf{B}$、$\mathbf{C}$ 同时是输入 $x$ 的函数：
+\[\mathbf{A} = \mathbf{A}_{\theta(x)} \text{ 等；矩阵随上下文动态变化，而非静态常量。}\]</li>
+<li>右侧对照递推公式：$h_t = \bar{\mathbf{A}} h_{t-1} + \bar{\mathbf{B}} x_t,\ y_t = \mathbf{C} h_t$。</li>
+</ul>
+</li>
+</ul>
+<p><strong>下方饼图直觉说明（例句：<code>&quot;I want to order a hamburger&quot;</code>）</strong>：</p>
+<ul>
+<li><strong>左图（<code>w/o selectivity</code>，无选择性）</strong>：由于状态转移矩阵固定不变，隐藏状态（Hidden State）被迫把容量几乎均等地分配给句子中的每一个词（<code>I</code>、<code>want</code>、<code>to</code>、<code>order</code>、<code>a</code>、<code>hamburger</code> 各占约 1/6），虚词大量挤占宝贵的状态记忆空间。</li>
+<li><strong>右图（<code>w/ selectivity</code>，有选择性）</strong>：隐藏状态能够根据输入内容主动过滤低信息量虚词（<code>I</code>、<code>want</code>、<code>to</code> 被压缩至极窄扇区），将绝大部分记忆容量集中分配给关键实词 <strong><code>hamburger</code></strong> 和 <strong><code>order</code></strong>。</li>
+</ul>
+<p><strong>文献出处</strong>：<em>Mamba: Linear-Time Sequence Modeling with Selective State Spaces</em> [Gu and Dao, 2024]</p>
+<hr>
+<h3 id="slide-85-选择性带来的挑战无法再用卷积加速训练">Slide 85 · 选择性带来的挑战：无法再用卷积加速训练</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-85.jpg" alt="Slide 85：展开四步递推推导全局卷积核及选择性导致卷积模式失效的叉号示意" loading="lazy" /><figcaption>Slide 85：展开四步递推推导全局卷积核及选择性导致卷积模式失效的叉号示意</figcaption></figure>
+<p><strong>状态空间模型（SSMs）：Mamba——选择性带来的问题：训练时无法使用卷积</strong>（The Problem with Selectivity: Convolution Cannot Be Used for Training）</p>
+<ul>
+<li>当没有选择性（线性时不变，LTI）时，我们可以通过卷积加速并行训练——即预先算好左侧系数矩阵并存为固定的<strong>卷积核 $\bar{\mathbf{K}}$</strong>。
+<ul>
+<li><strong>顶部逐步展开推导（$t = 0, 1, 2, 3$）</strong>：
+\[\begin{aligned}
+    h_0 &= \bar{\mathbf{B}} x_0 \\
+    h_1 &= \bar{\mathbf{A}}(\bar{\mathbf{B}} x_0) + \bar{\mathbf{B}} x_1 \\
+    h_2 &= \bar{\mathbf{A}}(\bar{\mathbf{A}}(\bar{\mathbf{B}} x_0) + \bar{\mathbf{B}} x_1) + \bar{\mathbf{B}} x_2 \\
+    h_3 &= \bar{\mathbf{A}}(\bar{\mathbf{A}}(\bar{\mathbf{A}}(\bar{\mathbf{B}} x_0) + \bar{\mathbf{B}} x_1) + \bar{\mathbf{B}} x_2) + \bar{\mathbf{B}} x_3
+    \end{aligned}\]
+代入输出 $y_3 = \mathbf{C} h_3$ 可改写为卷积核与输入向量的点积：
+\[y_3 = \mathbf{C}\bar{\mathbf{A}}\bar{\mathbf{A}}\bar{\mathbf{A}}\bar{\mathbf{B}} x_0 + \mathbf{C}\bar{\mathbf{A}}\bar{\mathbf{A}}\bar{\mathbf{B}} x_1 + \mathbf{C}\bar{\mathbf{A}}\bar{\mathbf{B}} x_2 + \mathbf{C}\bar{\mathbf{B}} x_3 = \begin{pmatrix} \mathbf{C}\bar{\mathbf{A}}\bar{\mathbf{A}}\bar{\mathbf{A}}\bar{\mathbf{B}} & \mathbf{C}\bar{\mathbf{A}}\bar{\mathbf{A}}\bar{\mathbf{B}} & \mathbf{C}\bar{\mathbf{A}}\bar{\mathbf{B}} & \mathbf{C}\bar{\mathbf{B}} \end{pmatrix} \begin{pmatrix} x_0 \\ x_1 \\ x_2 \\ x_3 \end{pmatrix}\]</li>
+<li>从而线性递推（$h_t = \bar{\mathbf{A}} h_{t-1} + \bar{\mathbf{B}} x_t,\ y_t = \mathbf{C} h_t$）等价于全局卷积（$\bar{\mathbf{K}} = (\mathbf{C}\bar{\mathbf{B}}, \mathbf{C}\bar{\mathbf{A}}\bar{\mathbf{B}}, \dots, \mathbf{C}\bar{\mathbf{A}}^k\bar{\mathbf{B}}, \dots),\ y = x * \bar{\mathbf{K}}$）。</li>
+</ul>
+</li>
+<li><strong>核心矛盾</strong>：然而，引入选择性后，$\mathbf{A}$、$\mathbf{B}$、$\mathbf{C}$ 会随每个输入 token 动态变化（$\mathbf{A} = \mathbf{A}_{\theta(x)}$），不再是静态常量，因此<strong>无法预计算固定卷积核</strong>（图中公式 $y = \bar{\mathbf{K}} * x$ 被大叉划掉）。</li>
+<li><strong>关键设问</strong>：如果退回<strong>线性递推形式</strong>（RNN 模式）逐 token 串行训练会非常慢，我们该如何加速它？</li>
+</ul>
+<p><strong>文献出处</strong>：<em>Mamba: Linear-Time Sequence Modeling with Selective State Spaces</em> [Gu and Dao, 2024]</p>
+<hr>
+<h3 id="slide-86-无需卷积的快速训练并行扫描算法parallel-scan">Slide 86 · 无需卷积的快速训练：并行扫描算法（Parallel Scan）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-86.jpg" alt="Slide 86：数组前缀和、Mamba 隐藏状态计算类比图与 Blelloch 并行扫描树状算法示意图" loading="lazy" /><figcaption>Slide 86：数组前缀和、Mamba 隐藏状态计算类比图与 Blelloch 并行扫描树状算法示意图</figcaption></figure>
+<p><strong>状态空间模型（SSMs）：Mamba——无需卷积的快速训练：使用并行扫描</strong>（Fast Training without Convolution: Using Parallel Scan）</p>
+<ul>
+<li><strong>核心洞见</strong>：计算 Mamba 隐藏状态的过程与计算<strong>数组前缀和</strong>（prefix sum）高度相似——由于线性递推的组合算子满足结合律（associativity），我们可以直接采用经典的<strong>并行扫描算法</strong>（Parallel Scan Algorithm）在 GPU 上实现高效并行加速！</li>
+</ul>
+<p><strong>图示说明</strong>：</p>
+<ul>
+<li><strong>左上（Computing the prefix sum of an array）</strong>：给定输入数组 <code>[4, 1, 5, 3, 9, 2]</code>（青色节点），逐项累加得到前缀和输出数组 <code>[4, 5, 10, 13, 22, 24]</code>（红色节点），每个状态依赖前一状态与当前输入。</li>
+<li><strong>左下（Computing hidden states of Mamba）</strong>：给定输入序列 <code>[x_0, x_1, x_2, x_3, x_4, x_5]</code>（青色节点），递推计算隐藏状态 <code>[h_0, h_1, h_2, h_3, h_4, h_5]</code>（红色节点），依赖图结构与前缀和完全同构。</li>
+<li><strong>右侧（Parallel scan Algorithm，Blelloch 1989）</strong>：经典两阶段树状并行扫描（Up-sweep 归约树 + Down-sweep 分发树），在拥有足够并行处理器的硬件上将串行 $O(L)$ 步依赖深度大幅压缩至 <strong>$O(\log L)$</strong>，从而在无需卷积的前提下实现媲美 Transformer 的高速并行训练。</li>
+</ul>
+<p><strong>文献出处</strong>：</p>
+<ul>
+<li><em>Mamba: Linear-Time Sequence Modeling with Selective State Spaces</em> [Gu and Dao, 2024]</li>
+<li><em>Scans as primitive parallel operations</em> [Blelloch, 1989]</li>
+</ul>
+<hr>
+<h3 id="slide-87-混合架构模型jambatransformer-mamba-moe">Slide 87 · 混合架构模型：Jamba（Transformer + Mamba + MoE）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-87.jpg" alt="Slide 87：Jamba 混合架构单块 1:7 堆叠结构与四种层类型详情图" loading="lazy" /><figcaption>Slide 87：Jamba 混合架构单块 1:7 堆叠结构与四种层类型详情图</figcaption></figure>
+<p><strong>混合模型：Jamba——融合 Transformer 与 Mamba 的混合大语言模型</strong>（Hybrid Models: Jamba — A Hybrid Transformer-Mamba Language Model）</p>
+<ul>
+<li>将 <strong>Transformer 层</strong>、<strong>Mamba 层</strong>与<strong>混合专家（Mixture-of-Experts, MoE）模块</strong>有机融合。</li>
+<li>在<strong>显存效率</strong>、<strong>高吞吐量</strong>与<strong>模型高精度</strong>之间取得出色平衡。</li>
+<li><strong>创新模型设计</strong>（Innovative Model Design）：
+<ul>
+<li><strong>交错堆叠 Transformer 层与 Mamba 层</strong>：大幅减少需要维护 KV Cache 的注意力层数量，显著降低长上下文显存需求。</li>
+<li><strong>引入 MoE 层</strong>：在扩大模型总参数容量的同时，保持每个 token 的激活参数量处于较低水平。</li>
+<li><strong>部署表现</strong>：可在<strong>单张 80GB GPU</strong> 上完整部署，并支持高达 <strong>256K tokens</strong> 的超长上下文窗口。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧 Figure 1 架构图详解</strong>：</p>
+<ul>
+<li><strong>图 (a) Jamba block（单个 Jamba 基础块，共 $l = 8$ 层）</strong>：按照注意力层与 Mamba 层比例 <strong>$a : m = 1 : 7$</strong> 交错排列，且每 <strong>$e = 2$ 层</strong>应用一次 MoE，自底向上依次为：
+<ol>
+<li>Mamba layer</li>
+<li>Mamba MoE layer</li>
+<li>Mamba layer</li>
+<li>Mamba MoE layer</li>
+<li><strong>Transformer layer</strong>（块内唯一注意力层，位于中部）</li>
+<li>Mamba MoE layer</li>
+<li>Mamba layer</li>
+<li>Mamba MoE layer</li>
+</ol>
+</li>
+<li><strong>图 (b) 四种基础层类型</strong>（均采用 Pre-RMSNorm 残差结构）：
+<ul>
+<li><code>Transformer layer</code>：<code>RMSNorm -&gt; Attention</code> + <code>RMSNorm -&gt; MLP</code>；</li>
+<li><code>Attention MoE layer</code>：<code>RMSNorm -&gt; Attention</code> + <code>RMSNorm -&gt; MoE</code>；</li>
+<li><code>Mamba layer</code>：<code>RMSNorm -&gt; Mamba</code> + <code>RMSNorm -&gt; MLP</code>；</li>
+<li><code>Mamba MoE layer</code>：<code>RMSNorm -&gt; Mamba</code> + <code>RMSNorm -&gt; MoE</code>。</li>
+</ul>
+</li>
+</ul>
+<p><strong>文献出处</strong>：<em>Jamba: A Hybrid Transformer-Mamba Language Model</em> [Lieber et al., 2024]</p>
+<hr>
+<h3 id="slide-88-本讲总结">Slide 88 · 本讲总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec15/slide-88.jpg" alt="Slide 88：MIT 6.5940 Lecture 15 全讲知识框架总结" loading="lazy" /><figcaption>Slide 88：MIT 6.5940 Lecture 15 全讲知识框架总结</figcaption></figure>
+<p><strong>本讲内容总结</strong>（Summary of Today's Lecture）</p>
+<ol>
+<li><strong>上下文扩展</strong>（Context Extension）
+<ol>
+<li>回顾：旋转位置编码（Recap: Rotary Position Embedding, RoPE）——基于复平面旋转编码相对位置，并通过位置插值扩展上下文窗口。</li>
+<li><strong>LongLoRA</strong>——结合训练期移位稀疏注意力（$S^2$-Attn）、推理期全注意力，以及解冻输入嵌入层与归一化层的增强型 LoRA，实现高效长上下文微调。</li>
+</ol>
+</li>
+<li><strong>长上下文大语言模型评测</strong>（Evaluation of Long-Context LLMs）
+<ol>
+<li><strong>中间迷失现象</strong>（The Lost-in-the-Middle Phenomenon）——长上下文中呈现首尾高、中部低的 U 形性能曲线。</li>
+<li><strong>长上下文评测基准：NIAH、LongBench</strong>——分别覆盖合成深度召回压测与真实双语多任务长上下文理解。</li>
+</ol>
+</li>
+<li><strong>高效注意力机制</strong>（Efficient Attention Mechanisms）
+<ol>
+<li>回顾：KV 缓存（Recap: KV Cache）——长序列与大批量下迅速超越模型权重成为首要显存瓶颈。</li>
+<li><strong>StreamingLLM 与注意力汇聚</strong>（StreamingLLM and Attention Sinks）——揭示 Softmax 归一化导致的初始位置汇聚机制，保留少量汇聚 token 与滚动窗口并重新分配缓存内位置编码，实现 4M 级稳定流式生成。</li>
+<li><strong>DuoAttention：检索头与流式头</strong>（Retrieval Heads and Streaming Heads）——通过可训练门控识别检索头与流式头，仅对检索头保留完整 KV Cache，结合 4-bit KV 量化实现单张 A100 容纳 3.3M tokens。</li>
+<li><strong>Quest：查询感知稀疏性</strong>（Query-Aware Sparsity）——保留全部 KV Cache 并基于页级逐通道极值上界动态筛选 Top-$K$ 页面，避免历史剪枝导致的信息永久丢失。</li>
+<li><strong>LServe：统一长上下文服务系统</strong>（Unified Long-Context Serving System）——将静态与动态稀疏统一为块稀疏融合内核，通过分层分页与可复用页选择器协同优化预填充与解码吞吐。</li>
+</ol>
+</li>
+<li><strong>超越 Transformer</strong>（Beyond Transformers）
+<ol>
+<li><strong>状态空间模型（SSMs）：Mamba</strong>——引入输入依赖的选择机制，并结合硬件感知片上 SRAM 状态扩展与并行扫描算法，实现线性复杂度长序列建模与高速训练。</li>
+<li><strong>混合模型：Jamba</strong>——以 1:7 比例交错融合 Transformer 与 Mamba 层并引入 MoE，兼顾显存效率、吞吐与长上下文能力（单张 80GB GPU 支持 256K tokens）。</li>
+</ol>
+</li>
+</ol>
+<p>右侧配图为经典 Transformer 架构参考图。</p>
 </article>
       
       <nav class="chapter-pager" aria-label="章节导航">
@@ -491,7 +2580,7 @@
         <a class="pager-card next" href="../lec16/"><span class="pager-dir">下一节 (Lec 16) →</span><span class="pager-title">L16 视觉 Transformer</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-上下文扩展context-extension">1. 上下文扩展（Context Extension）</a></li><li class="toc-h3"><a href="#11-回顾旋转位置编码rope与位置插值">1.1 回顾：旋转位置编码（RoPE）与位置插值</a></li><li class="toc-h3"><a href="#12-longlora长上下文-llm-的高效微调">1.2 LongLoRA：长上下文 LLM 的高效微调</a></li><li class="toc-h2"><a href="#2-长上下文大语言模型评测evaluation-of-long-context-llms">2. 长上下文大语言模型评测（Evaluation of Long-Context LLMs）</a></li><li class="toc-h3"><a href="#21-中间迷失现象the-lost-in-the-middle-phenomenon">2.1 中间迷失现象（The Lost-in-the-Middle Phenomenon）</a></li><li class="toc-h3"><a href="#22-长上下文基准niah-与-longbench">2.2 长上下文基准：NIAH 与 LongBench</a></li><li class="toc-h2"><a href="#3-高效注意力机制与推理系统efficient-attention-mechanisms">3. 高效注意力机制与推理系统（Efficient Attention Mechanisms）</a></li><li class="toc-h3"><a href="#31-回顾长上下文中的-kv-cache-内存瓶颈">3.1 回顾：长上下文中的 KV Cache 内存瓶颈</a></li><li class="toc-h3"><a href="#32-streamingllm-与注意力汇聚attention-sinks">3.2 StreamingLLM 与注意力汇聚（Attention Sinks）</a></li><li class="toc-h3"><a href="#33-duoattention检索头retrieval-heads与流式头streaming-heads">3.3 DuoAttention：检索头（Retrieval Heads）与流式头（Streaming Heads）</a></li><li class="toc-h3"><a href="#34-quest查询感知稀疏注意力query-aware-sparsity">3.4 Quest：查询感知稀疏注意力（Query-Aware Sparsity）</a></li><li class="toc-h3"><a href="#35-lserve统一长上下文稀疏注意力推理系统">3.5 LServe：统一长上下文稀疏注意力推理系统</a></li><li class="toc-h2"><a href="#4-超越-transformerbeyond-transformers">4. 超越 Transformer（Beyond Transformers）</a></li><li class="toc-h3"><a href="#41-状态空间模型ssmsmamba">4.1 状态空间模型（SSMs）：Mamba</a></li><li class="toc-h3"><a href="#42-混合架构模型jamba">4.2 混合架构模型：Jamba</a></li><li class="toc-h2"><a href="#5-本讲总结slide-88">5. 本讲总结（Slide 88）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程导言与上下文扩展slides-113">一、课程导言与上下文扩展（Slides 1–13）</a></li><li class="toc-h3"><a href="#slide-01-课程封面长上下文大语言模型">Slide 01 · 课程封面：长上下文大语言模型</a></li><li class="toc-h3"><a href="#slide-02-本讲学习计划">Slide 02 · 本讲学习计划</a></li><li class="toc-h3"><a href="#slide-03-进度提示上下文扩展回顾-rope">Slide 03 · 进度提示：上下文扩展——回顾 RoPE</a></li><li class="toc-h3"><a href="#slide-04-相对位置编码旋转位置编码rope">Slide 04 · 相对位置编码：旋转位置编码（RoPE）</a></li><li class="toc-h3"><a href="#slide-05-旋转位置编码rope的一般矩阵形式">Slide 05 · 旋转位置编码（RoPE）的一般矩阵形式</a></li><li class="toc-h3"><a href="#slide-06-rope-的优势通过位置插值扩展上下文窗口">Slide 06 · RoPE 的优势：通过位置插值扩展上下文窗口</a></li><li class="toc-h3"><a href="#slide-07-进度提示上下文扩展longlora">Slide 07 · 进度提示：上下文扩展——LongLoRA</a></li><li class="toc-h3"><a href="#slide-08-longlora长上下文-llm-的高效微调动机">Slide 08 · LongLoRA：长上下文 LLM 的高效微调动机</a></li><li class="toc-h3"><a href="#slide-09-longlora-核心思想移位稀疏注意力与增强版-lora">Slide 09 · LongLoRA 核心思想：移位稀疏注意力与增强版 LoRA</a></li><li class="toc-h3"><a href="#slide-10-移位稀疏注意力s2-attn的算法步骤与-pytorch-伪代码">Slide 10 · 移位稀疏注意力（$S^2$-Attn）的算法步骤与 PyTorch 伪代码</a></li><li class="toc-h3"><a href="#slide-11-s2-attn-的训练效率与稀疏模式消融对比">Slide 11 · $S^2$-Attn 的训练效率与稀疏模式消融对比</a></li><li class="toc-h3"><a href="#slide-12-增强版-lora微调嵌入层与归一化层的关键作用">Slide 12 · 增强版 LoRA：微调嵌入层与归一化层的关键作用</a></li><li class="toc-h3"><a href="#slide-13-longlora-检索评测主题检索与密钥检索">Slide 13 · LongLoRA 检索评测：主题检索与密钥检索</a></li><li class="toc-h2"><a href="#二长上下文大语言模型评测slides-1418">二、长上下文大语言模型评测（Slides 14–18）</a></li><li class="toc-h3"><a href="#slide-14-进度提示长上下文评测中间迷失现象">Slide 14 · 进度提示：长上下文评测——中间迷失现象</a></li><li class="toc-h3"><a href="#slide-15-中间迷失现象语言模型如何使用长上下文">Slide 15 · 中间迷失现象：语言模型如何使用长上下文？</a></li><li class="toc-h3"><a href="#slide-16-进度提示长上下文评测基准niah-与-longbench">Slide 16 · 进度提示：长上下文评测基准——NIAH 与 LongBench</a></li><li class="toc-h3"><a href="#slide-17-大海捞针测试needle-in-a-haystack-niah">Slide 17 · 大海捞针测试（Needle In A Haystack, NIAH）</a></li><li class="toc-h3"><a href="#slide-18-longbench更全面的双语多任务长上下文评测基准">Slide 18 · LongBench：更全面的双语多任务长上下文评测基准</a></li><li class="toc-h2"><a href="#三高效注意力机制kv-cache-与-streamingllmslides-1939">三、高效注意力机制：KV Cache 与 StreamingLLM（Slides 19–39）</a></li><li class="toc-h3"><a href="#slide-19-进度提示高效注意力机制回顾-kv-cache">Slide 19 · 进度提示：高效注意力机制——回顾 KV Cache</a></li><li class="toc-h3"><a href="#slide-20-kv-cache-优化长上下文下的显存容量计算">Slide 20 · KV Cache 优化：长上下文下的显存容量计算</a></li><li class="toc-h3"><a href="#slide-21-kv-cache-显存随批大小线性飙升并超越模型权重">Slide 21 · KV Cache 显存随批大小线性飙升并超越模型权重</a></li><li class="toc-h3"><a href="#slide-22-进度提示streamingllm-与注意力汇聚">Slide 22 · 进度提示：StreamingLLM 与注意力汇聚</a></li><li class="toc-h3"><a href="#slide-23-在流式应用中部署大语言模型的挑战">Slide 23 · 在流式应用中部署大语言模型的挑战</a></li><li class="toc-h3"><a href="#slide-24-流式部署演示对比未启用与启用-streamingllm">Slide 24 · 流式部署演示对比：未启用与启用 StreamingLLM</a></li><li class="toc-h3"><a href="#slide-25-未启用-streamingllm-的两类典型崩溃模式">Slide 25 · 未启用 StreamingLLM 的两类典型崩溃模式</a></li><li class="toc-h3"><a href="#slide-26-窗口注意力window-attention的局限性">Slide 26 · 窗口注意力（Window Attention）的局限性</a></li><li class="toc-h3"><a href="#slide-27-既有注意力基线方法的困境对比">Slide 27 · 既有注意力基线方法的困境对比</a></li><li class="toc-h3"><a href="#slide-28-注意力汇聚attention-sink现象">Slide 28 · “注意力汇聚”（Attention Sink）现象</a></li><li class="toc-h3"><a href="#slide-29-历史溯源2021-年-spatten-项目中的早期观察">Slide 29 · 历史溯源：2021 年 SpAtten 项目中的早期观察</a></li><li class="toc-h3"><a href="#slide-30-深入理解为何会出现注意力汇聚">Slide 30 · 深入理解：为何会出现注意力汇聚？</a></li><li class="toc-h3"><a href="#slide-31-streamingllm利用注意力汇聚实现无限流式推理">Slide 31 · StreamingLLM：利用注意力汇聚实现无限流式推理</a></li><li class="toc-h3"><a href="#slide-32-位置编码分配策略positional-encoding-assignment">Slide 32 · 位置编码分配策略（Positional Encoding Assignment）</a></li><li class="toc-h3"><a href="#slide-33-流式语言建模性能对比四大家族模型">Slide 33 · 流式语言建模性能对比（四大家族模型）</a></li><li class="toc-h3"><a href="#slide-34-超长序列语言建模稳定支撑高达-400-万-token">Slide 34 · 超长序列语言建模：稳定支撑高达 400 万 Token</a></li><li class="toc-h3"><a href="#slide-35-推理效率对比最高-222-加速">Slide 35 · 推理效率对比：最高 22.2× 加速</a></li><li class="toc-h3"><a href="#slide-36-消融实验注意力汇聚-token-的数量选择">Slide 36 · 消融实验：注意力汇聚 Token 的数量选择</a></li><li class="toc-h3"><a href="#slide-37-使用专用可学习-attention-sink-token-进行预训练">Slide 37 · 使用专用可学习 Attention Sink Token 进行预训练</a></li><li class="toc-h3"><a href="#slide-38-其他-transformer-架构中的注意力汇聚vit-与-bert">Slide 38 · 其他 Transformer 架构中的注意力汇聚：ViT 与 BERT</a></li><li class="toc-h3"><a href="#slide-39-关键反思streamingllm-能带来真正的无限上下文吗">Slide 39 · 关键反思：StreamingLLM 能带来真正的“无限上下文”吗？</a></li><li class="toc-h2"><a href="#四duoattention检索头与流式头分离优化slides-4054">四、DuoAttention：检索头与流式头分离优化（Slides 40–54）</a></li><li class="toc-h3"><a href="#slide-40-进度提示duoattention检索头与流式头">Slide 40 · 进度提示：DuoAttention——检索头与流式头</a></li><li class="toc-h3"><a href="#slide-41-duoattention-背景部署长上下文-llm-至关重要但充满挑战">Slide 41 · DuoAttention 背景：部署长上下文 LLM 至关重要但充满挑战</a></li><li class="toc-h3"><a href="#slide-42-长上下文推理的三大核心挑战显存延迟与精度">Slide 42 · 长上下文推理的三大核心挑战：显存、延迟与精度</a></li><li class="toc-h3"><a href="#slide-43-duoattention-演示占位单卡容纳-330-万-token">Slide 43 · DuoAttention 演示占位：单卡容纳 330 万 Token</a></li><li class="toc-h3"><a href="#slide-44-核心发现检索头retrieval-heads与流式头streaming-heads">Slide 44 · 核心发现：检索头（Retrieval Heads）与流式头（Streaming Heads）</a></li><li class="toc-h3"><a href="#slide-45-duoattention-框架总览">Slide 45 · DuoAttention 框架总览</a></li><li class="toc-h3"><a href="#slide-46-基于优化的检索头自动识别方法">Slide 46 · 基于优化的检索头自动识别方法</a></li><li class="toc-h3"><a href="#slide-47-利用合成数据聚焦识别长上下文检索能力">Slide 47 · 利用合成数据聚焦识别长上下文检索能力</a></li><li class="toc-h3"><a href="#slide-48-使用-duoattention-部署大语言模型二值化与重排">Slide 48 · 使用 DuoAttention 部署大语言模型：二值化与重排</a></li><li class="toc-h3"><a href="#slide-49-duoattention-的解码与分块预填充chunked-pre-filling">Slide 49 · DuoAttention 的解码与分块预填充（Chunked Pre-filling）</a></li><li class="toc-h3"><a href="#slide-50-长上下文精度基准测试结果niah-与-longbench">Slide 50 · 长上下文精度基准测试结果：NIAH 与 LongBench</a></li><li class="toc-h3"><a href="#slide-51-短上下文通用能力评测mbppmmlu-与-mt-bench">Slide 51 · 短上下文通用能力评测：MBPP、MMLU 与 MT-Bench</a></li><li class="toc-h3"><a href="#slide-52-解码阶段显存与延迟改善">Slide 52 · 解码阶段显存与延迟改善</a></li><li class="toc-h3"><a href="#slide-53-预填充阶段显存与延迟改善">Slide 53 · 预填充阶段显存与延迟改善</a></li><li class="toc-h3"><a href="#slide-54-与-kv-cache-量化正交叠加单张-a100-支撑-330-万-token">Slide 54 · 与 KV Cache 量化正交叠加：单张 A100 支撑 330 万 Token</a></li><li class="toc-h2"><a href="#五quest查询感知稀疏注意力slides-5567">五、Quest：查询感知稀疏注意力（Slides 55–67）</a></li><li class="toc-h3"><a href="#slide-55-进度提示quest查询感知稀疏性">Slide 55 · 进度提示：Quest——查询感知稀疏性</a></li><li class="toc-h3"><a href="#slide-56-回顾-spatten基于历史注意力累积和的稀疏剪枝">Slide 56 · 回顾 SpAtten：基于历史注意力累积和的稀疏剪枝</a></li><li class="toc-h3"><a href="#slide-57-既有-kv-cache-驱逐方法的根本局限">Slide 57 · 既有 KV Cache 驱逐方法的根本局限</a></li><li class="toc-h3"><a href="#slide-58-token-重要性的动态性与查询依赖性示例">Slide 58 · Token 重要性的动态性与查询依赖性示例</a></li><li class="toc-h3"><a href="#slide-59-quest查询感知页级稀疏注意力机制">Slide 59 · Quest：查询感知页级稀疏注意力机制</a></li><li class="toc-h3"><a href="#slide-60-quest-页级注意力上界近似算法与伪代码">Slide 60 · Quest 页级注意力上界近似算法与伪代码</a></li><li class="toc-h3"><a href="#slide-61-quest-精度评测大海捞针密钥检索">Slide 61 · Quest 精度评测：大海捞针（密钥检索）</a></li><li class="toc-h3"><a href="#slide-62-quest-精度评测超长序列语言建模pg19">Slide 62 · Quest 精度评测：超长序列语言建模（PG19）</a></li><li class="toc-h3"><a href="#slide-63-quest-精度评测longbenchqasperhotpotqagovreport">Slide 63 · Quest 精度评测：LongBench（Qasper、HotpotQA、GovReport）</a></li><li class="toc-h3"><a href="#slide-64-quest-精度评测longbenchtriviaqanarrativeqamultifieldqa">Slide 64 · Quest 精度评测：LongBench（TriviaQA、NarrativeQA、MultifieldQA）</a></li><li class="toc-h3"><a href="#slide-65-quest-效率评测注意力耗时分解对比-flashinfer">Slide 65 · Quest 效率评测：注意力耗时分解（对比 FlashInfer）</a></li><li class="toc-h3"><a href="#slide-66-quest-效率评测端到端解码延迟fp16-与-awq-4-bit">Slide 66 · Quest 效率评测：端到端解码延迟（FP16 与 AWQ 4-bit）</a></li><li class="toc-h3"><a href="#slide-67-quest-效率评测等无损精度下的基线对比">Slide 67 · Quest 效率评测：等无损精度下的基线对比</a></li><li class="toc-h2"><a href="#六lserve统一稀疏注意力长上下文推理系统slides-6880">六、LServe：统一稀疏注意力长上下文推理系统（Slides 68–80）</a></li><li class="toc-h3"><a href="#slide-68-进度提示lserve统一长上下文服务系统">Slide 68 · 进度提示：LServe——统一长上下文服务系统</a></li><li class="toc-h3"><a href="#slide-69-lserve-总览面向长上下文-llm-的统一稀疏注意力服务系统">Slide 69 · LServe 总览：面向长上下文 LLM 的统一稀疏注意力服务系统</a></li><li class="toc-h3"><a href="#slide-70-gpu-上的统一混合块稀疏注意力unified-hybrid-sparse-attention">Slide 70 · GPU 上的统一混合块稀疏注意力（Unified Hybrid Sparse Attention）</a></li><li class="toc-h3"><a href="#slide-71-lserve-系统总览预填充分页-kv-缓存与解码数据流">Slide 71 · LServe 系统总览：预填充、分页 KV 缓存与解码数据流</a></li><li class="toc-h3"><a href="#slide-72-分层分页系统页面大小的精度-效率两难困境">Slide 72 · 分层分页系统：页面大小的精度-效率两难困境</a></li><li class="toc-h3"><a href="#slide-73-分层分页动画步-1解耦物理布局与剪枝算法两级抽象">Slide 73 · 分层分页动画（步 1）：解耦物理布局与剪枝算法——两级抽象</a></li><li class="toc-h3"><a href="#slide-74-分层分页动画步-2按逻辑页提取逐通道极值统计量">Slide 74 · 分层分页动画（步 2）：按逻辑页提取逐通道极值统计量</a></li><li class="toc-h3"><a href="#slide-75-分层分页动画步-3两级上界打分与最大值汇聚">Slide 75 · 分层分页动画（步 3）：两级上界打分与最大值汇聚</a></li><li class="toc-h3"><a href="#slide-76-分层分页动画步-4单物理页两级评估视图汇总">Slide 76 · 分层分页动画（步 4）：单物理页两级评估视图汇总</a></li><li class="toc-h3"><a href="#slide-77-分层分页跨页-top-k-选择与精度验证结果">Slide 77 · 分层分页跨页 Top-K 选择与精度验证结果</a></li><li class="toc-h3"><a href="#slide-78-可复用页选择器reusable-page-selector">Slide 78 · 可复用页选择器（Reusable Page Selector）</a></li><li class="toc-h3"><a href="#slide-79-lserve-精度评测niahruler-与长链推理任务">Slide 79 · LServe 精度评测：NIAH、RULER 与长链推理任务</a></li><li class="toc-h3"><a href="#slide-80-lserve-效率基准测试较-vllm-实现-1321-解码加速">Slide 80 · LServe 效率基准测试：较 vLLM 实现 1.3–2.1× 解码加速</a></li><li class="toc-h2"><a href="#七超越-transformer状态空间模型与混合架构slides-8188">七、超越 Transformer：状态空间模型与混合架构（Slides 81–88）</a></li><li class="toc-h3"><a href="#slide-81-进度提示超越-transformermamba-与-jamba">Slide 81 · 进度提示：超越 Transformer——Mamba 与 Jamba</a></li><li class="toc-h3"><a href="#slide-82-状态空间模型ssm与-mamba打破-transformer-的平方复杂度">Slide 82 · 状态空间模型（SSM）与 Mamba：打破 Transformer 的平方复杂度</a></li><li class="toc-h3"><a href="#slide-83-什么是状态空间模型ssm">Slide 83 · 什么是状态空间模型（SSM）？</a></li><li class="toc-h3"><a href="#slide-84-选择机制从常规-ssm-演进为-mamba选择性状态空间模型">Slide 84 · 选择机制：从常规 SSM 演进为 Mamba（选择性状态空间模型）</a></li><li class="toc-h3"><a href="#slide-85-选择性带来的挑战无法再用卷积加速训练">Slide 85 · 选择性带来的挑战：无法再用卷积加速训练</a></li><li class="toc-h3"><a href="#slide-86-无需卷积的快速训练并行扫描算法parallel-scan">Slide 86 · 无需卷积的快速训练：并行扫描算法（Parallel Scan）</a></li><li class="toc-h3"><a href="#slide-87-混合架构模型jambatransformer-mamba-moe">Slide 87 · 混合架构模型：Jamba（Transformer + Mamba + MoE）</a></li><li class="toc-h3"><a href="#slide-88-本讲总结">Slide 88 · 本讲总结</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>
